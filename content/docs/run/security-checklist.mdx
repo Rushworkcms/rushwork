@@ -1,0 +1,24 @@
+---
+title: Security checklist
+description: What to check before other people use your installation.
+---
+
+The setup in these docs does most of this for you. Check it anyway, above all after a change.
+
+- People open Rushwork with `https://`, and the database, Redis, the server and the Studio cannot be reached from outside.
+- `RUSHWORK_PASSWORD_KEY` and `RUSHWORK_TWO_STEP_KEY` are saved somewhere else than the database backup.
+- Uploaded files have another hostname than the CMS, and the bucket for new uploads is not public.
+- You have restored a backup once.
+- `REGISTRATION_MODE` is `invite`, unless strangers are supposed to have accounts.
+- `TRUSTED_PROXIES` names your proxy and nothing else. A wrong value lets visitors choose the address that limits are counted for.
+- Every project has two owners, so one lost phone does not lock everybody out.
+- Emails arrive. Rushwork uses them to warn people about new devices and changed passwords.
+- The clock of the server is right. Two-step codes depend on it.
+- `WEBHOOK_ALLOWED_NETWORKS` is empty, or names only machines that every developer in every project may reach.
+- If people sign in with Microsoft, `MICROSOFT_TENANT` is the ID of your organization, unless other accounts are welcome.
+- Each app has only the permissions it needs, and apps that nobody uses are removed. **Last used** shows it.
+- You read the **Activity** page of your projects now and then.
+
+If everyone should need a second step, set `TWO_STEP_CODES=everyone`.
+
+[Sign-in security](/docs/concepts/sign-in-security) explains what happens behind each of these.

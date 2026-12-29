@@ -1,0 +1,80 @@
+---
+title: Watch the server
+description: Health checks, logs, and the lines that need you.
+---
+
+## Ask from outside
+
+Let a monitoring service open `https://cms.example.com/sign-in` every few minutes. It needs status `200`. This one request shows that DNS, the certificate, Caddy and the Studio work.
+
+For the server and the database, let it send a request to an address of the API that everybody may read:
+
+```bash
+curl --fail --silent https://cms.example.com/api/v1/installation/sign-in-page
+```
+
+It fails when the server or PostgreSQL does not answer.
+
+## Ask from inside
+
+The server has two addresses for programs that start and stop it, such as Kubernetes:
+
+| Address         | Answer                                                                  | Use it to           |
+| --------------- | ----------------------------------------------------------------------- | ------------------- |
+| `/health/live`  | `204` while the process runs                                            | Start it again      |
+| `/health/ready` | `200` with the state of Redis, or `503` when PostgreSQL does not answer | Send it no visitors |
+
+They are on port 8000 of the server. Caddy does not pass them on, so they cannot be reached from the internet.
+
+## Read the log
+
+Each part writes to its own log. This follows the server and the worker:
+
+```bash
+docker compose --env-file backend/.env.production --file docker-compose.production.yml logs --follow server worker
+```
+
+Each line is one JSON object. For every request there is one like this, shortened here:
+
+```json
+{
+  "timestamp": "2026-12-29T07:12:54.114208Z",
+  "level": "INFO",
+  "fields": { "message": "answered", "status": 200, "ms": 13 },
+  "span": {
+    "id": "01a2c0a5-1554-75b7-bda4-edc0f043b4e7",
+    "method": "GET",
+    "route": "/api/v1/projects/{project}/webhooks"
+  }
+}
+```
+
+`id` is the request ID. When someone sends you an error message with a request ID, search for it here. The same ID is in the header `x-request-id` of the answer.
+
+The log holds the pattern of an address and never the address itself. Passwords, cookies, tokens, email addresses and content are not in it.
+
+Docker keeps the last 100 MB of each part and drops older lines. If you need them longer, send them to a log service.
+
+## Lines that need you
+
+| Message                                                          | What it means                                                                                                          |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| The mail server refused or did not answer                        | Check `SMTP_URL` and `MAIL_FROM`. The email is tried again                                                             |
+| A job failed. Giving up                                          | An email, webhook or check did not work in any of its tries                                                            |
+| Database error                                                   | PostgreSQL stopped, or its disk is full                                                                                |
+| Storage error                                                    | The storage does not answer, or the key for it is wrong                                                                |
+| Redis did not answer. Limits count in this process only          | Everything works. Start Redis again                                                                                    |
+| The leak check did not answer. Only the built-in rules were used | New passwords are not compared with known leaks. Check whether the server can reach the internet                       |
+| A password hash cannot be opened with the keys in use            | `RUSHWORK_PASSWORD_KEY` was changed or lost. [Bring the old one back](/docs/run/configuration#change-the-password-key) |
+| An authenticator secret cannot be opened with the key in use     | The same for `RUSHWORK_TWO_STEP_KEY`                                                                                   |
+| A handler stopped unexpectedly                                   | A mistake in Rushwork. Please report it with the lines around it                                                       |
+
+"A job failed. Trying again later" is normal now and then. Look closer when it comes every minute.
+
+## Write less or more
+
+`RUSHWORK_LOG` decides what is written. The default is `info`. With `warn`, only problems are left and the lines about requests are gone. `debug` writes much more and is only for finding a mistake. Restart the server and the worker after a change.
+
+## What fills the disk
+
+PostgreSQL grows with each saved version, and the storage grows with each upload. Deleted entries and projects leave after 30 days. Once an hour, the worker also removes ended sessions, finished jobs and old webhook messages. Watch the free space, and act when less than a fifth is left.

@@ -1,0 +1,32 @@
+---
+title: Environments
+description: Where published content goes, and which key reads it.
+---
+
+Content is written once for the whole project. An environment is a place it is published to, with its own keys and websites.
+
+| Environment | For                                                               |
+| ----------- | ----------------------------------------------------------------- |
+| Production  | Your live website                                                 |
+| Staging     | Checking content before it goes live. You add it when you need it |
+| Development | Building. `http://localhost` can read it too                      |
+
+A key belongs to one environment and never opens another. A website reads one environment too.
+
+## What staging and development show
+
+They show what production shows, until you publish something newer to them. So a new staging website is complete from the first minute, and you publish only what you want to check there.
+
+When you then publish the same entry to production, staging shows that one, because it is newer. **Take offline** on staging removes only its own copy, and the entry from production shows again.
+
+Publishing to staging never changes production.
+
+## The website for previews
+
+Under **Previews**, each environment can name the website that shows [drafts inside of the Studio](/docs/build/preview).
+
+## Archive staging
+
+Archive staging when you stop using it. Its websites and keys stop at once. What was published to it stays. **Reopen** brings everything back as it was.
+
+Production and development are always there.

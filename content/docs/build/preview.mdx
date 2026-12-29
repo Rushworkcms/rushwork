@@ -1,0 +1,88 @@
+---
+title: Connect the preview
+description: Show drafts on your own website, inside of the Studio.
+---
+
+The preview is your real website in a frame. The Studio hands it a token that reads the draft of one entry for 10 minutes. The token goes from window to window and never stands in an address, so it does not end up in logs or browser history.
+
+You need a [verified website](/docs/build/websites), or a website on your own computer with the development environment.
+
+## Add a preview page
+
+One page can show the drafts of every type. It works for entries that were never published, too.
+
+```jsx title="app/preview/page.jsx"
+"use client";
+
+import { useEffect, useState } from "react";
+
+import { Article } from "@/components/article";
+
+const CMS = "https://cms.example.com";
+const TYPES = { article: Article };
+
+export default function Preview() {
+  const [entry, setEntry] = useState(null);
+
+  useEffect(() => {
+    async function show({ origin, data }) {
+      if (origin !== CMS || data?.type !== "rushwork:preview") return;
+      const { id, type, language } = data.entry;
+      const answer = await fetch(`${CMS}/delivery/v1/content/${type}/${id}?language=${language}&include=1`, {
+        headers: { Authorization: `Bearer ${data.token}` },
+      });
+      if (answer.ok) setEntry(await answer.json());
+    }
+    window.addEventListener("message", show);
+    window.parent.postMessage({ type: "rushwork:ready" }, CMS);
+    return () => window.removeEventListener("message", show);
+  }, []);
+
+  const Page = TYPES[entry?.type];
+  return Page ? <Page entry={entry} /> : <p>Waiting for the draft</p>;
+}
+```
+
+`CMS` is the exact address of your Studio, without a slash at the end. Keep the check of `origin`. Without it, any page could hand your website content of its own.
+
+The component is the same one your real pages use. That is what makes the preview true.
+
+## Let the Studio show your website
+
+Browsers refuse to show a website in a frame if it says so. Allow your Studio on the preview page only:
+
+```js title="next.config.js"
+export default {
+  headers: async () => [
+    {
+      source: "/preview",
+      headers: [{ key: "Content-Security-Policy", value: "frame-ancestors https://cms.example.com" }],
+    },
+  ],
+};
+```
+
+If your website sends `X-Frame-Options`, remove it from this page.
+
+## Tell Rushwork where it is
+
+1. Open **Environments**. Under **Previews**, type the address of your website, such as `https://www.example.com`. For the development environment, `http://localhost:4000` works too.
+
+2. Open the content type. Under **Details**, type the path `/preview`.
+
+3. Open an entry of this type and choose **Preview**.
+
+If you want to use your real pages instead, the path can hold `{slug}`, `{id}` and `{language}`, such as `/{language}/articles/{slug}`. Those pages must then show something for an entry that is not published.
+
+## The messages
+
+| From         | Message                                                                       | When                                           |
+| ------------ | ----------------------------------------------------------------------------- | ---------------------------------------------- |
+| Your website | `{ type: "rushwork:ready" }`                                                  | Once it listens                                |
+| The Studio   | `{ type: "rushwork:preview", token, ends_at, entry: { id, type, language } }` | As the answer, and again before the token ends |
+
+## What a token can do
+
+It reads one draft, in all languages, and everything that is published. It cannot change anything. In a browser it works only on a website of its environment. It stops after 10 minutes, and at once when the project is closed or the environment is archived.
+
+To read all drafts from your own server, for example for a test website, create a secret key that includes drafts.

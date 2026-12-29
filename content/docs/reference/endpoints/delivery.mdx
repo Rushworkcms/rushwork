@@ -1,0 +1,21 @@
+---
+title: Delivery
+description: What your websites read, with an API key.
+api: Delivery
+---
+
+[Fetch content](/docs/build/fetch-content) has examples for a list, one entry, filters and Next.js.
+
+An answer to a wrong word in the address is `422`. `fields` names the part:
+
+| Field                         | Problem         | Meaning                                                                    |
+| ----------------------------- | --------------- | -------------------------------------------------------------------------- |
+| `query`                       | `unknown`       | There is no such word. Look for a typing mistake                           |
+| `query`                       | `twice`         | The same word stands there two times                                       |
+| `where`, `sort`               | `unknown_field` | The type has no such field, or it cannot be sorted                         |
+| `where`                       | `wrong_kind`    | For example a word for a number                                            |
+| `language`                    | `unknown`       | The project does not have this language                                    |
+| `page`, `per_page`, `include` | `out_of_range`  | Not in the limits below                                                    |
+| `include`                     | `too_much`      | The entries point to over 1,000 others. Use fewer levels or a smaller page |
+
+The fields and answers below come from the server itself. [How the API works](/docs/reference/api) explains sign-in, tokens and limits, and [Errors](/docs/reference/errors) lists the codes that every endpoint can answer.

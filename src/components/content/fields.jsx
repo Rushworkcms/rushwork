@@ -1,0 +1,353 @@
+"use client";
+
+import { createContext, useContext, useState } from "react";
+import dynamic from "next/dynamic";
+
+import { MediaField } from "@/components/content/media-field";
+import { ReferenceField } from "@/components/content/reference";
+import { Button } from "@/components/ui/button";
+import { CheckRow } from "@/components/ui/check-row";
+import { Field } from "@/components/ui/field";
+import { MomentField } from "@/components/ui/moment-field";
+import { moved, OrderedRows } from "@/components/ui/order";
+import { Select } from "@/components/ui/select";
+import { TextArea } from "@/components/ui/text-area";
+import { addressOf, newKey, summary } from "@/lib/document";
+import { active, problemText } from "@/lib/shapes";
+
+// Loaded with the first rich text on a page, because it is larger than the rest together.
+const RichText = dynamic(() => import("@/components/content/rich-text").then(({ RichText }) => RichText), {
+  loading: () => <p className="text-sm text-muted">Loading the editor...</p>,
+});
+
+/** `{ base, types, problems, disabled, mayUpload, change(path, value), enter(path) }` for every field below. */
+export const Editing = createContext(null);
+
+/** Several boxes, or a list of blocks, with one name above. */
+function Group({ id, label, hint, side, problem, children }) {
+  return (
+    <div role="group" aria-labelledby={`${id}-label`} className="flex flex-col gap-2">
+      <div className="flex items-baseline justify-between gap-3">
+        <span id={`${id}-label`} className="font-medium">
+          {label}
+        </span>
+        {side}
+      </div>
+      {hint && <p className="text-sm text-muted">{hint}</p>}
+      {children}
+      {problem && (
+        <p id={`${id}-problem`} className="text-sm text-danger">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Blocks({ id, path, shape, value, nested, ...group }) {
+  const { types, disabled, change, enter, opened, setOpened, problems } = useContext(Editing);
+  const [removed, setRemoved] = useState(null);
+  const blocks = value ?? [];
+  const allowed = shape.kind === "blocks" ? shape.components : [shape.component];
+  const save = (next) => change(path, next.length ? next : undefined);
+
+  function open(key) {
+    if (nested) return enter([...path, key]);
+    setOpened(opened === `${id}/${key}` ? null : `${id}/${key}`);
+  }
+  function add(type) {
+    const key = newKey();
+    setRemoved(null);
+    save([...blocks, { _type: type, _key: key }]);
+    open(key);
+  }
+
+  return (
+    <Group id={id} {...group}>
+      {blocks.length > 0 && (
+        <OrderedRows
+          label={group.label}
+          disabled={disabled}
+          onMove={(from, to) => save(moved(blocks, from, to))}
+          rows={blocks.map((block, place) => {
+            const type = types[block._type];
+            const key = block._key;
+            const here = `${id}/${key}`;
+            const shown = !nested && opened === here;
+            const name = `${type?.name ?? block._type} ${place + 1}`;
+            const wrong = problems.some(({ path }) => path === here || path.startsWith(`${here}/`));
+            return {
+              id: key,
+              name,
+              content: (
+                <span className="block py-1">
+                  <span className="block font-medium">{type?.name ?? block._type}</span>
+                  <span className="line-clamp-1 text-sm wrap-anywhere text-muted">
+                    {wrong ? <span className="text-danger">Something here needs fixing</span> : summary(type, block)}
+                  </span>
+                </span>
+              ),
+              actions: (
+                <>
+                  <Button
+                    size="compact"
+                    aria-label={`${shown ? "Close" : "Open"} ${name}`}
+                    aria-expanded={nested ? undefined : shown}
+                    onClick={() => open(key)}
+                  >
+                    {shown ? "Close" : "Open"}
+                  </Button>
+                  {!disabled && (
+                    <Button
+                      variant="ghost"
+                      size="compact"
+                      aria-label={`Remove ${name}`}
+                      onClick={() => {
+                        setRemoved({ name, place, block });
+                        save(blocks.filter((other) => other._key !== key));
+                      }}
+                    >
+                      Remove
+                    </Button>
+                  )}
+                </>
+              ),
+              below: shown && (
+                <div className="border-t py-5">
+                  <Fields type={type} path={[...path, key]} value={block} nested />
+                </div>
+              ),
+            };
+          })}
+        />
+      )}
+      {removed && (
+        <p role="status" className="flex flex-wrap items-center gap-3 text-sm">
+          {removed.name} is removed.
+          <Button
+            size="compact"
+            onClick={() => {
+              save([...blocks.slice(0, removed.place), removed.block, ...blocks.slice(removed.place)]);
+              setRemoved(null);
+            }}
+          >
+            Put it back
+          </Button>
+        </p>
+      )}
+      {!disabled && (
+        <div className="flex flex-wrap gap-2 pt-1">
+          {allowed.map((key, index) => (
+            <Button key={key} id={index ? undefined : id} size="compact" onClick={() => add(key)}>
+              Add {(types[key]?.name ?? key).toLowerCase()}
+            </Button>
+          ))}
+        </div>
+      )}
+      {disabled && !blocks.length && <p className="text-muted">Empty</p>}
+    </Group>
+  );
+}
+
+function Input({ field, path, value, nested, siblings }) {
+  const { base, types, disabled, mayUpload, change, enter, problems } = useContext(Editing);
+  const { shape, name: label, help, required } = field;
+  const id = path.join("/");
+  const code = problems.find((problem) => problem.path === id)?.problem;
+  const problem = code && problemText(code);
+  const onChange = (next) => change(path, next);
+  const side = required && <span className="text-sm text-muted">Needed to publish</span>;
+  const common = { label, hint: help || undefined, side, problem };
+  const input = { ...common, name: id, readOnly: disabled };
+  const text = { ...input, value: value ?? "", onChange: ({ target }) => onChange(target.value || undefined) };
+
+  switch (shape.kind) {
+    case "text":
+      return <Field {...text} maxLength={shape.longest ?? 1000} />;
+    case "long_text":
+      return <TextArea {...common} id={id} readOnly={disabled} value={value ?? ""} onChange={text.onChange} />;
+    case "rich_text":
+      return <RichText {...common} id={id} value={value} disabled={disabled} onChange={onChange} />;
+    case "slug": {
+      const from = siblings.title;
+      const made = from && addressOf(from);
+      return (
+        <Field
+          {...text}
+          spellCheck={false}
+          autoCapitalize="none"
+          side={
+            !disabled && made && made !== value ? (
+              <button
+                type="button"
+                onClick={() => onChange(made)}
+                className="rounded-md text-sm underline decoration-control underline-offset-[3px] hover:decoration-foreground"
+              >
+                Make it from the title
+              </button>
+            ) : (
+              side
+            )
+          }
+        />
+      );
+    }
+    case "number":
+      return (
+        <Field
+          {...input}
+          type="number"
+          step={shape.whole ? 1 : "any"}
+          min={shape.least ?? undefined}
+          max={shape.most ?? undefined}
+          defaultValue={value}
+          className="max-w-60"
+          onChange={({ target }) => onChange(Number.isNaN(target.valueAsNumber) ? undefined : target.valueAsNumber)}
+        />
+      );
+    case "yes_no":
+      return (
+        <div>
+          <CheckRow
+            id={id}
+            label={label}
+            why={help}
+            checked={value ?? false}
+            disabled={disabled}
+            onChange={({ target }) => onChange(target.checked)}
+          />
+          {problem && <p className="text-sm text-danger">{problem}</p>}
+        </div>
+      );
+    case "date":
+      return <Field {...text} type="date" className="max-w-60" />;
+    case "date_time":
+      return (
+        <MomentField
+          {...common}
+          name={id}
+          value={value}
+          disabled={disabled}
+          onChange={onChange}
+          className="max-w-60"
+          hint={help || "In your own time zone."}
+        />
+      );
+    case "choice":
+      if (shape.many) {
+        const chosen = value ?? [];
+        return (
+          <Group {...common} id={id}>
+            {shape.options.map(({ key, name }, index) => (
+              <CheckRow
+                key={key}
+                id={index ? undefined : id}
+                label={name}
+                checked={chosen.includes(key)}
+                disabled={disabled}
+                onChange={({ target }) => {
+                  const next = shape.options
+                    .map((option) => option.key)
+                    .filter((option) => (option === key ? target.checked : chosen.includes(option)));
+                  onChange(next.length ? next : undefined);
+                }}
+              />
+            ))}
+          </Group>
+        );
+      }
+      return (
+        <Select
+          {...common}
+          name={id}
+          value={value ?? ""}
+          disabled={disabled}
+          onChange={({ target }) => onChange(target.value || undefined)}
+          options={[
+            ["", "Not chosen"],
+            ...shape.options.map(({ key, name }) => [key, name]),
+            ...(value && !shape.options.some(({ key }) => key === value)
+              ? [[value, `${value}, no longer offered`]]
+              : []),
+          ]}
+        />
+      );
+    case "link":
+      return <Field {...text} inputMode="url" spellCheck={false} autoCapitalize="none" placeholder="https://" />;
+    case "media":
+      return (
+        <MediaField
+          {...common}
+          base={base}
+          id={id}
+          shape={shape}
+          value={value}
+          disabled={disabled}
+          mayUpload={mayUpload}
+          onChange={onChange}
+        />
+      );
+    case "reference":
+      return (
+        <ReferenceField
+          {...common}
+          base={base}
+          id={id}
+          shape={shape}
+          types={types}
+          value={value}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      );
+    case "component": {
+      if (shape.many) return <Blocks {...common} id={id} path={path} shape={shape} value={value} nested={nested} />;
+      const type = types[shape.component];
+      return (
+        <Group {...common} id={id}>
+          {nested ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-y py-2">
+              <span className="line-clamp-1 min-w-0 flex-1 text-muted">{summary(type, value) || "Empty"}</span>
+              <Button id={id} size="compact" aria-label={`Open ${label}`} onClick={() => enter(path)}>
+                Open
+              </Button>
+            </div>
+          ) : (
+            <div className="border-y py-5">
+              <Fields type={type} path={path} value={value} nested />
+            </div>
+          )}
+        </Group>
+      );
+    }
+    case "blocks":
+      return <Blocks {...common} id={id} path={path} shape={shape} value={value} nested={nested} />;
+    default:
+      return (
+        <p className="text-muted">
+          {label}: this page is older than the server and cannot show this kind of field. Reload it.
+        </p>
+      );
+  }
+}
+
+/** The fields of one type. `nested` ones open deeper blocks in place of the whole column. */
+export function Fields({ type, path, value, nested = false, only = () => true }) {
+  const fields = (type?.fields ?? []).filter((field) => active(field) && only(field));
+  const title = fields.find(({ shape }) => shape.kind === "text");
+  if (!fields.length) return <p className="text-muted">This type has no fields yet.</p>;
+  return (
+    <div className="flex flex-col gap-7">
+      {fields.map((field) => (
+        <Input
+          key={field.id}
+          field={field}
+          path={[...path, field.key]}
+          value={value?.[field.key]}
+          nested={nested}
+          siblings={{ title: title && value?.[title.key] }}
+        />
+      ))}
+    </div>
+  );
+}

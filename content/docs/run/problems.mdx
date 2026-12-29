@@ -1,0 +1,105 @@
+---
+title: Problems and answers
+description: Start from what you see.
+---
+
+Most answers are in the [log](/docs/run/monitor#read-the-log). The commands below are for the production setup. On your computer, look at the terminals where the server and the worker run.
+
+## See which part is down
+
+```bash
+docker compose --env-file backend/.env.production --file docker-compose.production.yml ps --all
+```
+
+`migrate` and `prepare-storage` do their work once and then stop with `Exited (0)`. That is right. Every other part must be `Up`.
+
+## The server does not start
+
+Its last line says which setting is wrong, for example `RUSHWORK_TWO_STEP_KEY is not set`:
+
+```bash
+docker compose --env-file backend/.env.production --file docker-compose.production.yml logs --tail 20 server migrate
+```
+
+Correct it in `backend/.env.production` and run `npm run production` again. [Configuration](/docs/run/configuration) explains every setting.
+
+## The browser warns about the certificate
+
+Caddy could not get one. Check three things:
+
+1. Both hostnames point to this server.
+2. The ports 80 and 443 are open, also in the firewall of your provider.
+3. There is no AAAA record. This setup answers on IPv4 only.
+
+The log of `caddy` says what the certificate authority answered. After several failures it makes you wait, so correct the reason before you try again.
+
+## "Not available" on every page
+
+The server or PostgreSQL does not answer. Open **Status** if you are still signed in, or look at the list of parts above. After a restart, the server needs a few seconds.
+
+## Nobody can sign in
+
+| You see                                               | Reason                                                                                                                                      |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| "This page was open for too long", every time         | The page was opened at another address than `RUSHWORK_PUBLIC_URL`. Use exactly that one                                                     |
+| "Email or password is incorrect", for everybody       | The log says "A password hash cannot be opened"? Then the password key is not the one from before. Write the old key back                   |
+| "Email or password is incorrect", for one person      | A wrong password, a [pause after several tries](/docs/account/password#when-sign-in-pauses), or a closed account                            |
+| "Too many tries. Try again in ..." for a whole office | Everybody there shares one network address. Check `TRUSTED_PROXIES` if you use your own proxy, because otherwise all visitors look like one |
+
+## Every code from the authenticator app is refused
+
+If it happens to everybody, the clock of the server is wrong. Run `timedatectl` on the server and turn on the time synchronization. If it happens to one person, it is the [clock of their phone](/docs/account/two-step-codes#when-a-code-is-always-refused).
+
+## Emails do not arrive
+
+1. Is the worker `Up`? Only the worker sends emails.
+
+2. Does its log say "The mail server refused or did not answer"? Then check `SMTP_URL`. Special characters in the password must be written as in web addresses, such as `%40` for `@`. Keep the single quotes around the value.
+
+3. Does the log show no problem? Then the mail server took the email. Look in the spam folder, and check that `MAIL_FROM` is an address that this mail server may send from. SPF and DKIM records for your domain help.
+
+Emails are tried again for about 7 hours. After you corrected the setting, those that wait go out by themselves. For older ones, ask for a new link.
+
+## Files cannot be uploaded
+
+| The Studio says                            | Reason                                                                                                                                             |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "This server has no storage for files yet" | `STORAGE_URL` and the three settings with it are missing                                                                                           |
+| "The storage did not take the file"        | The browser cannot reach the media hostname, or that name is not in `RUSHWORK_MEDIA_ORIGINS`, or the storage does not allow `PUT` from your Studio |
+| "The check takes longer than usual"        | The worker is stopped or busy                                                                                                                      |
+| "Rushwork does not take this kind of file" | See [files and formats](/docs/write/media#files-and-formats)                                                                                       |
+
+## Websites get no content
+
+Ask with the key yourself:
+
+```bash
+curl --include https://cms.example.com/delivery/v1/key --header "Authorization: Bearer $RUSHWORK_KEY"
+```
+
+- `401 key_invalid`: the key is wrong, ended or revoked, or the project is archived or closed.
+- `403 origin_not_allowed`: the [website](/docs/build/websites) of this public key is not verified for its environment.
+- `200`, but the list is empty: nothing is published to the environment that the answer names.
+- `429`: more than 600 requests in a minute. Let your website [keep answers for a while](/docs/build/fetch-content#ask-less-often).
+
+## A webhook gets nothing
+
+Open it in the Studio. The list below shows each message and the answer it got. If it is switched off, correct your address and switch it on. If nothing is in the list, the webhook does not listen to this event or this environment.
+
+## The disk is full
+
+PostgreSQL stops when it cannot write. Make room first, for example with old images of Docker, and then start everything again:
+
+```bash
+docker image prune
+```
+
+<Warning>
+
+Never run `docker volume prune` or `docker compose down --volumes`. The volumes hold your database and your files.
+
+</Warning>
+
+## Still stuck
+
+Collect the version (`git log -1`), the last lines of the log, and what you did before it happened. Remove hostnames and names that you do not want to share. Then open an issue where you got the code.

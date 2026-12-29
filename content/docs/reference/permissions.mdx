@@ -1,0 +1,35 @@
+---
+title: Permissions
+description: The words that a role is made of.
+---
+
+A role holds any number of these. The API uses the same words.
+
+<PermissionTable />
+
+Owners hold all of them, and they alone can archive, delete and restore a project.
+
+## Rules
+
+- Nobody can create, change or give a role that holds more than their own.
+- A change counts with the next click of each person. Nobody has to sign in again.
+- Owners need [two-step codes](/docs/account/two-step-codes). So does everyone whose role includes `project.settings.update`, `members.invite`, `members.remove` or `roles.manage`. The project stays closed to them until they turn them on.
+- An [app](/docs/build/apps) can hold only the permissions about content, types and files, and never more than the person who gives them has.
+- The last owner of a project cannot leave.
+
+## Which ones belong together
+
+Some permissions are of little use alone:
+
+| To let someone          | Give                                                                                                           |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Read everything         | `project.read`, `content.read`                                                                                 |
+| Write drafts            | The two above, `content.create`, `content.update`, `media.upload`                                              |
+| Put them online         | The same, and `content.publish`                                                                                |
+| Approve texts of others | `project.read`, `content.read`, `content.review`                                                               |
+| Build the website       | `project.read`, `content.read`, `types.manage`, `websites.read`, `websites.manage`, `keys.read`, `keys.manage` |
+| Manage the team         | `project.read`, `members.read`, `members.invite`, `members.remove`, `roles.manage`                             |
+
+`project.read` opens the project itself. A role without it opens nothing.
+
+[Roles](/docs/manage/roles) shows how to make a role from these, and which ones the five starting roles hold.

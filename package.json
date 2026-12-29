@@ -1,0 +1,55 @@
+{
+  "name": "rushwork",
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "services": "docker compose --env-file backend/.env up --detach --wait",
+    "production": "docker compose --env-file backend/.env.production --file docker-compose.production.yml up --detach --build",
+    "api": "cd backend && cargo run -- serve",
+    "worker": "cd backend && cargo run -- worker",
+    "migrate": "cd backend && cargo run -- migrate",
+    "storage": "cd backend && cargo run -- storage",
+    "setup-code": "cd backend && cargo run -- setup-code",
+    "dev": "next dev --hostname 127.0.0.1",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1",
+    "lint": "eslint . && prettier --check . && node scripts/check-docs.mjs",
+    "format": "prettier --write .",
+    "test:docs": "node --test scripts/docs-samples.test.mjs",
+    "test:e2e": "playwright test",
+    "test:caddy": "node --test docker/caddy/attacks.test.mjs"
+  },
+  "dependencies": {
+    "@phosphor-icons/react": "2.1.10",
+    "@tiptap/pm": "3.35.3",
+    "@tiptap/react": "3.35.3",
+    "@tiptap/starter-kit": "3.35.3",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "fumadocs-core": "17.0.3",
+    "fumadocs-mdx": "16.1.6",
+    "next": "16.5.3",
+    "next-themes": "0.4.6",
+    "radix-ui": "1.9.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwind-merge": "3.7.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.1",
+    "@tailwindcss/postcss": "4.3.5",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.5.3",
+    "prettier": "3.10.3",
+    "prettier-plugin-tailwindcss": "0.8.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3"
+  }
+}

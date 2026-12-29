@@ -1,0 +1,160 @@
+---
+title: Import content
+description: Bring entries and files from another system into a project, with a script that can stop and go on.
+---
+
+An import is an [app](/docs/build/apps): a script of yours with a token. It writes drafts. You look at them, and then publish.
+
+## Before you start
+
+1. Create the [content types](/docs/build/content-types) by hand. Think about their names now, because API names cannot change later.
+
+2. Add the languages. "Different in each language" cannot change once there are entries.
+
+3. Add an app with the permissions to read and write content and to upload files. Copy its token.
+
+4. Try it in a project of its own first. You can delete that project afterwards.
+
+## The function that asks
+
+It waits when Rushwork says "too many", and shows which value of a document does not fit:
+
+```js title="rushwork.js"
+// RUSHWORK_PROJECT is like https://cms.example.com/api/v1/projects/north-site-7k2m
+export async function rushwork(method, path, body) {
+  for (;;) {
+    const answer = await fetch(process.env.RUSHWORK_PROJECT + path, {
+      method,
+      headers: { Authorization: `Bearer ${process.env.RUSHWORK_TOKEN}`, "content-type": "application/json" },
+      body: body && JSON.stringify(body),
+    });
+    if (answer.status === 204) return null;
+    const data = await answer.json();
+    if (answer.ok) return data;
+    const { code, message, problems = [], retry_after_seconds } = data.error;
+    if (!retry_after_seconds) {
+      const where = problems.map(({ path, problem }) => `${path}: ${problem}`).join(", ");
+      throw new Error(`${code}: ${message} ${where}`);
+    }
+    await new Promise((done) => setTimeout(done, retry_after_seconds * 1000));
+  }
+}
+```
+
+## Upload a file
+
+A file goes straight to the storage and not through the API, so it takes three steps: ask for an address, send the file there, and say that it arrived. Then the server checks it.
+
+```js title="upload.js"
+import { readFile } from "node:fs/promises";
+import { basename } from "node:path";
+
+import { rushwork } from "./rushwork.js";
+
+export async function upload(path) {
+  const file = await readFile(path);
+  const { id, url } = await rushwork("POST", "/media", { name: basename(path), bytes: file.length });
+  const sent = await fetch(url, { method: "PUT", body: file });
+  if (!sent.ok) throw new Error(`The storage answered ${sent.status}`);
+  let media = await rushwork("POST", `/media/${id}/uploaded`);
+  while (media.state === "checking") {
+    await new Promise((done) => setTimeout(done, 1000));
+    media = await rushwork("GET", `/media/${id}`);
+  }
+  if (media.state === "refused") throw new Error(`${path} was refused: ${media.problem}`);
+  return id;
+}
+```
+
+Do not send a `content-type` or the token to the storage. The server finds out by itself what the file is.
+
+## Import articles
+
+This reads a file `articles.json` with a list like `[{ "title": "...", "address": "...", "text": "...", "picture": "boats.jpg" }]`:
+
+```js title="import-articles.js"
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+
+import { rushwork } from "./rushwork.js";
+import { upload } from "./upload.js";
+
+const read = (name) => JSON.parse(readFileSync(name, "utf8"));
+const done = existsSync("done.json") ? read("done.json") : {};
+
+const richText = (text) => ({
+  type: "doc",
+  content: text
+    .split(/\n{2,}/)
+    .map((part) => part.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .map((part) => ({ type: "paragraph", content: [{ type: "text", text: part }] })),
+});
+
+for (const { title, address, text, picture } of read("articles.json")) {
+  if (done[address]) continue;
+  const entry = await rushwork("POST", "/entries", {
+    type: "article",
+    document: {
+      title,
+      address,
+      body: text ? richText(text) : undefined,
+      picture: picture ? await upload(picture) : undefined,
+    },
+  });
+  done[address] = entry.id;
+  writeFileSync("done.json", JSON.stringify(done, null, 2));
+  console.log(`${title}: ${entry.id}`);
+}
+```
+
+Run it with Node.js 22 or newer:
+
+```bash
+RUSHWORK_PROJECT=https://cms.example.com/api/v1/projects/north-site-7k2m node import-articles.js
+```
+
+Give it the token as `RUSHWORK_TOKEN` in the same way, or in a file with `node --env-file=.env`.
+
+`done.json` remembers what is there. If the script stops, start it again and it goes on after the last entry.
+
+## Entries that point to others
+
+Import the others first. A reference holds the ID of an entry that already exists, so keep the IDs of the authors and use them in the articles.
+
+## Other languages
+
+An entry begins in the main language. Add another one as a version of its own. `number` is `0`, because nothing is written in this language yet:
+
+```js
+await rushwork("POST", `/entries/${entry.id}/document`, {
+  language: "de",
+  number: 0,
+  document: { title: "Öffnungszeiten", address: "oeffnungszeiten" },
+});
+```
+
+Send only fields that are different in each language.
+
+## Publish
+
+Look at a few entries in the Studio first. Then publish the main language before the others:
+
+```js
+await rushwork("POST", `/entries/${entry.id}/publish`, { environment: "production", language: "en", number: 1 });
+```
+
+## How long it takes
+
+| What an app may do | At most         |
+| ------------------ | --------------- |
+| New entries        | 600 in an hour  |
+| Uploads            | 500 in an hour  |
+| Saves              | 60 in a minute  |
+| Publishing         | 120 in a minute |
+| All requests       | 300 in a minute |
+
+So 3,000 articles need about five hours. The script waits by itself. Let it run overnight.
+
+## Afterwards
+
+Remove the app. What it wrote stays, with its name beside it.

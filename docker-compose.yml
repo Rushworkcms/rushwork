@@ -1,0 +1,90 @@
+# PostgreSQL, Redis, a file store and a mail catcher for development. Start with: npm run services
+# They listen on this computer only.
+name: rushwork
+
+services:
+  postgres:
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/new-env.sh first}
+      RUSHWORK_OWNER_PASSWORD: ${RUSHWORK_OWNER_PASSWORD:?}
+      RUSHWORK_APP_PASSWORD: ${RUSHWORK_APP_PASSWORD:?}
+      RUSHWORK_DELIVERY_PASSWORD: ${RUSHWORK_DELIVERY_PASSWORD:?}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ./docker/postgres/roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "rushwork_app", "-d", "rushwork", "-h", "127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    # Nothing here has to survive a restart. PostgreSQL holds the truth.
+    command:
+      [
+        "sh",
+        "-c",
+        'exec redis-server --requirepass "$$REDIS_PASSWORD" --save '''' --maxmemory 128mb --maxmemory-policy allkeys-lru',
+      ]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?}
+    ports: ["127.0.0.1:6379:6379"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # Pictures and other files. After its first start: npm run storage
+  storage:
+    image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
+    # Only the file store and its S3 interface. No statistics are sent, and nothing else is started.
+    command:
+      [
+        "mini",
+        "-dir=/data",
+        "-ip=127.0.0.1",
+        "-master.telemetry=false",
+        "-webdav=false",
+        "-admin.ui=false",
+        "-mq.broker=false",
+        "-vector=false",
+        "-s3.port.iceberg=0",
+        "-s3.port.lance=0",
+        "-s3.autoCreateBucket=false",
+      ]
+    environment:
+      AWS_ACCESS_KEY_ID: ${STORAGE_KEY_ID:?Run scripts/new-env.sh first}
+      AWS_SECRET_ACCESS_KEY: ${STORAGE_SECRET_KEY:?}
+    ports: ["127.0.0.1:8333:8333"]
+    volumes: ["storage:/data"]
+    security_opt: ["no-new-privileges:true"]
+    user: "1000:1000"
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8333"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # Keeps every email instead of sending it. Read them at http://127.0.0.1:8025
+  mail:
+    image: axllent/mailpit:v1.35.1
+    ports: ["127.0.0.1:1025:1025", "127.0.0.1:8025:8025"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+
+volumes:
+  postgres:
+  storage:

@@ -1,0 +1,52 @@
+---
+title: Help people with their accounts
+description: Commands for the person who runs the server.
+---
+
+These things are done with a command on the server and not in the Studio, so a stolen session can never do them.
+
+With the production setup, write this before each command:
+
+```bash
+docker compose --env-file backend/.env.production --file docker-compose.production.yml exec server rushwork setup-code
+```
+
+On your computer, run `cargo run -- setup-code` in the folder `backend`. Replace `setup-code` with the command you need.
+
+## Someone lost their phone
+
+A recovery code signs them in, and then they can replace the app. If the codes are gone too, make sure it is really them. Then run:
+
+```text
+rushwork reset-two-step name@example.com
+```
+
+Their password and their passkeys stay, every device is signed out, and they get an email about it.
+
+## Someone leaves, or an account looks stolen
+
+Close the account and sign it out everywhere:
+
+```text
+rushwork suspend-account name@example.com
+```
+
+The person cannot sign in in any way, also not with a passkey or a connected account, and cannot reset the password. Their projects and API keys stay as they are, so look through the keys they created. To let them in again:
+
+```text
+rushwork open-account name@example.com
+```
+
+To end every session and keep the account open:
+
+```text
+rushwork sign-out name@example.com
+```
+
+## Someone forgot their password
+
+They choose **Forgot password** on the sign-in page. You never see or choose a password for someone else.
+
+## A project must close now
+
+Open **Server projects** in the Studio and choose **Suspend**. It closes for its members at once and its keys stop. Only you can open it again.

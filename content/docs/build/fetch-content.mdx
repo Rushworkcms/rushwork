@@ -1,0 +1,178 @@
+---
+title: Fetch content
+description: Read published entries from Next.js or any other program.
+---
+
+You need an [API key](/docs/build/api-keys) and one [published entry](/docs/write/publish). The examples use a type with the API name `article`.
+
+## Read a list
+
+```bash
+curl "https://cms.example.com/delivery/v1/content/article?sort=-day&per_page=10" \
+  --header "Authorization: Bearer $RUSHWORK_KEY"
+```
+
+```json
+{
+  "entries": [
+    {
+      "id": "0199f3c2-5d1e-7a40-9a51-2f6d1c0b7e11",
+      "type": "article",
+      "slug": "opening-hours",
+      "language": "en",
+      "languages": ["en", "de"],
+      "first_published_at": "2026-12-29T10:15:00Z",
+      "published_at": "2026-12-29T10:15:00Z",
+      "content": { "title": "Opening hours", "address": "opening-hours", "day": "2026-12-29" }
+    }
+  ],
+  "page": 1,
+  "per_page": 10,
+  "total": 1
+}
+```
+
+`content` holds the values by the API names of the fields. [Field types](/docs/reference/field-types#in-the-delivery-api) shows how each kind looks.
+
+## Read one entry
+
+| Address                                       | Gives                                     |
+| --------------------------------------------- | ----------------------------------------- |
+| `/delivery/v1/content/article/opening-hours`  | The article with this address             |
+| `/delivery/v1/content/article/0199f3c2-5d1e…` | The article with this ID                  |
+| `/delivery/v1/single/settings`                | The only entry of a type of kind "single" |
+
+An entry that is not published answers `404`.
+
+## Filter and sort
+
+| Add to the address        | Meaning                                                                   |
+| ------------------------- | ------------------------------------------------------------------------- |
+| `where.featured=true`     | The value is the same                                                     |
+| `where.topics=news`       | A field with several values has this one                                  |
+| `where.author=0199f3c2…`  | Points to this entry                                                      |
+| `where.price.from=5`      | 5 or more. `where.price.to=20` is 20 or less                              |
+| `sort=title`, `sort=-day` | Smallest first, or largest first. Without it, newest first                |
+| `page=2`, `per_page=50`   | Up to 100 on a page and up to page 1000                                   |
+| `language=de`             | Another language. Without it, the main one                                |
+| `include=1`               | Entries that others point to come with their content, up to 3 levels deep |
+
+Several filters must all fit. Ranges and sorting work with text, addresses, numbers, dates, and yes or no.
+
+A word that Rushwork does not know is an error and never ignored. A typing mistake in a filter would otherwise show everything.
+
+## Next.js
+
+Keep the key and the address in one file that never reaches the browser:
+
+```js title="lib/rushwork.js"
+import "server-only";
+
+export async function rushwork(path) {
+  const answer = await fetch(`${process.env.RUSHWORK_URL}/delivery/v1/${path}`, {
+    headers: { Authorization: `Bearer ${process.env.RUSHWORK_KEY}` },
+    next: { revalidate: 60 },
+  });
+  if (answer.status === 404) return null;
+  if (!answer.ok) throw new Error(`Rushwork answered ${answer.status}`);
+  return answer.json();
+}
+```
+
+```bash title=".env.local"
+RUSHWORK_URL=https://cms.example.com
+RUSHWORK_KEY=
+```
+
+Then read an entry in a page:
+
+```jsx title="app/articles/[slug]/page.jsx"
+import { notFound } from "next/navigation";
+
+import { Article } from "@/components/article";
+import { rushwork } from "@/lib/rushwork";
+
+export default async function Page({ params }) {
+  const { slug } = await params;
+  const entry = await rushwork(`content/article/${encodeURIComponent(slug)}?include=1`);
+  if (!entry) notFound();
+  return <Article entry={entry} />;
+}
+```
+
+With `revalidate: 60`, a change shows on the website after a minute at most. Set it to `0` to ask every time.
+
+## Show rich text
+
+Rich text is a tree and not HTML, so your own components decide how it looks and no script can hide in it. This one covers every node:
+
+```jsx title="components/rich-text.jsx"
+const MARKS = { bold: "strong", italic: "em", strike: "s", code: "code" };
+const BLOCKS = {
+  paragraph: "p",
+  bulletList: "ul",
+  orderedList: "ol",
+  listItem: "li",
+  blockquote: "blockquote",
+};
+
+function Text({ text, marks = [] }) {
+  return marks.reduce((inside, { type, attrs }) => {
+    if (type === "link") return <a href={attrs.href}>{inside}</a>;
+    const Mark = MARKS[type];
+    return <Mark>{inside}</Mark>;
+  }, text);
+}
+
+export function RichText({ node }) {
+  const inside = node.content?.map((child, index) => <RichText key={index} node={child} />);
+  if (node.type === "doc") return inside;
+  if (node.type === "text") return <Text {...node} />;
+  if (node.type === "hardBreak") return <br />;
+  if (node.type === "horizontalRule") return <hr />;
+  if (node.type === "codeBlock") {
+    return (
+      <pre>
+        <code>{inside}</code>
+      </pre>
+    );
+  }
+  if (node.type === "heading") {
+    const Heading = `h${node.attrs.level}`;
+    return <Heading>{inside}</Heading>;
+  }
+  const Block = BLOCKS[node.type];
+  return <Block start={node.attrs?.start}>{inside}</Block>;
+}
+```
+
+Use it as `<RichText node={entry.content.body} />`.
+
+## Pictures
+
+A picture comes with several widths, so the browser can take the smallest one that is sharp:
+
+```jsx title="components/picture.jsx"
+export function Picture({ media, sizes = "100vw" }) {
+  return (
+    <img
+      src={media.url}
+      srcSet={media.sizes.map(({ url, width }) => `${url} ${width}w`).join(", ") || undefined}
+      sizes={sizes}
+      width={media.width}
+      height={media.height}
+      alt={media.description ?? ""}
+    />
+  );
+}
+```
+
+## From a browser
+
+Use a public key. The address of the page must be a [verified website](/docs/build/websites) of the environment of that key. On the development environment, `http://localhost` works too.
+
+## Ask less often
+
+Each answer has an `etag`. Send it back as `if-none-match`, and you get `304` without a body while nothing has changed. Browsers do this by themselves.
+
+A key can ask 600 times in a minute. After that the answer is `429` with `retry_after_seconds`.

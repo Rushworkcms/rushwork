@@ -1,0 +1,94 @@
+---
+title: Other languages and tools
+description: Read content from Python, plain JavaScript, a terminal, or anything that speaks HTTP.
+---
+
+There is no library to install. One `GET` request with one header is enough in every language.
+
+## The three rules
+
+1. Send the key in the header `Authorization: Bearer ...`, never in the address.
+2. Treat `404` as "not published" and not as a mistake.
+3. When the answer is `429`, wait as many seconds as the header `Retry-After` says.
+
+## Terminal
+
+```bash
+curl --silent "https://cms.example.com/delivery/v1/content/article?where.featured=true" \
+  --header "Authorization: Bearer $RUSHWORK_KEY"
+```
+
+## Python
+
+This uses only what comes with Python:
+
+```python title="rushwork.py"
+import json
+import os
+from urllib.error import HTTPError
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
+
+
+def rushwork(path, **query):
+    address = f"{os.environ['RUSHWORK_URL']}/delivery/v1/{quote(path)}?{urlencode(query)}"
+    request = Request(address, headers={"Authorization": f"Bearer {os.environ['RUSHWORK_KEY']}"})
+    try:
+        with urlopen(request, timeout=10) as answer:
+            return json.load(answer)
+    except HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+
+
+def every(content_type, **query):
+    """Every published entry of a type, page by page."""
+    page = 1
+    while True:
+        answer = rushwork(f"content/{content_type}", page=page, per_page=100, **query)
+        yield from answer["entries"]
+        if page * 100 >= answer["total"]:
+            return
+        page += 1
+```
+
+```python title="titles.py"
+from rushwork import every
+
+for entry in every("article", sort="title"):
+    print(entry["slug"], entry["content"]["title"])
+```
+
+A filter has a dot in its name, so write it as `every("article", **{"where.featured": "true"})`.
+
+## JavaScript in the browser
+
+You need a **public** key, and the page must be on a [verified website](/docs/build/websites). A secret key is refused here, because every visitor could copy it.
+
+```js title="articles.js"
+export async function showArticles(list) {
+  const answer = await fetch("https://cms.example.com/delivery/v1/content/article?sort=title", {
+    headers: { Authorization: "Bearer rw_pub_your-key" },
+  });
+  if (!answer.ok) throw new Error(`Rushwork answered ${answer.status}`);
+  const { entries } = await answer.json();
+  for (const { content } of entries) {
+    const item = document.createElement("li");
+    item.textContent = content.title;
+    list.append(item);
+  }
+}
+```
+
+`textContent` writes the title as text. With `innerHTML`, a `<` in a title would become part of your page.
+
+## Build a client from the description
+
+The API describes itself in the OpenAPI format. Print it on the computer where Rushwork runs, in the folder `backend`:
+
+```bash
+cargo run -- openapi > rushwork.json
+```
+
+Generators for many languages read this file. The same file makes the [endpoint pages](/docs/reference/endpoints) of this documentation.

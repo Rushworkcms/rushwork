@@ -1,0 +1,46 @@
+---
+title: Create your first project
+description: A project holds the content of one website, with its people, roles and keys.
+---
+
+1. Open **Projects** and choose **Create project**.
+
+2. Type a name. You can also type the hostname of your website now, or add it later.
+
+3. You are the owner. The project starts with two [environments](/docs/build/environments), production and development, and five [roles](/docs/concepts/projects-and-roles).
+
+The address of the project, such as `/projects/north-site-7k2m`, is made from its name and four random characters. It stays the same when you rename the project, so links to it keep working.
+
+## Put a first entry online
+
+1. Open **Content types** and choose **Create type**. Type the name "Article".
+
+2. Add a field of the kind **Text** called "Title", and one of the kind **Address** called "Address".
+
+3. Open **Content**, choose **New entry**, fill in both and choose **Save draft**.
+
+4. Choose **Publish**, and **Publish** again.
+
+5. Open **API keys** and create a secret key for production. Then ask for the article:
+
+   ```bash
+   curl http://localhost:3000/delivery/v1/content/article \
+     --header "Authorization: Bearer $RUSHWORK_KEY"
+   ```
+
+The answer holds your entry. [Build your first website](/docs/start/first-website) shows it on a page, step by step.
+
+## Invite someone
+
+1. Open **Invitations** in your project.
+
+2. Type the email address and choose a role. You see only roles that hold no more than your own.
+
+3. The person gets a link that works once, for 7 days, and only for that address. They sign in or create an account, and then they are in.
+
+Someone can become an owner later, on their page under **Members**. An email link alone never makes an owner.
+
+<Note>
+  People whose role can invite or remove others, change roles or change the settings need two-step codes. The project
+  stays closed to them until they set them up.
+</Note>

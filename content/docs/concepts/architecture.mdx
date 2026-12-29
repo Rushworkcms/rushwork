@@ -1,0 +1,53 @@
+---
+title: Architecture
+description: The parts of an installation and what each one may do.
+---
+
+| Part             | Does                                                                     | Never does                                                 |
+| ---------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| Caddy            | HTTPS, size and time limits                                              |                                                            |
+| Studio (Next.js) | Shows the screens                                                        | Decide permissions, read the database, hold a secret       |
+| Server (Rust)    | Answers both APIs and makes every decision                               |                                                            |
+| Worker (Rust)    | Emails, webhooks, planned changes, checking uploads, DNS checks, erasing | Answer requests                                            |
+| PostgreSQL       | Holds the truth, also the list of waiting jobs                           |                                                            |
+| Storage          | Holds uploaded files                                                     | Hold anything that is not public, except uploads for a day |
+| Redis            | Shares limits between servers                                            | Hold anything that must survive                            |
+
+The server and the worker are the same program with two commands, so you can run more of the one you need.
+
+## The way of a request
+
+1. Caddy checks the size and writes down the address of the visitor.
+2. The server looks up the session in PostgreSQL. An ended session is dead with the next request, because nothing remembers it.
+3. For a change, it checks the token of the form and where the request came from.
+4. It reads the project **as a member of it**. If there is none, the answer is "not found".
+5. It asks whether the role includes this permission.
+6. The change, its event in the activity list and its email job are saved together or not at all.
+
+## Projects stay apart
+
+Two locks work independently. Every query names the project, and PostgreSQL itself hides the rows of all other projects from the connection. A forgotten condition in one query finds nothing instead of the content of a stranger.
+
+The delivery API uses a third database role that cannot read a single account table.
+
+## Requests to other servers
+
+Webhooks and DNS checks are the places where someone in a project decides where the server connects to. Each time, the worker looks the name up itself, refuses addresses of private networks, and connects to exactly the address it checked. So a name cannot point somewhere else a moment later. It follows no redirect and stores nothing of the answer but the status.
+
+## Programs of others
+
+There are no plugins that run inside of the server, because such code could read every project. A program works from outside, as an [app](/docs/build/apps) with a few permissions in one project, and hears about changes through [webhooks](/docs/build/webhooks).
+
+## Drafts stay inside
+
+Publishing copies a version into a table of its own. The delivery role can read that table and has no right to the one with drafts, so a mistake in a filter cannot show a draft. Only a preview and a key that includes drafts use the other role.
+
+## When a part is down
+
+| Part        | What happens                                                                                                                |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Redis       | Everything works. Limits count in each server alone                                                                         |
+| Mail server | Jobs wait and are tried again. The screens say that emails are late                                                         |
+| Storage     | Files cannot be uploaded or shown. Everything else works                                                                    |
+| Worker      | Emails, webhooks, planned changes, uploads and DNS checks wait. A job that stopped halfway is taken over by the next worker |
+| PostgreSQL  | Everything answers "not available". Nobody gets in by accident                                                              |

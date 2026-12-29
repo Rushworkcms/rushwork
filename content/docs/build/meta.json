@@ -1,0 +1,19 @@
+{
+  "title": "Build",
+  "pages": [
+    "index",
+    "---Model---",
+    "content-types",
+    "environments",
+    "websites",
+    "---Read content---",
+    "api-keys",
+    "fetch-content",
+    "other-programs",
+    "preview",
+    "---Connect programs---",
+    "webhooks",
+    "apps",
+    "import"
+  ]
+}

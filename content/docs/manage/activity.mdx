@@ -1,0 +1,32 @@
+---
+title: Activity of a project
+description: Who changed what, and when. Nobody can edit this list.
+---
+
+Open **Activity** in the project. You need a role that includes "Change project settings and read its activity".
+
+Each line says what happened, who did it, with which kind of device, and when. The newest is at the top. **Older** goes back.
+
+## What is in it
+
+- People: invited, joined, left, removed, given another role.
+- Delivery: websites, environments, keys, webhooks and apps that were added, changed or removed.
+- Content types: every change to a type or a field.
+- Entries: created, published, taken offline, deleted and restored. Saves are not here, because each entry has its own list of [versions](/docs/write/versions).
+- Refused tries: somebody asked for something that their role does not include.
+
+[Activity events](/docs/reference/activity#projects) lists each one with the word that the API uses.
+
+## What is not in it
+
+No text of your content, no keys, no passwords, no email addresses that strangers typed, and no network addresses of other members.
+
+## Three things worth a look
+
+| You see                               | Think about                                                                                           |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Someone tried a revoked API key       | A program still uses the old key, or somebody has a copy. Both end with nothing, but find the program |
+| Refused: the role does not include it | Often a person who needs another role. Many in a row from one person are a reason to ask              |
+| A role changed or a member joined     | Check that you know why                                                                               |
+
+The list cannot be changed or shortened, not by an owner and not by the server itself.

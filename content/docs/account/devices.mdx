@@ -1,0 +1,39 @@
+---
+title: Devices and activity
+description: See where your account is open, and what happened to it.
+---
+
+## Devices
+
+Open **Your account**, **Devices**. Each line is a browser that is signed in, with its network address, when it was last used, and when it signed in. **Now** marks the one in front of you.
+
+- **Sign out** ends one of them. It has to sign in again before it can open anything.
+- **Sign out everywhere else** ends all but this one.
+
+Both count from the next click on that device. A device also signs itself out after an hour without use, and after a day in total, unless the person who runs your server chose other times.
+
+## Security activity
+
+This list shows sign-ins, refused tries and every change to your account, with the device and the address. Nobody can edit it, and nobody else in your projects sees it.
+
+| You see                                                              | It means                                                                                                |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Sign-in refused: wrong password or passkey, or a pause after several | Somebody typed your address with a wrong password. Often it was you                                     |
+| Sign-in refused: right password, wrong code                          | Somebody knows your password. If it was not you, change it now                                          |
+| Link for a new password requested                                    | Somebody typed your address under **Forgot password?**. Without your email, the link is useless to them |
+
+[Activity events](/docs/reference/activity#accounts) lists all of them.
+
+## If something looks wrong
+
+1. Choose **Sign out everywhere else** under **Devices**.
+
+2. [Change your password](/docs/account/password#change-it).
+
+3. Open **Security**. Remove passkeys and connected accounts that you do not know.
+
+4. Choose **Make new codes** under **Two-step codes**.
+
+5. Tell the owner of your projects, so they can look through the [activity of the project](/docs/manage/activity).
+
+You also get an email after a sign-in on a new device and after each change above. If you get one that you did not expect, start with step 1.

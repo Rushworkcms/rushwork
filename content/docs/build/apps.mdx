@@ -1,0 +1,74 @@
+---
+title: Apps
+description: Let a program write in a project, with a token and only the permissions it needs.
+---
+
+An app is a program of yours that works in one project, for example an import, a translation service or a script. It runs where you want. Rushwork never runs code of others inside of the server.
+
+A website that only reads needs an [API key](/docs/build/api-keys) instead.
+
+## Add one
+
+You need a role that includes "Add, change and remove apps".
+
+1. Open **Apps** and choose **Add app**.
+
+2. Type a name. It stands beside everything the app writes.
+
+3. Choose its permissions. You can only give what your own role holds.
+
+4. Copy the token. It is shown once, because Rushwork keeps only a fingerprint of it.
+
+## Use it
+
+An app calls the same [admin API](/docs/reference/api#admin-api) as the Studio, with its token instead of a session. It needs no `x-csrf-token`.
+
+```js title="import.js"
+const project = "https://cms.example.com/api/v1/projects/north-site-7k2m";
+
+export async function rushwork(method, path, body) {
+  const answer = await fetch(`${project}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${process.env.RUSHWORK_TOKEN}`,
+      "content-type": "application/json",
+    },
+    body: body && JSON.stringify(body),
+  });
+  const data = answer.status === 204 ? null : await answer.json();
+  if (!answer.ok) throw new Error(`${data.error.code}: ${data.error.message}`);
+  return data;
+}
+
+export async function importArticle(title, address) {
+  const entry = await rushwork("POST", "/entries", { type: "article", document: { title, address } });
+  await rushwork("POST", `/entries/${entry.id}/publish`, {
+    environment: "production",
+    language: "en",
+    number: 1,
+  });
+  return entry.id;
+}
+```
+
+The word after `/projects/` is in the address of the Studio when your project is open. Together with a [webhook](/docs/build/webhooks), an app can also act on changes.
+
+## What an app can get
+
+| Can                                  | Cannot                                        |
+| ------------------------------------ | --------------------------------------------- |
+| Read, write, publish, delete content | Approve a review                              |
+| Change content types                 | See or change people, roles, keys or websites |
+| Upload and delete files              | Change settings, webhooks or other apps       |
+
+A version that an app wrote counts as written by the person who made its token. So nobody can approve their own text by sending it through an app.
+
+## Stop it
+
+**New token** stops the old one at once. **Remove app** stops it for good. What it wrote stays, with its name.
+
+An app keeps working when the person who added it leaves the project. Look through the list when someone leaves.
+
+## Limits
+
+A project can have 50 apps. Each one can send 300 requests in a minute.

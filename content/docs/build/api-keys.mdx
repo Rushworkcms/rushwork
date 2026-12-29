@@ -1,0 +1,59 @@
+---
+title: API keys
+description: Your website sends a key to read content from one environment of one project.
+---
+
+## Create a key
+
+1. Open **API keys** in your project and choose **Create key**.
+
+2. Choose the kind:
+
+   | Kind   | For                           | From a browser                   |
+   | ------ | ----------------------------- | -------------------------------- |
+   | Secret | A program on your server      | Refused                          |
+   | Public | Code that runs in the browser | Only from your verified websites |
+
+3. Choose the environment and an end date, and create the key.
+
+4. Copy it now. Rushwork keeps only a fingerprint of the key, so nobody can show it again.
+
+## Try it
+
+The answer names the project and the environment of the key:
+
+```bash
+curl https://cms.example.com/delivery/v1/key \
+  --header "Authorization: Bearer $RUSHWORK_KEY"
+```
+
+```json
+{ "project": "North site", "environment": "production", "kind": "secret", "drafts": false }
+```
+
+A wrong, ended or revoked key gets `401` with the code `key_invalid`. The answer does not say which of the three it is.
+
+## Keep a secret key secret
+
+Read it from a setting of your server, never from code that you share:
+
+```js title="lib/rushwork.js"
+const answer = await fetch("https://cms.example.com/delivery/v1/key", {
+  headers: { Authorization: `Bearer ${process.env.RUSHWORK_KEY}` },
+});
+```
+
+In Next.js, a name that starts with `NEXT_PUBLIC_` goes to the browser. Never use such a name for a secret key.
+
+When a secret key arrives from a browser, Rushwork refuses it with `browser_refused`. Revoke the key then, because everyone who opened the page could copy it.
+
+## Replace a key
+
+Choose **Replace key** on the page of the key. You get a new one, and the old one keeps working for an hour, a day or 7 days. Change your website in that time.
+
+If someone else may have the key, choose **Revoke key**. It stops with the next request.
+
+<Note>
+  A public key is not a secret. The website list stops other pages from using it in a browser, but anyone can copy it
+  and use it in a program. That is why it can read published content only.
+</Note>

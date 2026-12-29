@@ -1,0 +1,114 @@
+---
+title: Field types
+description: What each kind of field holds, and how its value looks in the API.
+---
+
+| Kind        | In the Studio | Value                                                    | Settings                 |
+| ----------- | ------------- | -------------------------------------------------------- | ------------------------ |
+| `text`      | Text          | One line, up to 1,000 characters                         | `longest`                |
+| `long_text` | Long text     | Several lines, up to 50,000 characters                   | `longest`                |
+| `rich_text` | Rich text     | [JSON](#rich-text)                                       |                          |
+| `slug`      | Address       | Small letters and digits with single hyphens             |                          |
+| `number`    | Number        | A number                                                 | `whole`, `least`, `most` |
+| `yes_no`    | Yes or no     | `true` or `false`                                        |                          |
+| `date`      | Date          | `"2026-12-29"`                                           |                          |
+| `date_time` | Date and time | `"2026-12-29T10:15:00Z"`, always UTC                     |                          |
+| `choice`    | Choice        | The key of an option, or a list of keys                  | `options`, `many`        |
+| `link`      | Link          | `https:`, `http:`, `mailto:`, `tel:`, `/path` or `#part` |                          |
+| `media`     | Media         | The ID of a file, or a list of IDs                       | `kinds`, `many`          |
+| `reference` | Reference     | The ID of an entry, or a list of IDs                     | `types`, `many`          |
+| `component` | Component     | [An object](#components-and-blocks), or a list           | `component`, `many`      |
+| `blocks`    | Blocks        | [A list of objects](#components-and-blocks)              | `components`             |
+
+A value that nobody filled in is missing from the document. It is never `null` or an empty text.
+
+A type can have one address field. No two entries of the type share an address in the same language.
+
+A link that could run a script, such as `javascript:`, is refused.
+
+## Components and blocks
+
+Each object says which component it is. Objects in a list also have a key that stays the same when they move, so your code can use it to keep track of them.
+
+```json
+{
+  "sections": [
+    { "_type": "quote", "_key": "3f9a1c0b7e11", "text": "Over and under.", "person": "Someone" },
+    { "_type": "gallery", "_key": "b27d40c1a95e", "quotes": [] }
+  ]
+}
+```
+
+If you write entries through the API and leave `_key` out, the server makes one.
+
+## Rich text
+
+Rich text is a tree in the format of the Tiptap editor. It never holds HTML.
+
+```json
+{
+  "type": "doc",
+  "content": [
+    { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Opening hours" }] },
+    {
+      "type": "paragraph",
+      "content": [
+        { "type": "text", "text": "See " },
+        { "type": "text", "text": "the map", "marks": [{ "type": "link", "attrs": { "href": "/map" } }] }
+      ]
+    }
+  ]
+}
+```
+
+| Node                        | Contains                                             |
+| --------------------------- | ---------------------------------------------------- |
+| `paragraph`, `heading`      | `text` and `hardBreak`. A heading has `level` 2 to 4 |
+| `bulletList`, `orderedList` | `listItem`. A numbered list can have `start`         |
+| `listItem`, `blockquote`    | Any node                                             |
+| `codeBlock`                 | `text` without marks. It can have `language`         |
+| `horizontalRule`            | Nothing                                              |
+
+A text can have the marks `bold`, `italic`, `strike`, `code` and `link`. The server refuses every other node and mark, and drops attributes it does not know.
+
+## In the delivery API
+
+Websites get the same values, with three differences:
+
+| Kind             | Becomes                                                                                                                         |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `media`          | An object with `id`, `kind`, `name`, `content_type`, `bytes`, `url`, `width`, `height`, `sizes` and `description`               |
+| `reference`      | An object like the entry itself. It has `content` only when you ask with [`include`](/docs/build/fetch-content#filter-and-sort) |
+| Anything retired | Missing                                                                                                                         |
+
+An entry or a file that is not there for websites is left out of its list. A field with only one of them is then missing, so check before you use it.
+
+## Problems
+
+When a document does not fit, the answer is `422` with the code `invalid_content`. Each problem has a path of field names and block keys:
+
+```json
+{
+  "error": {
+    "code": "invalid_content",
+    "problems": [{ "path": "sections/3f9a1c0b7e11/text", "problem": "too_long" }]
+  }
+}
+```
+
+| Problem                                           | Meaning                                                                                                  |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `required`                                        | Empty, but needed to publish                                                                             |
+| `wrong_kind`                                      | For example a text where a number belongs                                                                |
+| `too_long`, `too_many`                            | Over the limit of characters or items                                                                    |
+| `too_small`, `too_big`, `not_whole`               | Outside the limits of a number                                                                           |
+| `invalid_date`, `invalid_link`, `invalid_slug`    | Not in the form above                                                                                    |
+| `invalid_characters`                              | Characters that cannot be shown                                                                          |
+| `taken`                                           | Another entry has this address                                                                           |
+| `taken_live`                                      | Another entry is published at this address                                                               |
+| `unknown_field`, `unknown_option`, `unknown_type` | Not part of the content type                                                                             |
+| `unknown_entry`                                   | The entry does not exist, is deleted, or has the wrong type                                              |
+| `unknown_file`                                    | The file does not exist, is not ready, or has a kind that the field does not take                        |
+| `main_language_only`                              | The field counts for every language. Set it in the main one                                              |
+| `invalid_key`, `same_key`                         | A `_key` is empty, longer than 40 or has other characters than letters, digits and `-`, or appears twice |
+| `not_allowed`, `too_deep`                         | A node of rich text that does not exist, or more than 8 levels                                           |

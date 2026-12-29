@@ -1,0 +1,37 @@
+---
+title: Run
+description: Set up a server, protect it, and keep it working.
+---
+
+This section is for the person who runs the server. [Run it on a server](/docs/start/server) is where you start. Then come these:
+
+## Once
+
+1. [Save the two keys](/docs/run/backup). Without them, a backup of the database is not complete.
+
+2. Go through the [security checklist](/docs/run/security-checklist).
+
+3. Set up a daily [backup](/docs/run/backup), and restore it once to see that it works.
+
+4. Let something [watch the server](/docs/run/monitor), so you hear about a problem before your editors do.
+
+5. If you like, choose the [name and look of the sign-in page](/docs/run/installation), and let people [sign in with Google, Microsoft or GitHub](/docs/run/sign-in-providers).
+
+## Regularly
+
+| When                 | What                                                                                |
+| -------------------- | ----------------------------------------------------------------------------------- |
+| Every day, by itself | [Backup](/docs/run/backup) of the database and the files, copied to another place   |
+| Every month          | [Update](/docs/run/updates), and update the operating system and Docker             |
+| Twice a year         | Restore a backup on another computer                                                |
+| When someone leaves  | [Close their account](/docs/run/accounts#someone-leaves-or-an-account-looks-stolen) |
+
+## What the server needs
+
+Six parts run all the time: Caddy, the Studio, the server, the worker, PostgreSQL and the storage for files. Redis is the seventh, and only for limits. [Architecture](/docs/concepts/architecture) explains what each one does and what happens when it stops.
+
+The production setup limits the memory of each part. The server and the worker may use 1 GB each. One password check takes 19 MB, and a picture with 50 megapixels up to 400 MB while the worker checks it.
+
+## When something is wrong
+
+[Problems and answers](/docs/run/problems) goes from what you see to what helps.

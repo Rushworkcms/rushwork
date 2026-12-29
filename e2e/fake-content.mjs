@@ -1,0 +1,296 @@
+// Types, entries and versions for fake-api.mjs, in the real format of the server.
+const id = (number) => `0199f000-0000-7000-8000-${String(number).padStart(12, "0")}`;
+const DAY = 86_400_000;
+const inDays = (days) => new Date(Date.now() + days * DAY).toISOString();
+const LONG = "Maximiliane-".repeat(6) + "name";
+
+let next = 200;
+const field = (key, shape, more = {}) => ({
+  id: id(next++),
+  key,
+  name: key[0].toUpperCase() + key.slice(1).replaceAll("_", " "),
+  help: "",
+  shape: typeof shape === "string" ? { kind: shape } : shape,
+  required: false,
+  localized: false,
+  retired_at: null,
+  ...more,
+});
+const own = { localized: true };
+
+export const TYPES = [
+  {
+    kind: "collection",
+    key: "article",
+    name: "Article",
+    description: "News and stories.",
+    preview_path: "/articles/{slug}",
+    entries: 3,
+    fields: [
+      field(
+        "title",
+        { kind: "text", longest: 120 },
+        { ...own, required: true, help: "Short, and without a full stop." },
+      ),
+      field("address", "slug", own),
+      field("teaser", { kind: "long_text", longest: 300 }, own),
+      field("body", "rich_text", own),
+      field("price", { kind: "number", whole: false, least: 0, most: null }),
+      field("featured", "yes_no"),
+      field("day", "date"),
+      field("starts_at", "date_time"),
+      field("emphasis", {
+        kind: "choice",
+        many: false,
+        options: [
+          { key: "quiet", name: "Quiet" },
+          { key: "strong", name: "Strong" },
+        ],
+      }),
+      field("topics", { kind: "choice", many: true, options: [{ key: "news", name: "News" }] }),
+      field("source", "link"),
+      field("related", { kind: "reference", types: ["article"], many: true }),
+      field("pictures", { kind: "media", kinds: ["image", "video"], many: true }),
+      field("lead_quote", { kind: "component", component: "quote", many: false }, own),
+      field("sections", { kind: "blocks", components: ["quote", "gallery"] }, own),
+      field("old_color", "text", { retired_at: "2026-10-04T09:30:00Z" }),
+    ],
+  },
+  { kind: "single", key: "settings", name: "Settings", description: "", entries: 1, fields: [field("name", "text")] },
+  { kind: "collection", key: "empty", name: "Empty type", description: "", entries: 0, fields: [] },
+  {
+    kind: "component",
+    key: "quote",
+    name: "Quote",
+    description: "",
+    entries: 0,
+    fields: [field("text", "long_text", { required: true }), field("person", "text")],
+  },
+  {
+    kind: "component",
+    key: "gallery",
+    name: "Gallery",
+    description: "",
+    entries: 0,
+    fields: [field("quotes", { kind: "component", component: "quote", many: true })],
+  },
+  {
+    kind: "collection",
+    key: "notice",
+    name: "Notice",
+    description: "",
+    needs_review: true,
+    entries: 2,
+    fields: [field("title", "text", { ...own, required: true })],
+  },
+].map((type, index) => ({ id: id(100 + index), preview_path: null, needs_review: false, ...type }));
+
+const LANGUAGES = [
+  { code: "en", main: true, entries: 4 },
+  { code: "de", main: false, entries: 1 },
+  { code: "pt-BR", main: false, entries: 0 },
+];
+
+const live = (environment, language, number, published_by = "Your Name") => ({
+  environment,
+  language,
+  number,
+  published_at: "2026-10-05T22:41:00Z",
+  published_by,
+});
+const plan = (number, more) => ({
+  id: id(180 + number),
+  entry: id(125),
+  title: "A notice to approve",
+  action: "publish",
+  environment: "production",
+  language: "en",
+  number: 1,
+  at: inDays(number),
+  planned_by: "Your Name",
+  failed: null,
+  ...more,
+});
+const PLANS = [
+  plan(-1, { failed: "review_needed" }),
+  plan(3, { action: "unpublish", number: null, environment: "staging", planned_by: null }),
+  plan(9, { entry: id(122), title: LONG }),
+];
+const ENTRY = {
+  type: "article",
+  review_asked: false,
+  languages: ["en"],
+  state: "draft",
+  live: [],
+  changed_at: "2026-10-05T22:40:00Z",
+  changed_by: "Your Name",
+  deleted_at: null,
+  erase_at: null,
+};
+const ENTRIES = [
+  {
+    title: "A story about weaving",
+    languages: ["de", "en"],
+    state: "changed",
+    live: [live("production", "en", 2), live("production", "de", 1, null), live("staging", "en", 3)],
+  },
+  { title: null },
+  { title: LONG, changed_by: null },
+  { title: "Site settings", type: "settings", state: "live", live: [live("production", "en", 1)] },
+  { title: "A deleted story", deleted_at: inDays(-2), erase_at: inDays(28) },
+  { title: "A notice to approve", type: "notice", review_asked: true, changed_by: "Second Owner" },
+  { title: "My own notice", type: "notice" },
+].map((entry, index) => ({ ...ENTRY, id: id(120 + index), ...entry }));
+
+const REVIEW = {
+  language: "en",
+  number: 1,
+  state: "asked",
+  note: "Is the date in the second line right?",
+  asked_by: "Second Owner",
+  asked_at: "2026-10-05T22:45:00Z",
+  answer: "",
+  decided_by: null,
+  decided_at: null,
+};
+
+const text = (text) => ({ type: "paragraph", content: [{ type: "text", text }] });
+const NEWEST = {
+  title: "A story about weaving",
+  address: "a-story-about-weaving",
+  teaser: "Two strands, over and under.",
+  body: { type: "doc", content: [text("Hello world")] },
+  price: 3.5,
+  featured: true,
+  day: "2026-12-29",
+  starts_at: "2026-12-30T09:15:00Z",
+  emphasis: "strong",
+  related: [id(121), id(199)],
+  pictures: [id(140), id(149)],
+  lead_quote: { _type: "quote", text: "Over and under." },
+  sections: [
+    { _type: "quote", _key: "a1", text: "First quote", person: "Someone" },
+    { _type: "gallery", _key: "b2", quotes: [{ _type: "quote", _key: "c3", text: "Inside" }] },
+  ],
+};
+const FIRST = { title: "A story", body: { type: "doc", content: [text("Hello")] }, sections: [NEWEST.sections[1]] };
+
+const FILES = "http://127.0.0.1:8100/files/";
+const FILE = {
+  state: "ready",
+  problem: null,
+  kind: "file",
+  content_type: "application/zip",
+  bytes: 1_530_000,
+  width: null,
+  height: null,
+  sizes: [],
+  descriptions: {},
+  uploaded_at: "2026-10-05T22:40:00Z",
+  uploaded_by: "Your Name",
+};
+const REFUSED = { state: "refused", problem: "unknown_kind", kind: null, content_type: null, url: null };
+const PICTURE = { kind: "image", content_type: "image/jpeg", width: 1600, height: 900 };
+const MEDIA = [
+  { ...PICTURE, name: "Harbour.jpg", descriptions: { en: "Boats at night" } },
+  { ...PICTURE, name: `${LONG}.jpg`, uploaded_by: null },
+  { name: "Film.mp4", kind: "video", content_type: "video/mp4" },
+  { name: "Voice.mp3", kind: "audio", content_type: "audio/mpeg" },
+  { name: "Prices.pdf", content_type: "application/pdf" },
+  { name: "drawing.svg", ...REFUSED },
+  { name: "Waiting.jpg", ...REFUSED, state: "waiting", problem: null },
+].map((file, index) => ({
+  ...FILE,
+  id: id(140 + index),
+  url: `${FILES}${index}`,
+  ...file,
+  sizes: file.kind === "image" ? [320, 640, 1280].map((width) => ({ width, url: `${FILES}${index}-${width}` })) : [],
+}));
+
+const problem = (status, code) => [status, { error: { code, message: "For developers.", request_id: "test-request" } }];
+
+function media(at, more, search, empty) {
+  if (!at) {
+    const kinds = search.get("kinds")?.split(",");
+    const q = (search.get("q") ?? "").toLowerCase();
+    const found = MEDIA.filter(
+      ({ state, kind, name }) =>
+        state === "ready" && (!kinds || kinds.includes(kind)) && name.toLowerCase().includes(q),
+    );
+    const none = empty || search.has("after");
+    return [200, { media: none ? [] : found, more: !none && !kinds && !q, most_bytes: empty ? null : 104_857_600 }];
+  }
+  const file = MEDIA.find(({ id }) => id === at);
+  if (!file) return problem(404, "not_found");
+  if (more === "uses") return [200, { entries: file === MEDIA[0] ? [ENTRIES[0]] : [], more: false }];
+  return [200, file];
+}
+
+/** `rest` is what follows the project in the address. Returns nothing for other parts of a project. */
+export function content(rest, empty) {
+  const { pathname, searchParams } = new URL(rest, "http://studio");
+  const [, part, at, more] = pathname.split("/");
+  if (part === "types") return [200, { types: empty ? [] : TYPES }];
+  if (part === "plans") return [200, { plans: empty ? [] : PLANS }];
+  if (part === "languages") return [200, { languages: empty ? [{ ...LANGUAGES[0], entries: 0 }] : LANGUAGES }];
+  if (part === "media") return media(at, more, searchParams, empty);
+  if (part !== "entries") return undefined;
+  if (!at) {
+    const ids = searchParams.get("ids")?.split(",");
+    const deleted = searchParams.get("deleted") === "true";
+    const found = ENTRIES.filter(
+      (entry) =>
+        Boolean(entry.deleted_at) === deleted &&
+        (!ids || ids.includes(entry.id)) &&
+        (!searchParams.get("type") || searchParams.get("type").split(",").includes(entry.type)) &&
+        (!searchParams.get("state") || searchParams.get("state") === entry.state) &&
+        (searchParams.get("review_asked") !== "true" || entry.review_asked) &&
+        (entry.title ?? "").toLowerCase().includes((searchParams.get("q") ?? "").toLowerCase()),
+    );
+    return [
+      200,
+      {
+        entries: empty || searchParams.has("after") ? [] : found,
+        more: !ids && !deleted && found.length > 0 && !empty,
+      },
+    ];
+  }
+  const entry = ENTRIES.find(({ id }) => id === at);
+  if (!entry) return problem(404, "not_found");
+  const story = entry === ENTRIES[0];
+  const german = searchParams.get("language") === "de";
+  const newest = story ? (german ? 1 : 3) : 1;
+  switch (more) {
+    case undefined: {
+      const { changed_at, changed_by, title } = entry;
+      const version = (language) => ({
+        language,
+        number: language === "en" ? newest : 1,
+        title,
+        changed_at,
+        changed_by,
+        yours: changed_by === "Your Name",
+      });
+      const reviews = entry.review_asked ? [REVIEW] : [];
+      const planned = PLANS.filter((plan) => plan.entry === entry.id);
+      return [200, { ...entry, versions: entry.languages.map(version), reviews, planned }];
+    }
+    case "uses":
+      return [200, { entries: story ? [ENTRIES[2], ENTRIES[3]] : [], more: false }];
+    case "versions": {
+      const numbers = Array.from({ length: newest }, (_, index) => newest - index);
+      const versions = numbers.map((number) => ({ number, saved_at: "2026-10-05T22:40:00Z", saved_by: "Your Name" }));
+      return [200, { versions, more: story && !german }];
+    }
+    case "document": {
+      const language = searchParams.get("language");
+      if (!LANGUAGES.some(({ code }) => code === language)) return problem(404, "not_found");
+      if (!entry.languages.includes(language)) return [200, { language, number: 0, document: {} }];
+      const number = Number(searchParams.get("number") ?? newest);
+      if (number > newest || !number) return problem(404, "not_found");
+      const own = story ? (german ? { title: "Eine Geschichte" } : number === 1 ? FIRST : NEWEST) : {};
+      return [200, { language, number, document: entry.title && !story ? { title: entry.title } : own }];
+    }
+  }
+  return problem(404, "not_found");
+}

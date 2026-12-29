@@ -1,0 +1,13 @@
+---
+title: Two-step codes
+description: The authenticator app and the recovery codes.
+api: Two-step codes
+---
+
+There are two uses. **To finish signing in**, send 6 digits to `totp/verify`, or a recovery code to `recovery-codes/verify`. Both share 5 tries in 5 minutes.
+
+**To add an app**, call `totp/setup`. It answers with a secret and a picture for the authenticator app. Nothing changes until `totp/confirm` gets the first code, within 30 minutes. That answer holds the recovery codes, and they are never shown again.
+
+Changes here need a check of the password that is not older than 10 minutes. [Two-step codes](/docs/account/two-step-codes) shows the same in the Studio.
+
+The fields and answers below come from the server itself. [How the API works](/docs/reference/api) explains sign-in, tokens and limits, and [Errors](/docs/reference/errors) lists the codes that every endpoint can answer.

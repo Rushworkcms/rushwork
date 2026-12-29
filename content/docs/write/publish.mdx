@@ -1,0 +1,46 @@
+---
+title: Publish
+description: Put a saved version on your website, change it later, and take it offline.
+---
+
+Saving never changes your website. Publishing copies the version you saved to it.
+
+1. Open the entry and save it. **Publish** appears once nothing is unsaved.
+
+2. Choose **Publish**. If your project uses several [environments](/docs/build/environments), choose where. Production is your live website.
+
+3. Choose **Publish** again. Every field marked "Needed to publish" must be filled in. If one is empty, the list at the top leads you there and nothing is published.
+
+To choose a time, read [Publish later](/docs/write/plan). If the type needs a [review](/docs/write/review), someone else has to approve the version before it can go to production.
+
+You need a role that includes "Publish and unpublish content". Without it you can still save drafts.
+
+## What the states mean
+
+| State              | Your live website shows                                         |
+| ------------------ | --------------------------------------------------------------- |
+| Draft              | Nothing. The entry was never published there, or taken offline  |
+| Live, with changes | An older version. Someone saved a newer one after publishing it |
+| Live               | The newest version                                              |
+
+The list under **Content** can show one state only. The entry itself says under **On websites** which version each environment shows, since when, and who published it.
+
+## Languages
+
+Each language is published on its own. The main language comes first, because the others take shared values such as a price from it.
+
+## Entries that point to others
+
+A website leaves out an entry that is not published. If you publish an article before its author, the Studio tells you which one is missing. Publish that one too and it appears. You do not have to publish the article again.
+
+## Change the address
+
+The old address stops working when you publish the new one. If other websites link to it, ask your developer for a redirect.
+
+Two published entries of one type cannot share an address. To give an address to another entry, first publish the old entry with its new address, or take it offline.
+
+## Take it offline
+
+**Take offline** stands next to each environment under **On websites**. The draft and all versions stay. Taking the main language offline takes the other languages with it.
+
+An entry that is online cannot be deleted. Take it offline first.

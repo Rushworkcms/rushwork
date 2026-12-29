@@ -1,0 +1,1013 @@
+use std::collections::BTreeSet;
+
+use axum::{
+    Json,
+    extract::{FromRequestParts, Query, RawPathParams, State},
+    http::{StatusCode, request::Parts},
+};
+use serde_json::Map;
+use uuid::Uuid;
+
+use super::{
+    document::{self, Problem, Purpose},
+    dto::{
+        AddField, AddLanguage, AddType, ChangeField, ChangeType, ContentType, ContentTypes,
+        CreateEntry, Document, DocumentQuery, Entries, EntriesQuery, Entry, Languages, Order,
+        SaveDocument, TypeKind, Versions, VersionsQuery,
+    },
+    entries::{self, NewVersion},
+    plans, preview, publishing, reviews,
+    shape::{self, Schema, Shape},
+    types::{self, FieldValues},
+};
+use crate::{
+    App,
+    error::{Error, ErrorBody},
+    form::Form,
+    middleware::limiter::{HOUR, MINUTE},
+    modules::{
+        audit::Action,
+        auth::domain::{fields, ids::UserId},
+        media,
+        projects::{
+            access::{Id, ProjectAccess, ProjectDb},
+            ids::{EntryId, FieldId, TypeId},
+            permission::Permission,
+        },
+        webhooks::{self, dto::Event, store::Data},
+    },
+    workers::outbox::{self, Task},
+};
+
+/// One sentence that may be missing.
+pub fn sentence(text: &str) -> Result<String, &'static str> {
+    let text = text.trim();
+    if text.chars().count() > 160 {
+        return Err("too_long");
+    }
+    document::writable(text, false)
+        .then(|| text.to_owned())
+        .ok_or("invalid_name")
+}
+
+async fn may_see_types(access: &ProjectAccess) -> Result<(), Error> {
+    if access.has(Permission::TypesManage) {
+        return Ok(());
+    }
+    access.may(Permission::ContentRead).await
+}
+
+fn by_id(schema: Schema, id: TypeId) -> Result<ContentType, Error> {
+    let found = schema.0.into_values().find(|found| found.id == id);
+    found.ok_or(Error::NotFound)
+}
+
+/// The type as it is now, for the answer of every change.
+async fn done(mut db: ProjectDb, id: TypeId) -> Result<Json<ContentType>, Error> {
+    let found = by_id(types::schema(&mut db).await?, id)?;
+    db.commit().await?;
+    Ok(Json(found))
+}
+
+/// The content types and components of a project, with their fields.
+///
+/// Everyone in the project can read it.
+#[utoipa::path(get, path = "/api/v1/projects/{project}/types", tag = "Content types", params(("project" = String, Path)), responses(
+    (status = 200, body = ContentTypes),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody)
+))]
+pub async fn list_types(access: ProjectAccess) -> Result<Json<ContentTypes>, Error> {
+    may_see_types(&access).await?;
+    let mut db = access.db().await?;
+    let mut types: Vec<_> = types::schema(&mut db).await?.0.into_values().collect();
+    types.sort_by_cached_key(|found| found.name.to_lowercase());
+    Ok(Json(ContentTypes { types }))
+}
+
+/// Add a content type or a component. It starts without fields.
+///
+/// Needs `types.manage`.
+#[utoipa::path(post, path = "/api/v1/projects/{project}/types", tag = "Content types", params(("project" = String, Path)), request_body = AddType, responses(
+    (status = 201, body = ContentType),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody),
+    (status = 409, body = ErrorBody, description = "`too_many` or `project_archived`"),
+    (status = 422, body = ErrorBody, description = "`invalid_fields`")
+))]
+pub async fn add_type(
+    access: ProjectAccess,
+    Json(input): Json<AddType>,
+) -> Result<(StatusCode, Json<ContentType>), Error> {
+    access.may_change(Permission::TypesManage).await?;
+    let mut form = Form::default();
+    let key = form.read("key", shape::key(&input.key));
+    let name = form.read("name", fields::name(&input.name));
+    let description = form.read("description", sentence(&input.description));
+    let (Some(key), Some(name), Some(description)) = (key, name, description) else {
+        return Err(form.refuse());
+    };
+    let mut db = access.db().await?;
+    types::lock(&mut db).await?;
+    let schema = types::schema(&mut db).await?;
+    if schema.get(&key).is_some() {
+        return Err(Error::InvalidFields(vec![("key", "taken")]));
+    }
+    if schema.0.len() >= types::MOST_TYPES {
+        return Err(Error::Conflict(
+            "too_many",
+            "A project can have at most 100 types and components.",
+        ));
+    }
+    let id = types::add(&mut db, input.kind, &key, &name, &description).await?;
+    access
+        .record(&mut db, Action::TypeCreated, ("type", id.0))
+        .await?;
+    Ok((StatusCode::CREATED, done(db, id).await?))
+}
+
+/// Change the name, the description and the place on the website. The key stays, because websites use it.
+///
+/// Needs `types.manage`.
+#[utoipa::path(patch, path = "/api/v1/projects/{project}/types/{type_id}", tag = "Content types", params(("project" = String, Path), ("type_id" = TypeId, Path)), request_body = ChangeType, responses(
+    (status = 200, body = ContentType),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody),
+    (status = 409, body = ErrorBody, description = "`project_archived`"),
+    (status = 422, body = ErrorBody, description = "`invalid_fields`")
+))]
+pub async fn change_type(
+    access: ProjectAccess,
+    Id(id): Id<TypeId>,
+    Json(input): Json<ChangeType>,
+) -> Result<Json<ContentType>, Error> {
+    access.may_change(Permission::TypesManage).await?;
+    let mut form = Form::default();
+    let name = form.read("name", fields::name(&input.name));
+    let description = form.read("description", sentence(&input.description));
+    let path = input.preview_path.as_deref().map(str::trim);
+    let path = path.filter(|path| !path.is_empty());
+    let path = form.read("preview_path", path.map(preview::path).transpose());
+    let (Some(name), Some(description), Some(path)) = (name, description, path) else {
+        return Err(form.refuse());
+    };
+    let mut db = access.db().await?;
+    by_id(types::schema(&mut db).await?, id)?;
+    types::change(
+        &mut db,
+        id,
+        &name,
+        &description,
+        path.as_deref(),
+        input.needs_review,
+    )
+    .await?;
+    access
+        .record(&mut db, Action::TypeChanged, ("type", id.0))
+        .await?;
+    done(db, id).await
+}
+
+/// Delete a type that nothing uses.
+///
+/// Needs `types.manage`.
+#[utoipa::path(delete, path = "/api/v1/projects/{project}/types/{type_id}", tag = "Content types", params(("project" = String, Path), ("type_id" = TypeId, Path)), responses(
+    (status = 204, description = "Deleted"),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody),
+    (status = 409, body = ErrorBody, description = "`has_entries`, `in_use` or `project_archived`")
+))]
+pub async fn delete_type(access: ProjectAccess, Id(id): Id<TypeId>) -> Result<StatusCode, Error> {
+    access.may_change(Permission::TypesManage).await?;
+    let mut db = access.db().await?;
+    types::lock(&mut db).await?;
+    let schema = types::schema(&mut db).await?;
+    let key = schema.0.values().find(|found| found.id == id);
+    let key = key.ok_or(Error::NotFound)?.key.clone();
+    if schema.uses(&key) {
+        return Err(Error::Conflict(
+            "in_use",
+            "Another type has a field that uses it, perhaps a retired one.",
+        ));
+    }
+    if !types::delete(&mut db, id).await? {
+        return Err(Error::Conflict(
+            "has_entries",
+            "It still has entries. Deleted ones count until they are erased after 30 days.",
+        ));
+    }
+    access
+        .record(&mut db, Action::TypeDeleted, ("type", id.0))
+        .await?;
+    db.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+struct Read {
+    key: Option<String>,
+    name: Option<String>,
+    help: Option<String>,
+}
+
+fn read_field(form: &mut Form, key: Option<&str>, name: &str, help: &str) -> Read {
+    Read {
+        key: key.and_then(|key| form.read("key", shape::key(key))),
+        name: form.read("name", fields::name(name)),
+        help: form.read("help", sentence(help)),
+    }
+}
+
+/// Everything that depends on the other fields and types.
+fn fits(schema: &Schema, of: &ContentType, shape: &Shape) -> Result<(), &'static str> {
+    shape.check(schema)?;
+    let addresses = |field: &&super::dto::Field| matches!(field.shape, Shape::Slug {});
+    if matches!(shape, Shape::Slug {})
+        && (of.kind == TypeKind::Component || of.fields.iter().any(|field| addresses(&field)))
+    {
+        return Err("one_slug");
+    }
+    Ok(())
+}
+
+/// Add a field at the end. Entries that exist are empty there.
+///
+/// Needs `types.manage`.
+#[utoipa::path(post, path = "/api/v1/projects/{project}/types/{type_id}/fields", tag = "Content types", params(("project" = String, Path), ("type_id" = TypeId, Path)), request_body = AddField, responses(
+    (status = 201, body = ContentType),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody),
+    (status = 409, body = ErrorBody, description = "`too_many` or `project_archived`"),
+    (status = 422, body = ErrorBody, description = "`invalid_fields`")
+))]
+pub async fn add_field(
+    access: ProjectAccess,
+    Id(id): Id<TypeId>,
+    Json(input): Json<AddField>,
+) -> Result<(StatusCode, Json<ContentType>), Error> {
+    access.may_change(Permission::TypesManage).await?;
+    let mut db = access.db().await?;
+    types::lock(&mut db).await?;
+    let schema = types::schema(&mut db).await?;
+    let of = schema.0.values().find(|found| found.id == id);
+    let of = of.ok_or(Error::NotFound)?;
+    if of.fields.len() >= types::MOST_FIELDS {
+        return Err(Error::Conflict(
+            "too_many",
+            "A type can have at most 60 fields, retired ones included.",
+        ));
+    }
+    let mut form = Form::default();
+    let read = read_field(&mut form, Some(&input.key), &input.name, &input.help);
+    let key = read.key.and_then(|key| {
+        let used = of.fields.iter().find(|field| field.key == key);
+        let free = match used {
+            None => Ok(key),
+            Some(field) if field.active() => Err("taken"),
+            Some(_) => Err("retired"),
+        };
+        form.read("key", free)
+    });
+    let shape = form.read("shape", fits(&schema, of, &input.shape));
+    let (Some(key), Some(name), Some(help), Some(())) = (key, read.name, read.help, shape) else {
+        return Err(form.refuse());
+    };
+    let component = of.kind == TypeKind::Component;
+    let values = FieldValues {
+        name: &name,
+        help: &help,
+        shape: &input.shape,
+        required: input.required,
+        // The field that holds the component decides for all of it.
+        localized: input.localized && !component,
+    };
+    let field = types::add_field(&mut db, id, &key, values).await?;
+    nests_well(&mut db).await?;
+    access
+        .record(&mut db, Action::FieldAdded, ("field", field.0))
+        .await?;
+    Ok((StatusCode::CREATED, done(db, id).await?))
+}
+
+async fn nests_well(db: &mut ProjectDb) -> Result<(), Error> {
+    let schema = types::schema(db).await?;
+    let nests = schema.nests_well();
+    nests.map_err(|problem| Error::InvalidFields(vec![("shape", problem)]))
+}
+
+/// The type of a field, and where in it the field is.
+fn holder(schema: &Schema, id: FieldId) -> Result<(&ContentType, &super::dto::Field), Error> {
+    schema
+        .0
+        .values()
+        .find_map(|of| Some((of, of.fields.iter().find(|field| field.id == id)?)))
+        .ok_or(Error::NotFound)
+}
+
+/// Change a field. Its key and its kind stay.
+///
+/// Needs `types.manage`.
+#[utoipa::path(patch, path = "/api/v1/projects/{project}/fields/{field_id}", tag = "Content types", params(("project" = String, Path), ("field_id" = FieldId, Path)), request_body = ChangeField, responses(
+    (status = 200, body = ContentType),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody),
+    (status = 409, body = ErrorBody, description = "`project_archived`"),
+    (status = 422, body = ErrorBody, description = "`invalid_fields`")
+))]
+pub async fn change_field(
+    access: ProjectAccess,
+    Id(id): Id<FieldId>,
+    Json(input): Json<ChangeField>,
+) -> Result<Json<ContentType>, Error> {
+    access.may_change(Permission::TypesManage).await?;
+    let mut db = access.db().await?;
+    types::lock(&mut db).await?;
+    let schema = types::schema(&mut db).await?;
+    let (of, field) = holder(&schema, id)?;
+    let component = of.kind == TypeKind::Component;
+    let mut form = Form::default();
+    let read = read_field(&mut form, None, &input.name, &input.help);
+    let shape = if field.shape.may_become(&input.shape) {
+        input.shape.check(&schema)
+    } else {
+        Err("other_kind")
+    };
+    let shape = form.read("shape", shape);
+    let localized = input.localized && !component;
+    // The values of other languages would be left over, or the shared one would be missing.
+    let moves = localized != field.localized && of.entries > 0;
+    let place = form.read("localized", if moves { Err("has_entries") } else { Ok(()) });
+    let (Some(name), Some(help), Some(()), Some(())) = (read.name, read.help, shape, place) else {
+        return Err(form.refuse());
+    };
+    let values = FieldValues {
+        name: &name,
+        help: &help,
+        shape: &input.shape,
+        required: input.required,
+        localized,
+    };
+    types::change_field(&mut db, id, values).await?;
+    nests_well(&mut db).await?;
+    access
+        .record(&mut db, Action::FieldChanged, ("field", id.0))
+        .await?;
+    done(db, of.id).await
+}
+
+async fn set_retired(
+    access: ProjectAccess,
+    id: FieldId,
+    retired: bool,
+) -> Result<Json<ContentType>, Error> {
+    access.may_change(Permission::TypesManage).await?;
+    let mut db = access.db().await?;
+    let schema = types::schema(&mut db).await?;
+    let (of, _) = holder(&schema, id)?;
+    if types::retire_field(&mut db, id, retired).await? {
+        let action = if retired {
+            Action::FieldRetired
+        } else {
+            Action::FieldRestored
+        };
+        access.record(&mut db, action, ("field", id.0)).await?;
+    }
+    done(db, of.id).await
+}
+
+/// Hide a field from editors and websites. Its values are kept.
+///
+/// Needs `types.manage`.
+#[utoipa::path(post, path = "/api/v1/projects/{project}/fields/{field_id}/retire", tag = "Content types", params(("project" = String, Path), ("field_id" = FieldId, Path)), responses(
+    (status = 200, body = ContentType),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody),
+    (status = 409, body = ErrorBody, description = "`project_archived`")
+))]
+pub async fn retire_field(
+    access: ProjectAccess,
+    Id(id): Id<FieldId>,
+) -> Result<Json<ContentType>, Error> {
+    set_retired(access, id, true).await
+}
+
+/// Bring a retired field back, with its values.
+///
+/// Needs `types.manage`.
+#[utoipa::path(post, path = "/api/v1/projects/{project}/fields/{field_id}/restore", tag = "Content types", params(("project" = String, Path), ("field_id" = FieldId, Path)), responses(
+    (status = 200, body = ContentType),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody),
+    (status = 409, body = ErrorBody, description = "`project_archived`")
+))]
+pub async fn restore_field(
+    access: ProjectAccess,
+    Id(id): Id<FieldId>,
+) -> Result<Json<ContentType>, Error> {
+    set_retired(access, id, false).await
+}
+
+/// Put the fields into another order.
+///
+/// Needs `types.manage`.
+#[utoipa::path(post, path = "/api/v1/projects/{project}/types/{type_id}/order", tag = "Content types", params(("project" = String, Path), ("type_id" = TypeId, Path)), request_body = Order, responses(
+    (status = 200, body = ContentType),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody),
+    (status = 409, body = ErrorBody, description = "`changed_meanwhile`: a field is missing or new. Or `project_archived`")
+))]
+pub async fn order_fields(
+    access: ProjectAccess,
+    Id(id): Id<TypeId>,
+    Json(input): Json<Order>,
+) -> Result<Json<ContentType>, Error> {
+    access.may_change(Permission::TypesManage).await?;
+    let mut db = access.db().await?;
+    types::lock(&mut db).await?;
+    let of = by_id(types::schema(&mut db).await?, id)?;
+    let given: BTreeSet<Uuid> = input.fields.iter().map(|field| field.0).collect();
+    let known: BTreeSet<Uuid> = of.fields.iter().map(|field| field.id.0).collect();
+    if given != known || given.len() != input.fields.len() {
+        return Err(changed_meanwhile());
+    }
+    types::order(&mut db, id, &input.fields).await?;
+    done(db, id).await
+}
+
+fn changed_meanwhile() -> Error {
+    Error::Conflict(
+        "changed_meanwhile",
+        "Someone saved a newer version while you were working.",
+    )
+}
+
+/// The languages of a project. The main one comes first.
+///
+/// Everyone in the project can read it.
+#[utoipa::path(get, path = "/api/v1/projects/{project}/languages", tag = "Languages", params(("project" = String, Path)), responses(
+    (status = 200, body = Languages),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody)
+))]
+pub async fn list_languages(access: ProjectAccess) -> Result<Json<Languages>, Error> {
+    may_see_types(&access).await?;
+    all_languages(&access).await
+}
+
+async fn all_languages(access: &ProjectAccess) -> Result<Json<Languages>, Error> {
+    let mut db = access.db().await?;
+    Ok(Json(Languages {
+        languages: types::languages(&mut db).await?,
+    }))
+}
+
+fn language_code(text: &str) -> Result<String, &'static str> {
+    let mut parts = text.trim().split('-');
+    let letters = |part: &str| part.chars().all(|letter| letter.is_ascii_alphabetic());
+    let first = parts.next().unwrap_or_default();
+    if !(2..=3).contains(&first.len()) || !letters(first) {
+        return Err("invalid_language");
+    }
+    let mut code = first.to_ascii_lowercase();
+    let mut region = false;
+    for (place, part) in parts.enumerate() {
+        code.push('-');
+        match part.len() {
+            4 if letters(part) && place == 0 => {
+                let (first, rest) = part.split_at(1);
+                code.push_str(&first.to_ascii_uppercase());
+                code.push_str(&rest.to_ascii_lowercase());
+            }
+            2 if letters(part) && !region => {
+                region = true;
+                code.push_str(&part.to_ascii_uppercase());
+            }
+            3 if part.chars().all(|digit| digit.is_ascii_digit()) && !region => {
+                region = true;
+                code.push_str(part);
+            }
+            _ => return Err("invalid_language"),
+        }
+    }
+    Ok(code)
+}
+
+/// Add a language.
+///
+/// Needs `types.manage`.
+#[utoipa::path(post, path = "/api/v1/projects/{project}/languages", tag = "Languages", params(("project" = String, Path)), request_body = AddLanguage, responses(
+    (status = 201, body = Languages),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody),
+    (status = 409, body = ErrorBody, description = "`has_entries`: the main language can no longer change. `too_many` or `project_archived`"),
+    (status = 422, body = ErrorBody, description = "`invalid_fields`")
+))]
+pub async fn add_language(
+    access: ProjectAccess,
+    Json(input): Json<AddLanguage>,
+) -> Result<(StatusCode, Json<Languages>), Error> {
+    access.may_change(Permission::TypesManage).await?;
+    let mut form = Form::default();
+    let Some(code) = form.read("code", language_code(&input.code)) else {
+        return Err(form.refuse());
+    };
+    let mut db = access.db().await?;
+    types::lock(&mut db).await?;
+    let known = types::languages(&mut db).await?;
+    if known.len() >= types::MOST_LANGUAGES {
+        return Err(Error::Conflict(
+            "too_many",
+            "A project can have at most 30 languages.",
+        ));
+    }
+    if input.main {
+        if types::has_entries(&mut db).await? {
+            return Err(Error::Conflict(
+                "has_entries",
+                "The main language can change only while the project has no entries.",
+            ));
+        }
+        // The main language is replaced, together with one of the same name that was added before.
+        for old in known.iter().filter(|old| old.main || old.code == code) {
+            types::remove_language(&mut db, &old.code).await?;
+        }
+    }
+    if !types::add_language(&mut db, &code, input.main).await? {
+        return Err(Error::InvalidFields(vec![("code", "taken")]));
+    }
+    let project = db.project.0;
+    access
+        .record(&mut db, Action::LanguageAdded, ("project", project))
+        .await?;
+    db.commit().await?;
+    Ok((StatusCode::CREATED, all_languages(&access).await?))
+}
+
+/// The word at the end of the address.
+pub struct Last(String);
+
+impl FromRequestParts<App> for Last {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Error> {
+        let params = RawPathParams::from_request_parts(parts, app).await;
+        let params = params.map_err(|_| Error::NotFound)?;
+        let (_, text) = params.iter().last().ok_or(Error::Internal)?;
+        Ok(Self(text.to_owned()))
+    }
+}
+
+/// Remove a language that nothing is written in.
+///
+/// Needs `types.manage`.
+#[utoipa::path(delete, path = "/api/v1/projects/{project}/languages/{language}", tag = "Languages", params(("project" = String, Path), ("language" = String, Path)), responses(
+    (status = 200, body = Languages),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody),
+    (status = 409, body = ErrorBody, description = "`main_language`, `has_entries` or `project_archived`")
+))]
+pub async fn remove_language(
+    access: ProjectAccess,
+    Last(code): Last,
+) -> Result<Json<Languages>, Error> {
+    access.may_change(Permission::TypesManage).await?;
+    let mut db = access.db().await?;
+    let main = types::is_main(&mut db, &code).await?;
+    if main.ok_or(Error::NotFound)? {
+        return Err(Error::Conflict(
+            "main_language",
+            "The main language cannot be removed.",
+        ));
+    }
+    if !types::remove_language(&mut db, &code).await? {
+        return Err(Error::Conflict(
+            "has_entries",
+            "Entries are written in this language. Deleted ones count until they are erased after 30 days.",
+        ));
+    }
+    let project = db.project.0;
+    access
+        .record(&mut db, Action::LanguageRemoved, ("project", project))
+        .await?;
+    db.commit().await?;
+    all_languages(&access).await
+}
+
+/// Entries, newest change first, 50 for each page.
+///
+/// Needs `content.read`.
+#[utoipa::path(get, path = "/api/v1/projects/{project}/entries", tag = "Entries", params(("project" = String, Path), EntriesQuery), responses(
+    (status = 200, body = Entries),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody)
+))]
+pub async fn list(
+    access: ProjectAccess,
+    Query(query): Query<EntriesQuery>,
+) -> Result<Json<Entries>, Error> {
+    access.may(Permission::ContentRead).await?;
+    let mut db = access.db().await?;
+    let rows = entries::list(&mut db, &query).await?;
+    let (entries, more) = if query.ids.is_some() {
+        (rows, false)
+    } else {
+        entries::cut(rows)
+    };
+    Ok(Json(Entries { entries, more }))
+}
+
+pub(super) async fn whole(db: &mut ProjectDb, id: EntryId, who: UserId) -> Result<Entry, Error> {
+    let entry = entries::read(db, id).await?.ok_or(Error::NotFound)?;
+    Ok(Entry {
+        entry,
+        versions: entries::languages(db, id, who).await?,
+        live: publishing::live(db, id).await?,
+        reviews: reviews::of(db, id).await?,
+        planned: plans::list(db, Some(id), 50).await?,
+    })
+}
+
+/// One entry, without its values.
+///
+/// Needs `content.read`.
+#[utoipa::path(get, path = "/api/v1/projects/{project}/entries/{entry_id}", tag = "Entries", params(("project" = String, Path), ("entry_id" = EntryId, Path)), responses(
+    (status = 200, body = Entry),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody)
+))]
+pub async fn read(access: ProjectAccess, Id(id): Id<EntryId>) -> Result<Json<Entry>, Error> {
+    access.may(Permission::ContentRead).await?;
+    let mut db = access.db().await?;
+    Ok(Json(whole(&mut db, id, access.user()).await?))
+}
+
+struct Draft<'a> {
+    entry: EntryId,
+    language: &'a str,
+    main: bool,
+    /// The version that the person changed.
+    number: i32,
+    document: &'a Map<String, serde_json::Value>,
+}
+
+/// Checks the document and adds it as the newest version. Webhooks hear about it as `event`.
+async fn save(
+    access: &ProjectAccess,
+    db: &mut ProjectDb,
+    of: &ContentType,
+    schema: &Schema,
+    draft: Draft<'_>,
+    event: Event,
+) -> Result<(), Error> {
+    let checked = document::check(schema, of, draft.document, draft.main, Purpose::Save)
+        .map_err(Error::InvalidContent)?;
+    let mut targets: Vec<Uuid> = checked
+        .references
+        .iter()
+        .map(|found| found.target)
+        .collect();
+    targets.sort_unstable();
+    targets.dedup();
+    let known = entries::types_of(db, &targets).await?;
+    let missing: Vec<Problem> = checked
+        .references
+        .into_iter()
+        .filter(|found| {
+            !known
+                .get(&found.target)
+                .is_some_and(|of| found.types.contains(of))
+        })
+        .map(|found| Problem {
+            path: found.path,
+            problem: "unknown_entry",
+        })
+        .collect();
+    let mut files: Vec<Uuid> = checked.media.iter().map(|shown| shown.target).collect();
+    files.sort_unstable();
+    files.dedup();
+    let known = media::store::kinds_of(db, &files).await?;
+    let unknown = checked.media.into_iter().filter(|shown| {
+        !known
+            .get(&shown.target)
+            .is_some_and(|kind| shown.kinds.contains(kind))
+    });
+    let mut missing = missing;
+    missing.extend(unknown.map(|shown| Problem {
+        path: shown.path,
+        problem: "unknown_file",
+    }));
+    if !missing.is_empty() {
+        return Err(Error::InvalidContent(missing));
+    }
+
+    let newest = entries::document(db, draft.entry, draft.language, None).await?;
+    let (number, before) = newest.unzip();
+    let number = number.unwrap_or(0);
+    // Saving the same again is no new version, also when it was sent twice by accident.
+    if before.as_ref() == Some(&checked.document) {
+        return Ok(());
+    }
+    if number != draft.number {
+        return Err(changed_meanwhile());
+    }
+    let slug = checked.slug.as_ref();
+    let new = NewVersion {
+        entry: draft.entry,
+        of: of.id,
+        language: draft.language,
+        number: number + 1,
+        document: &checked.document,
+        title: checked.title.as_deref(),
+        slug: slug.map(|(_, slug)| slug.as_str()),
+        references: &targets,
+        media: &files,
+        user: access.user(),
+    };
+    if entries::save(db, new).await? {
+        let data = Data {
+            entry: Some(draft.entry),
+            of: &of.key,
+            language: Some(draft.language),
+            number: Some(number + 1),
+            ..Data::default()
+        };
+        return webhooks::store::tell(db, event, data).await;
+    }
+    Err(Error::InvalidContent(vec![Problem {
+        path: checked.slug.map(|(path, _)| path).unwrap_or_default(),
+        problem: "taken",
+    }]))
+}
+
+/// Create an entry in the main language.
+///
+/// Needs `content.create`.
+#[utoipa::path(post, path = "/api/v1/projects/{project}/entries", tag = "Entries", params(("project" = String, Path)), request_body = CreateEntry, responses(
+    (status = 201, body = Entry),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody),
+    (status = 409, body = ErrorBody, description = "`already_exists`: this type has only one entry. Or `project_archived`"),
+    (status = 422, body = ErrorBody, description = "`invalid_content` with a list of `problems`, or `invalid_fields`"),
+    (status = 429, body = ErrorBody, description = "`too_many`")
+))]
+pub async fn create(
+    State(app): State<App>,
+    access: ProjectAccess,
+    Json(input): Json<CreateEntry>,
+) -> Result<(StatusCode, Json<Entry>), Error> {
+    access.may_change(Permission::ContentCreate).await?;
+    app.limit("entry", &access.user().0.to_string(), 600, HOUR)
+        .await?;
+    let mut db = access.db().await?;
+    let schema = types::schema(&mut db).await?;
+    let of = schema
+        .get(&input.r#type)
+        .filter(|of| of.kind != TypeKind::Component)
+        .ok_or_else(|| Error::InvalidFields(vec![("type", "unknown")]))?;
+    let single = of.kind == TypeKind::Single;
+    let id = entries::create(&mut db, of.id, single, access.user())
+        .await?
+        .ok_or(Error::Conflict(
+            "already_exists",
+            "This type has one entry, and it is there already, perhaps among the deleted ones.",
+        ))?;
+    let languages = types::languages(&mut db).await?;
+    let main = languages.iter().find(|language| language.main);
+    let draft = Draft {
+        entry: id,
+        language: &main.ok_or(Error::Internal)?.code,
+        main: true,
+        number: 0,
+        document: &input.document,
+    };
+    save(&access, &mut db, of, &schema, draft, Event::EntryCreated).await?;
+    access
+        .record(&mut db, Action::EntryCreated, ("entry", id.0))
+        .await?;
+    let entry = whole(&mut db, id, access.user()).await?;
+    db.commit().await?;
+    Ok((StatusCode::CREATED, Json(entry)))
+}
+
+/// The values of an entry in one language.
+///
+/// Needs `content.read`.
+#[utoipa::path(get, path = "/api/v1/projects/{project}/entries/{entry_id}/document", tag = "Entries", params(("project" = String, Path), ("entry_id" = EntryId, Path), DocumentQuery), responses(
+    (status = 200, body = Document),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody)
+))]
+pub async fn read_document(
+    access: ProjectAccess,
+    Id(id): Id<EntryId>,
+    Query(query): Query<DocumentQuery>,
+) -> Result<Json<Document>, Error> {
+    access.may(Permission::ContentRead).await?;
+    let mut db = access.db().await?;
+    entries::read(&mut db, id).await?.ok_or(Error::NotFound)?;
+    types::is_main(&mut db, &query.language)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let found = entries::document(&mut db, id, &query.language, query.number).await?;
+    let (number, document) = match found {
+        Some(found) => found,
+        None if query.number.is_none() => (0, Map::new()),
+        None => return Err(Error::NotFound),
+    };
+    Ok(Json(Document {
+        language: query.language,
+        number,
+        document,
+    }))
+}
+
+/// Save the values of one language as a new version.
+///
+/// Needs `content.update`.
+#[utoipa::path(post, path = "/api/v1/projects/{project}/entries/{entry_id}/document", tag = "Entries", params(("project" = String, Path), ("entry_id" = EntryId, Path)), request_body = SaveDocument, responses(
+    (status = 200, body = Document),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody),
+    (status = 409, body = ErrorBody, description = "`changed_meanwhile`, `entry_deleted` or `project_archived`"),
+    (status = 422, body = ErrorBody, description = "`invalid_content` with a list of `problems`"),
+    (status = 429, body = ErrorBody, description = "`too_many`")
+))]
+pub async fn save_document(
+    State(app): State<App>,
+    access: ProjectAccess,
+    Id(id): Id<EntryId>,
+    Json(input): Json<SaveDocument>,
+) -> Result<Json<Document>, Error> {
+    access.may_change(Permission::ContentUpdate).await?;
+    app.limit("save", &access.user().0.to_string(), 60, MINUTE)
+        .await?;
+    let mut db = access.db().await?;
+    let head = entries::hold(&mut db, id).await?.ok_or(Error::NotFound)?;
+    if head.deleted {
+        return Err(publishing::deleted());
+    }
+    let main = types::is_main(&mut db, &input.language).await?;
+    let main = main.ok_or_else(|| Error::InvalidFields(vec![("language", "unknown")]))?;
+    let schema = types::schema(&mut db).await?;
+    let of = schema.0.values().find(|of| of.id == head.type_id);
+    let draft = Draft {
+        entry: id,
+        language: &input.language,
+        main,
+        number: input.number,
+        document: &input.document,
+    };
+    let of = of.ok_or(Error::Internal)?;
+    save(&access, &mut db, of, &schema, draft, Event::EntrySaved).await?;
+    let saved = entries::document(&mut db, id, &input.language, None).await?;
+    let (number, document) = saved.ok_or(Error::Internal)?;
+    db.commit().await?;
+    Ok(Json(Document {
+        language: input.language,
+        number,
+        document,
+    }))
+}
+
+/// Earlier versions, newest first, 50 for each page.
+///
+/// Needs `content.read`.
+#[utoipa::path(get, path = "/api/v1/projects/{project}/entries/{entry_id}/versions", tag = "Entries", params(("project" = String, Path), ("entry_id" = EntryId, Path), VersionsQuery), responses(
+    (status = 200, body = Versions),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody)
+))]
+pub async fn versions(
+    access: ProjectAccess,
+    Id(id): Id<EntryId>,
+    Query(query): Query<VersionsQuery>,
+) -> Result<Json<Versions>, Error> {
+    access.may(Permission::ContentRead).await?;
+    let mut db = access.db().await?;
+    entries::read(&mut db, id).await?.ok_or(Error::NotFound)?;
+    let rows = entries::versions(&mut db, id, &query.language, query.before).await?;
+    let (versions, more) = entries::cut(rows);
+    Ok(Json(Versions { versions, more }))
+}
+
+/// Entries that point to this one.
+///
+/// Needs `content.read`.
+#[utoipa::path(get, path = "/api/v1/projects/{project}/entries/{entry_id}/uses", tag = "Entries", params(("project" = String, Path), ("entry_id" = EntryId, Path)), responses(
+    (status = 200, body = Entries),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody)
+))]
+pub async fn uses(access: ProjectAccess, Id(id): Id<EntryId>) -> Result<Json<Entries>, Error> {
+    access.may(Permission::ContentRead).await?;
+    let mut db = access.db().await?;
+    entries::read(&mut db, id).await?.ok_or(Error::NotFound)?;
+    let (entries, more) = entries::cut(entries::uses(&mut db, id).await?);
+    Ok(Json(Entries { entries, more }))
+}
+
+/// Delete an entry that no website shows and no other entry points to. It can be restored for 30 days.
+///
+/// Needs `content.delete`.
+#[utoipa::path(delete, path = "/api/v1/projects/{project}/entries/{entry_id}", tag = "Entries", params(("project" = String, Path), ("entry_id" = EntryId, Path)), responses(
+    (status = 200, body = Entry),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody),
+    (status = 409, body = ErrorBody, description = "`still_live`, `in_use`, `entry_deleted` or `project_archived`")
+))]
+pub async fn delete(access: ProjectAccess, Id(id): Id<EntryId>) -> Result<Json<Entry>, Error> {
+    access.may_change(Permission::ContentDelete).await?;
+    let mut db = access.db().await?;
+    let head = entries::hold(&mut db, id).await?.ok_or(Error::NotFound)?;
+    if head.deleted {
+        return Err(publishing::deleted());
+    }
+    if !publishing::live(&mut db, id).await?.is_empty() {
+        return Err(Error::Conflict(
+            "still_live",
+            "Websites still show it. Take it offline first.",
+        ));
+    }
+    if !entries::uses(&mut db, id).await?.is_empty() {
+        return Err(Error::Conflict(
+            "in_use",
+            "Other entries point to it. Change them first.",
+        ));
+    }
+    plans::cancel_all(&mut db, id).await?;
+    let erase_at = entries::delete(&mut db, id, access.user()).await?;
+    let project = db.project;
+    let task = Task::EraseEntry { project, entry: id };
+    outbox::add_task(&mut db, task, Some(erase_at)).await?;
+    access
+        .record(&mut db, Action::EntryDeleted, ("entry", id.0))
+        .await?;
+    let entry = whole(&mut db, id, access.user()).await?;
+    tell_about(&mut db, Event::EntryDeleted, &entry).await?;
+    db.commit().await?;
+    Ok(Json(entry))
+}
+
+async fn tell_about(db: &mut ProjectDb, event: Event, entry: &Entry) -> Result<(), Error> {
+    let data = Data {
+        entry: Some(entry.entry.id),
+        of: &entry.entry.r#type,
+        ..Data::default()
+    };
+    webhooks::store::tell(db, event, data).await
+}
+
+/// Bring a deleted entry back.
+///
+/// Needs `content.delete`.
+#[utoipa::path(post, path = "/api/v1/projects/{project}/entries/{entry_id}/restore", tag = "Entries", params(("project" = String, Path), ("entry_id" = EntryId, Path)), responses(
+    (status = 200, body = Entry),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody),
+    (status = 409, body = ErrorBody, description = "`project_archived`")
+))]
+pub async fn restore(access: ProjectAccess, Id(id): Id<EntryId>) -> Result<Json<Entry>, Error> {
+    access.may_change(Permission::ContentDelete).await?;
+    let mut db = access.db().await?;
+    let head = entries::hold(&mut db, id).await?.ok_or(Error::NotFound)?;
+    if head.deleted {
+        let schema = types::schema(&mut db).await?;
+        let of = schema.0.values().find(|of| of.id == head.type_id);
+        let slug = of.and_then(|of| {
+            let slug = of
+                .fields
+                .iter()
+                .find(|field| matches!(field.shape, Shape::Slug {}));
+            slug.map(|field| field.key.as_str())
+        });
+        entries::restore(&mut db, id, head.type_id, slug).await?;
+        access
+            .record(&mut db, Action::EntryRestored, ("entry", id.0))
+            .await?;
+    }
+    let entry = whole(&mut db, id, access.user()).await?;
+    if head.deleted {
+        tell_about(&mut db, Event::EntryRestored, &entry).await?;
+    }
+    db.commit().await?;
+    Ok(Json(entry))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::language_code;
+
+    #[test]
+    fn language_codes_get_one_form() {
+        for (given, code) in [
+            ("en", "en"),
+            (" DE-ch ", "de-CH"),
+            ("zh-hant-tw", "zh-Hant-TW"),
+            ("es-419", "es-419"),
+        ] {
+            assert_eq!(language_code(given).unwrap(), code);
+        }
+        for wrong in ["", "e", "english", "en_US", "en-", "en-US-GB", "12"] {
+            assert!(language_code(wrong).is_err(), "{wrong}");
+        }
+    }
+}

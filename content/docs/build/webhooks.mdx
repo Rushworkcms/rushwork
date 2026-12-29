@@ -1,0 +1,105 @@
+---
+title: Webhooks
+description: Get a signed message when something changes, for example to build a page again.
+---
+
+A webhook is an address of yours. When an entry is published, Rushwork sends a `POST` request there.
+
+You need a role that includes "Add, change and delete webhooks".
+
+## Add one
+
+1. Open **Webhooks** and choose **Add webhook**.
+
+2. Type a name and the address. It must start with `https://` and be reachable from the internet.
+
+3. Choose the events, and the environment you want to hear about. Staging and development also hear about production, because they show the same.
+
+4. Copy the signing secret. It is shown once.
+
+**Send test message** on the page of the webhook tries it out. The list below shows each message, the answer it got, and what was in it.
+
+## What arrives
+
+```json
+{
+  "type": "entry.published",
+  "timestamp": "2026-12-29T10:15:00Z",
+  "project": "0199f3c2-5d1e-7a40-9a51-2f6d1c0b7e10",
+  "data": {
+    "entry": "0199f3c2-5d1e-7a40-9a51-2f6d1c0b7e11",
+    "type": "article",
+    "language": "en",
+    "number": 4,
+    "environment": "production",
+    "slug": "opening-hours",
+    "old_slug": "opening-times"
+  }
+}
+```
+
+A message says what changed, never what is written there. Read the entry with your [API key](/docs/build/api-keys) if you need it. `old_slug` is there only when the address changed.
+
+| Event                                                             | When                                                 |
+| ----------------------------------------------------------------- | ---------------------------------------------------- |
+| `entry.published`, `entry.unpublished`                            | On the environment of the webhook. Planned ones too  |
+| `entry.created`, `entry.saved`, `entry.deleted`, `entry.restored` | In the Studio. Websites do not change                |
+| `review.asked`, `review.decided`                                  | `decision` is `approved` or `changes_wanted`         |
+| `webhook.test`                                                    | Someone chose **Send test message**. `data` is empty |
+
+## Check the signature
+
+Anyone can send a request to your address. The signature proves that this one comes from your installation. In Next.js:
+
+```js title="app/api/rushwork/route.js"
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { revalidateTag } from "next/cache";
+
+function isFromRushwork(headers, body) {
+  const id = headers.get("webhook-id") ?? "";
+  const timestamp = headers.get("webhook-timestamp") ?? "";
+  // An old message may be a copy that someone sends again.
+  if (!(Math.abs(Date.now() / 1000 - Number(timestamp)) < 300)) return false;
+  const secret = Buffer.from(process.env.RUSHWORK_WEBHOOK_SECRET.slice("whsec_".length), "base64");
+  const right = createHmac("sha256", secret).update(`${id}.${timestamp}.${body}`).digest();
+  return (headers.get("webhook-signature") ?? "").split(" ").some((part) => {
+    const given = Buffer.from(part.slice("v1,".length), "base64");
+    return given.length === right.length && timingSafeEqual(given, right);
+  });
+}
+
+export async function POST(request) {
+  const body = await request.text();
+  if (!isFromRushwork(request.headers, body)) return new Response(null, { status: 401 });
+  const { type } = JSON.parse(body);
+  if (type === "entry.published" || type === "entry.unpublished") revalidateTag("rushwork", { expire: 0 });
+  return new Response(null, { status: 204 });
+}
+```
+
+Check the text exactly as it arrived. If you read it as JSON first and write it again, the signature no longer fits.
+
+For this example, add the tag to the `fetch` in [lib/rushwork.js](/docs/build/fetch-content#nextjs): `next: { tags: ["rushwork"], revalidate: 3600 }`. A change then shows at once instead of after a minute.
+
+The headers follow [Standard Webhooks](https://www.standardwebhooks.com), so its libraries for other languages work too.
+
+## Answer
+
+Answer with a status from 200 to 299 within 10 seconds, and do slow work after that. A redirect counts as a failure and is not followed.
+
+Rushwork tries a failed message up to 14 times over about 7 hours, with longer and longer waits. All tries of a message have the same `webhook-id`. A message can arrive twice, and a later one can arrive before an earlier one, so remember the IDs if that matters to you.
+
+| What happens                                                    | Then                                                            |
+| --------------------------------------------------------------- | --------------------------------------------------------------- |
+| Your address answers `410`                                      | The webhook is switched off at once                             |
+| All 14 tries failed, and no other message got through meanwhile | The webhook is switched off, and whoever added it gets an email |
+
+Messages from the time it was off are not sent later. The list keeps messages for 7 days, and **Send again** repeats one of them.
+
+## Replace the secret
+
+Choose **New secret**. For one day, each message has two signatures, one with each secret. The example above accepts both. Change the setting of your program in that time.
+
+## Limits
+
+A project can have 20 webhooks. An address in a private network is refused, unless the person who runs the server allows it with [`WEBHOOK_ALLOWED_NETWORKS`](/docs/run/configuration#with-a-default).

@@ -1,0 +1,16 @@
+use crate::modules::auth::domain::ids::id;
+
+id!(ProjectId);
+id!(RoleId);
+id!(InvitationId);
+id!(EnvironmentId);
+id!(WebsiteId);
+id!(KeyId);
+id!(TypeId);
+id!(FieldId);
+id!(EntryId);
+id!(MediaId);
+id!(PlanId);
+id!(WebhookId);
+id!(MessageId);
+id!(AppId);

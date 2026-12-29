@@ -1,0 +1,57 @@
+---
+title: Activity events
+description: What the activity pages record, and what they never hold.
+---
+
+Each account has a list under **Security activity**, and each project has one under **Activity**. Events cannot be changed or deleted, not even by the server itself: its database role is not allowed to.
+
+An event holds the time, the action, the person, the kind of device such as "Firefox on Linux", and the ID of what was changed. It never holds a password, a code, a key, a link or the text of your content.
+
+## Projects
+
+| Event                                                                                     | Meaning                                                                                                        |
+| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `project.created`, `project.renamed`                                                      |                                                                                                                |
+| `project.archived`, `project.reopened`                                                    | Closed for changes by an owner, and opened again                                                               |
+| `project.suspended`, `project.opened`                                                     | Closed by the person who runs the server, and opened again                                                     |
+| `project.deleted`, `project.restored`                                                     | Deleted projects can be restored for 30 days                                                                   |
+| `member.invited`, `member.joined`, `member.left`, `member.removed`, `member.role_changed` |                                                                                                                |
+| `invitation.cancelled`, `invitation.declined`                                             |                                                                                                                |
+| `role.created`, `role.changed`, `role.deleted`                                            |                                                                                                                |
+| `environment.added`, `environment.archived`, `environment.reopened`                       |                                                                                                                |
+| `environment.changed`                                                                     | It has another website for previews                                                                            |
+| `website.added`, `website.verified`, `website.removed`                                    |                                                                                                                |
+| `website.record_missing`, `website.ownership_ended`                                       | The DNS record is gone, and 7 days later the access                                                            |
+| `key.created`, `key.replaced`, `key.revoked`                                              |                                                                                                                |
+| `key.revoked_used`                                                                        | Someone tried a revoked key                                                                                    |
+| `language.added`, `language.removed`                                                      |                                                                                                                |
+| `type.created`, `type.changed`, `type.deleted`                                            | A [content type](/docs/build/content-types) or its order of fields                                             |
+| `field.added`, `field.changed`, `field.retired`, `field.restored`                         |                                                                                                                |
+| `entry.created`, `entry.deleted`, `entry.restored`                                        | Saves are not here. Each entry lists its own [versions](/docs/write/versions)                                  |
+| `entry.published`, `entry.unpublished`                                                    | In one language, on one environment                                                                            |
+| `review.asked`, `review.decided`                                                          | A [review](/docs/write/review) of one version                                                                  |
+| `plan.made`, `plan.cancelled`, `plan.failed`                                              | A [change at a time](/docs/write/plan). When it happens, the event is `entry.published` or `entry.unpublished` |
+| `webhook.added`, `webhook.changed`, `webhook.deleted`, `webhook.secret_renewed`           |                                                                                                                |
+| `webhook.switched_off`                                                                    | Its messages kept failing, or its address answered `410`                                                       |
+| `app.added`, `app.changed`, `app.removed`, `app.token_renewed`                            | An [app](/docs/build/apps)                                                                                     |
+| `media.uploaded`, `media.deleted`                                                         | A file in the [library](/docs/write/media)                                                                     |
+| `access.denied`                                                                           | Someone asked for something that their role does not include                                                   |
+
+`entry.erased` is written when the 30 days of a deleted entry are over. `project.erased` does the same for a project, and stays in the database for the person who runs the server.
+
+## Accounts
+
+| Event                                                                                                                            | Meaning                                                 |
+| -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `installation.set_up`, `installation.sign_in_page_changed`                                                                       | Only the person who runs the server                     |
+| `account.created`, `account.renamed`                                                                                             |                                                         |
+| `sign_in.succeeded`, `sign_in.with_code`, `sign_in.with_recovery_code`, `sign_in.with_passkey`, `sign_in.with_connected_account` |                                                         |
+| `sign_in.refused`, `sign_in.code_refused`                                                                                        | A wrong password, code or passkey                       |
+| `check.succeeded`, `check.refused`                                                                                               | The question before a sensitive change                  |
+| `two_step.turned_on`, `two_step.turned_off`, `two_step.app_replaced`, `recovery_codes.renewed`                                   |                                                         |
+| `two_step.reset_on_server`, `devices.signed_out_on_server`, `account.suspended`, `account.opened`                                | Done with a [command](/docs/run/accounts) on the server |
+| `passkey.added`, `passkey.removed`                                                                                               |                                                         |
+| `connected_account.added`, `connected_account.removed`                                                                           | An account at Google, Microsoft or GitHub               |
+| `password.changed`, `password.reset`, `password.reset_requested`                                                                 |                                                         |
+| `email.confirmed`, `email.change_requested`, `email.changed`, `email.change_stopped`                                             |                                                         |
+| `sign_out.succeeded`, `devices.signed_out`, `devices.others_signed_out`                                                          |                                                         |

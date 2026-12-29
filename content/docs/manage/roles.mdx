@@ -1,0 +1,53 @@
+---
+title: Roles
+description: A role is a set of permissions. Each person in a project has exactly one.
+---
+
+Every project starts with five: Owner, Admin, Developer, Editor and Viewer. You can change all but Owner, and make your own.
+
+## What the five may do
+
+|                                                     | Owner | Admin | Developer | Editor | Viewer |
+| --------------------------------------------------- | ----- | ----- | --------- | ------ | ------ |
+| Read content                                        | Yes   | Yes   | Yes       | Yes    | Yes    |
+| Write and change content, upload files              | Yes   | Yes   |           | Yes    |        |
+| Approve reviews, publish, take offline              | Yes   | Yes   |           | Yes    |        |
+| Delete content and files                            | Yes   | Yes   |           |        |        |
+| Change content types and languages                  | Yes   | Yes   | Yes       |        |        |
+| Manage websites, environments, keys, webhooks, apps | Yes   | Yes   | Yes       |        |        |
+| See members                                         | Yes   | Yes   | Yes       | Yes    |        |
+| Invite and remove people, change roles              | Yes   | Yes   |           |        |        |
+| Change settings, read the activity                  | Yes   | Yes   |           |        |        |
+| Archive, delete, restore, add owners                | Yes   |       |           |        |        |
+
+This is how a new project starts. Open a role under **Roles** to see what it holds in yours.
+
+## Create a role
+
+You need a role that includes "Create, change and give roles".
+
+1. Open **Roles** and choose **Create role**.
+
+2. Type a name and, if you like, one sentence about it. People see both when they choose a role.
+
+3. Tick the permissions. Those that you do not have yourself cannot be ticked.
+
+[Permissions](/docs/reference/permissions) explains each one. Three examples:
+
+| Role       | Permissions                                                    | Why                                                             |
+| ---------- | -------------------------------------------------------------- | --------------------------------------------------------------- |
+| Author     | Open the project, read, write and change content, upload files | Writes drafts. Somebody else puts them online                   |
+| Reviewer   | Open the project, read content, approve content in review      | Decides about [reviews](/docs/write/review) and changes nothing |
+| Translator | Open the project, read and change content                      | Fills in other languages, and cannot create entries             |
+
+Always include "Open the project". Without it, nothing else can be reached.
+
+## Change or remove a role
+
+A change counts for everybody with this role, from their next click. If you add a permission that needs two-step codes, the project closes for those who have none until they turn them on.
+
+A role can be removed when nobody has it. Give its people another role first.
+
+## Why some things are refused
+
+You cannot create, change or give a role that holds more than your own. Otherwise an admin with fewer rights could make a stronger role and take it. [Projects and roles](/docs/concepts/projects-and-roles) says more about this rule.

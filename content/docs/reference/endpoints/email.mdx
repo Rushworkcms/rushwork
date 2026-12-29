@@ -1,0 +1,9 @@
+---
+title: Email addresses
+description: Confirm and change the address of an account.
+api: Email
+---
+
+An address changes only after its owner opened a link. `change` sends that link to the new address and a warning to the old one. `change/confirm` needs the token of the link **and** the session of the same person. `change/stop` needs only the token from the warning, so it works for someone who is locked out.
+
+The fields and answers below come from the server itself. [How the API works](/docs/reference/api) explains sign-in, tokens and limits, and [Errors](/docs/reference/errors) lists the codes that every endpoint can answer.

@@ -1,0 +1,55 @@
+---
+title: Sign in with Google, Microsoft or GitHub
+description: Let people use an account they already have instead of their password.
+---
+
+This is optional. Passkeys need no setup, as long as people open Rushwork at a name such as `cms.example.com` and not at a number.
+
+**You need:** an account at the provider that may register an app, and your address, `RUSHWORK_PUBLIC_URL`. The examples use `https://cms.example.com`.
+
+## 1. Register Rushwork at the provider
+
+Each provider asks where it may send people back to. Write the address exactly like this, with your own hostname:
+
+| Provider  | Where                                                             | Address to send people back to                                     |
+| --------- | ----------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Google    | Google Cloud console, an OAuth client of the type web application | `https://cms.example.com/api/v1/auth/providers/google/callback`    |
+| Microsoft | Microsoft Entra admin center, an app registration, platform Web   | `https://cms.example.com/api/v1/auth/providers/microsoft/callback` |
+| GitHub    | Developer settings, an OAuth app                                  | `https://cms.example.com/api/v1/auth/providers/github/callback`    |
+
+You get a client ID and a client secret. Rushwork needs no other rights there. It asks only who the person is.
+
+## 2. Write both into the settings
+
+In `backend/.env.production`:
+
+```bash
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+MICROSOFT_CLIENT_ID=
+MICROSOFT_CLIENT_SECRET=
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+```
+
+Fill in only the ones you use. With half a pair, the server does not start.
+
+For Microsoft, `MICROSOFT_TENANT` says whose accounts count. Write the ID of your organization to let in nobody else.
+
+## 3. Restart and try it
+
+1. Restart the server.
+2. Sign in with your password, open **Security** and connect your own account.
+3. Sign out, and choose **Continue with Google**.
+
+You should be back in the Studio. If the provider shows an error about the address, compare it with the table above, letter by letter.
+
+## What it does and does not do
+
+- **It never creates an account.** People need an invitation or an account first, and connect the other one themselves.
+- **The email address does not count.** Rushwork remembers the ID that the provider gives the person, not the address.
+- **Two-step codes stay.** A provider replaces the password only, because Rushwork cannot know how well the provider checked the person.
+- **Someone who leaves:** closing their account at the provider does not end their sessions here, and their password here still works. [Close their account](/docs/run/accounts) in Rushwork too.
+- **Client secrets can expire.** Microsoft gives each one an end date. Until you write a new one into the settings, people use their password.
+
+If you remove a provider from the settings, its button disappears. Connected accounts stay in the lists of their owners and work again if you add it back.

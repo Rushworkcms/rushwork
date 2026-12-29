@@ -1,0 +1,109 @@
+---
+title: Back up and restore
+description: What to save, where to keep it, and how to bring it back.
+---
+
+Three things need a backup, and the keys belong in another place than the rest:
+
+| What                                                | Why                                                                            |
+| --------------------------------------------------- | ------------------------------------------------------------------------------ |
+| The PostgreSQL database                             | It holds everything: accounts, projects and content                            |
+| The files that people uploaded                      | The database knows only their names                                            |
+| `RUSHWORK_PASSWORD_KEY` and `RUSHWORK_TWO_STEP_KEY` | Without them, the passwords and authenticator apps in the database are useless |
+
+<Warning>
+
+Keep the keys away from the database backup. Whoever has both can start to guess passwords.
+
+</Warning>
+
+Redis needs no backup.
+
+## Save the database
+
+```bash
+docker compose --env-file backend/.env.production --file docker-compose.production.yml exec -T postgres pg_dump --username postgres --format custom rushwork > rushwork.dump
+```
+
+Run this every day and copy the file to another place. It holds names and email addresses, so encrypt it there.
+
+## Save the files
+
+With the storage that comes with Rushwork, stop it for the copy, so that nothing changes meanwhile:
+
+```bash
+docker compose --env-file backend/.env.production --file docker-compose.production.yml stop storage
+```
+
+```bash
+docker run --rm --volume rushwork-production_storage:/data:ro --volume "$PWD":/backup alpine tar -czf /backup/rushwork-files.tar.gz -C /data .
+```
+
+```bash
+npm run production
+```
+
+Save the files after the database. A file without an entry does no harm, but an entry without its file shows a gap. Another S3 service has its own way to make copies.
+
+## Bring it back
+
+On a new server, set everything up as in [Run it on a server](/docs/start/server), with one difference: write the two saved keys into `backend/.env.production` before the first start.
+
+### The database
+
+1. Look into the file first. If this prints an error instead of a list of tables, use another backup:
+
+   ```bash
+   docker compose --env-file backend/.env.production --file docker-compose.production.yml exec -T postgres pg_restore --list < rushwork.dump
+   ```
+
+2. Stop what uses the database:
+
+   ```bash
+   docker compose --env-file backend/.env.production --file docker-compose.production.yml stop server worker
+   ```
+
+3. Make the database empty. What a newer version has added would otherwise be in the way:
+
+   <Warning>
+
+   This erases everything that is in the database now. On a server that was in use, [save it](#save-the-database) under another name first.
+
+   </Warning>
+
+   ```bash title="empty the database"
+   docker compose --env-file backend/.env.production --file docker-compose.production.yml exec -T postgres psql --username postgres --set ON_ERROR_STOP=1 <<'SQL'
+   drop database rushwork with (force);
+   create database rushwork owner rushwork_owner;
+   revoke all on database rushwork from public;
+   grant connect on database rushwork to rushwork_app, rushwork_delivery;
+   \connect rushwork
+   alter schema public owner to rushwork_owner;
+   SQL
+   ```
+
+4. Load the file. It is loaded as a whole or not at all:
+
+   ```bash
+   docker compose --env-file backend/.env.production --file docker-compose.production.yml exec -T postgres pg_restore --username postgres --dbname rushwork --single-transaction < rushwork.dump
+   ```
+
+If you only go back to an earlier day or version on the same server, the files can stay as they are. Start again with `npm run production`.
+
+### The files
+
+On a new server, put the files into its empty storage:
+
+```bash
+docker compose --env-file backend/.env.production --file docker-compose.production.yml stop storage
+```
+
+```bash
+docker run --rm --volume rushwork-production_storage:/data --volume "$PWD":/backup:ro alpine sh -c "rm -rf /data/* && tar -xzf /backup/rushwork-files.tar.gz -C /data"
+```
+
+```bash
+npm run production
+```
+
+Try this once before you need it. A backup that nobody has restored is a guess.

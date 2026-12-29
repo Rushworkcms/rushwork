@@ -1,0 +1,52 @@
+---
+title: How the API works
+description: Addresses, sign-in, protection and limits. Read this once before you use an endpoint.
+---
+
+There are two APIs on the same hostname, and three ways to prove who asks:
+
+| Address             | For                                      | Proof                                   |
+| ------------------- | ---------------------------------------- | --------------------------------------- |
+| `/api/v1/`          | The Studio, for people who are signed in | A session cookie                        |
+| `/api/v1/projects/` | Programs that write in one project       | The token of an [app](/docs/build/apps) |
+| `/delivery/v1/`     | Your websites and apps                   | An [API key](/docs/build/api-keys)      |
+
+Every answer has the header `x-request-id`. The same ID is in the [log of the server](/docs/run/monitor#read-the-log).
+
+Bodies and answers are JSON. Times are UTC in the form `2026-10-04T09:30:00Z`. A field that an endpoint does not know is refused, so a typing mistake never passes unnoticed.
+
+## Admin API
+
+`POST /api/v1/auth/login` sets the session cookie. The cookie is invisible to scripts and works only on the hostname of your installation.
+
+Every request that changes something also needs a token in a header:
+
+1. Read the token with `GET /api/v1/auth/csrf`.
+2. Send it as `x-csrf-token`, together with the cookie.
+3. Send `Origin` with the address of your Studio. Browsers do this by themselves.
+
+A request without one of these, or from another website, gets `403 csrf_failed`.
+
+The token belongs to one session. After signing in, read a new one.
+
+An app sends `Authorization: Bearer rw_app_...` instead. It needs neither the cookie nor the token from above, and reaches only its own project.
+
+Some changes ask for more: when the last check of password and code is over 10 minutes old, the answer is `403 step_up_required`. Send both to `POST /api/v1/auth/step-up` and try again.
+
+## Delivery API
+
+Send the key in a header. Never put it in an address, because addresses end up in logs:
+
+```text
+Authorization: Bearer rw_sec_...
+```
+
+One key can send 600 requests in a minute.
+
+## Limits
+
+An answer `429 too_many` carries the header `Retry-After` with the seconds to wait. The error repeats the number in `retry_after_seconds`.
+
+## Pages of a list
+
+A long list says `"more": true`. Ask again with the last ID you received, in `after` or `before`. The endpoint says which one it takes.

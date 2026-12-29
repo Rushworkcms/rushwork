@@ -1,0 +1,114 @@
+# HTTPS for two hostnames: your CMS, and the files that people upload to it.
+# Websites that show your content are hosted elsewhere and never pass through here.
+# Caddy only chooses the program. Rust decides who may do what.
+{
+	admin unix//run/caddy/admin.sock
+	persist_config off
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+		strict_sni_host on
+		max_header_size 16KB
+		timeouts {
+			read_header 10s
+			read_body 30s
+			idle 2m
+		}
+	}
+	# Error lines would hold full addresses and headers.
+	log {
+		format filter {
+			request>uri delete
+			request>headers delete
+		}
+	}
+}
+
+(rust) {
+	@rust path /api/v1/* /delivery/*
+}
+
+https://{$RUSHWORK_DOMAIN} {
+	import rust
+	# No includeSubDomains: your other subdomains may not have HTTPS.
+	header Strict-Transport-Security "max-age=63072000"
+	# Content documents are the only large requests. Rust has the exact limits.
+	@documents path /api/v1/projects/*/entries /api/v1/projects/*/entries/*/document
+	@others not path /api/v1/projects/*/entries /api/v1/projects/*/entries/*/document
+	request_body @documents {
+		max_size 520KB
+	}
+	request_body @others {
+		max_size 72KB
+	}
+
+	# Caddy must close an unused connection first. Otherwise a request can meet one that the server is just closing.
+	handle @rust {
+		reverse_proxy server:8000 {
+			lb_try_duration 5s
+			transport http {
+				keepalive 5s
+			}
+		}
+	}
+	handle {
+		reverse_proxy studio:3000 {
+			lb_try_duration 5s
+			transport http {
+				keepalive 3s
+			}
+		}
+	}
+}
+
+# Uploaded files have their own hostname, so nothing in them can act as the CMS.
+https://{$MEDIA_DOMAIN} {
+	# `defer` replaces what the file store sends under the same name.
+	header {
+		Strict-Transport-Security "max-age=63072000"
+		X-Content-Type-Options nosniff
+		Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+		Cross-Origin-Resource-Policy cross-origin
+		-Server
+		defer
+	}
+	# The Rust server signs each upload for one place and one size. The file store checks that.
+	@upload {
+		method PUT OPTIONS
+		path /rushwork-uploads/*
+	}
+	@file {
+		method GET HEAD
+		path /rushwork-media/*
+	}
+	handle @upload {
+		request_body {
+			max_size 5GB
+			read_timeout 1h
+		}
+		reverse_proxy storage:8333
+	}
+	handle @file {
+		# A query could ask the file store for other headers, such as text/html for a picture.
+		rewrite * {path}?
+		reverse_proxy storage:8333
+	}
+	handle {
+		respond 404
+	}
+}
+
+http://{$RUSHWORK_DOMAIN} {
+	import rust
+	# A program that sends secrets without HTTPS must notice, so its request is not quietly moved.
+	handle @rust {
+		abort
+	}
+	handle {
+		redir https://{$RUSHWORK_DOMAIN}{uri} 308
+	}
+}
+
+http:// {
+	abort
+}

@@ -1,0 +1,55 @@
+---
+title: Sign-in security
+description: What protects an account, with the numbers.
+---
+
+Rushwork follows the [OWASP ASVS 5.0](https://github.com/OWASP/ASVS), a public list of security requirements, and the password rules of [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html).
+
+## Passwords
+
+- 15 to 128 characters, any characters. No rules about digits or symbols, and no forced changes.
+- Refused if they are common, are part of a known leak, or are only the name of the installation, of the person or their address.
+- Stored as an Argon2id hash that is encrypted with a key outside the database.
+
+## Guessing
+
+- After 5 wrong tries, an account waits 30 seconds. The wait doubles up to one hour.
+- After 50 wrong tries in a row, only a password reset helps, except on a device that has signed in before. So a stranger cannot lock you out of your own computer.
+- Tries are counted before the password is checked, so many tries at once do not slip through.
+- The answer and its time are the same for a wrong password, an unknown address and a suspended account.
+
+## Two-step codes
+
+An authenticator app shows a new code every 30 seconds. A code is also accepted 30 seconds early or late, because the clock of a phone is never exact. Each code works once, and an attempt ends after 5 wrong codes. Ten recovery codes replace a lost phone.
+
+The person who runs the server needs them, and so does everyone whose role lets others into a project. `TWO_STEP_CODES=everyone` asks all people.
+
+## Passkeys
+
+A passkey is a pair of keys. The private one stays with the device or the password manager, and Rushwork stores only the public one. The browser signs a new random question each time, together with the address of the page. So there is nothing to type, nothing to steal from the database, and nothing that a copied sign-in page could use.
+
+The device must check its owner with a PIN, a finger or a face. Rushwork refuses an answer without that. This is why a passkey counts as both steps, and no two-step code is asked.
+
+## Google, Microsoft and GitHub
+
+[These](/docs/run/sign-in-providers) are off until the person who runs the server sets them up. An account there opens nothing until its owner has signed in here and connected it. The same email address is never enough, because not every provider checks addresses. It takes the place of the password, so a two-step code is still asked.
+
+## Sessions
+
+- The browser holds a random value that scripts cannot read. The database holds only its fingerprint.
+- A session ends after 60 minutes without use or 24 hours in total. Both can be changed.
+- One account can be open on any number of devices. **Devices** lists them, and each one can be signed out there.
+- Changing the password, the address or the second step signs out every other device.
+- Sensitive changes ask for password and code again, or for a passkey, when the last check is over 10 minutes old.
+
+## Emails about your account
+
+You get one after a sign-in on a new device, after every change of password, address, second step, passkey or connected account, and when someone knew your password but not the code.
+
+## Checked against the standard
+
+[The security review](/docs/concepts/security-review) goes through the requirements one by one, with the test for each and a list of what is still open.
+
+## What this does not stop
+
+A program on your own computer that takes over your browser can use what is open there. Keep the computer up to date, and sign out on computers that are not yours.

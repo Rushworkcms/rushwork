@@ -1,0 +1,53 @@
+---
+title: People
+description: Invite someone, change what they may do, and remove them.
+---
+
+You need a role that includes "Invite people", "Create, change and give roles" or "Remove people", for each of the three. These roles also need [two-step codes](/docs/account/two-step-codes).
+
+## Invite someone
+
+1. Open **Invitations**, type the email address and choose a role. You see the roles that hold no more than your own.
+
+2. Choose **Send invitation**. The link in the email works once, for 7 days, and only for that address.
+
+3. The person signs in or creates an account, sees who invites them and with which role, and chooses **Join project**.
+
+Waiting invitations stand in the list below. **Cancel** stops the link at once. Inviting the same address again replaces the older invitation, so that is also how you send the email again.
+
+You can send 20 invitations in an hour.
+
+### When it does not work
+
+| The person says                            | Reason                                                                                                                            |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| "This invitation no longer works"          | It was used, cancelled, or is older than 7 days. It also ends when you lose the right to give that role. Invite them again        |
+| "This invitation is for another address"   | They are signed in with a different account. They can sign out and open the link again                                            |
+| They joined, but the project does not open | The role needs [two-step codes](/docs/account/two-step-codes). They set them up once and then come in                             |
+| No email                                   | Look in the spam folder. Then ask the person who runs the server whether [emails go out](/docs/run/problems#emails-do-not-arrive) |
+
+## Change a role
+
+1. Open **Members** and choose the person.
+
+2. Choose another role and **Save role**. It counts from their next click. They do not have to sign in again.
+
+You can change someone only if your role holds everything that both roles hold, the old and the new.
+
+## Make someone an owner
+
+An invitation never makes an owner. Invite the person with another role. When they are in, an owner opens their page under **Members** and gives them the role Owner.
+
+An owner can remove other owners. So give this role only to people you would trust with the whole project.
+
+## Remove someone
+
+Open their page under **Members** and choose **Remove from project**. They lose access at once, on every device. Their account and their other projects stay, and what they wrote keeps their name.
+
+Then look through three lists, because these keep working without their maker:
+
+- **API keys** they could have copied. [Replace](/docs/build/api-keys#replace-a-key) those.
+- **Apps** they added. Give each one that you keep a **New token**.
+- **Webhooks** that lead to an address of theirs.
+
+What they planned for later does not happen any more, because Rushwork checks again at that moment whether the person may publish. Look under **Planned** and plan again what should still happen.

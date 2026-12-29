@@ -1,0 +1,39 @@
+---
+title: Websites
+description: Let the pages of a website read content in the browser, after you prove that its name is yours.
+---
+
+You need this only when code in the browser reads content. A website that loads content on its own server needs a secret [API key](/docs/build/api-keys) and nothing here.
+
+## Add a website
+
+1. Open **Websites** and choose **Add website**. Type only the hostname, such as `www.example.com`.
+
+2. Choose the environment that its pages may read.
+
+3. Rushwork shows a DNS record. Add it where you manage the DNS of the name:
+
+   | Part  | Example                               |
+   | ----- | ------------------------------------- |
+   | Type  | `TXT`                                 |
+   | Name  | `_rushwork-challenge.www.example.com` |
+   | Value | The text on the page of the website   |
+
+   Some DNS providers add `example.com` to the name by themselves. For those, use the short name that the page shows.
+
+4. Wait. Rushwork looks for the record on its own for 7 days, and an email tells the owners when it is there. DNS changes can take a day.
+
+Leave the record in place. Rushwork looks every day. If the record is gone for 7 days, the website loses its access, because the name may have a new owner by then.
+
+## What a browser may do
+
+Only the exact address `https://www.example.com` is allowed. Each subdomain is a website of its own, and `http://` is refused. The one exception is `http://localhost`, which can read the development environment with a public key.
+
+## When it does not work
+
+| The page says           | What to do                                                                             |
+| ----------------------- | -------------------------------------------------------------------------------------- |
+| Waiting for the record  | Compare name and value letter by letter. Then wait for the DNS                         |
+| Used by another project | Your record is right, but another project on this server has the name. Remove it there |
+| Does not answer         | Your website did not answer over HTTPS. This changes nothing about its access          |
+| Ownership ended         | The record was missing for 7 days. Get a new record                                    |

@@ -1,0 +1,34 @@
+---
+title: Build
+description: Describe your content, read it from your website, and connect other programs.
+---
+
+This section is for developers. If you want to start with something that runs, follow [Build your first website](/docs/start/first-website) first.
+
+## How it fits together
+
+1. You describe the content as [content types](/docs/build/content-types). Editors get a form for each type.
+
+2. Editors publish entries to an [environment](/docs/build/environments), usually production.
+
+3. Your website sends an [API key](/docs/build/api-keys) and [reads the published entries](/docs/build/fetch-content) as JSON.
+
+4. A [webhook](/docs/build/webhooks) tells your website when something changes, so it can show it at once.
+
+## Which way in do you need?
+
+| Your program                                 | Use                                                                                      |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Website that loads content on its own server | A secret [API key](/docs/build/api-keys)                                                 |
+| Code in the browser, without a server        | A public key and a [verified website](/docs/build/websites)                              |
+| Mobile app                                   | Ask your own server, and let it use a secret key. A key inside of an app can be read out |
+| Test website that shows all drafts           | A secret key that includes drafts                                                        |
+| Import, translation service or other writer  | An [app](/docs/build/apps) with its own token                                            |
+| Something that reacts to changes             | A [webhook](/docs/build/webhooks)                                                        |
+
+## Where the rules are
+
+- [Field types](/docs/reference/field-types) shows how each value looks in JSON.
+- [Endpoints](/docs/reference/endpoints) lists every address with its fields.
+- [Limits](/docs/reference/limits) says how much and how often.
+- [Errors](/docs/reference/errors) explains each code.

@@ -1,0 +1,37 @@
+---
+title: Commands
+description: What the program rushwork can do on the server.
+---
+
+| Command                          | What it does                                                                                           |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `rushwork serve`                 | Starts the API                                                                                         |
+| `rushwork worker`                | Sends emails, checks uploads, looks for DNS records and erases what was deleted. More than one can run |
+| `rushwork migrate`               | Brings the tables up to date                                                                           |
+| `rushwork storage`               | Creates the two buckets of the [storage](/docs/run/storage) and sets their rules                       |
+| `rushwork setup-code`            | Prints a code for creating the first account. It works for one hour                                    |
+| `rushwork reset-two-step EMAIL`  | Removes the authenticator app and the recovery codes of one account                                    |
+| `rushwork sign-out EMAIL`        | Ends every session of one account                                                                      |
+| `rushwork suspend-account EMAIL` | Closes one account                                                                                     |
+| `rushwork open-account EMAIL`    | Opens it again                                                                                         |
+| `rushwork openapi`               | Prints the description of the API                                                                      |
+
+[Help people with their accounts](/docs/run/accounts) shows how to run them in the production setup.
+
+## How they answer
+
+A command that worked says so in one line and ends with `0`. A command that did not work says why and ends with another number, so a script can tell the two apart.
+
+`suspend-account` refuses the account that owns the server, because nobody could look after it any more.
+
+The commands with an email address change nothing if there is no such account. They need no password, because whoever can run them already controls the server. The person gets an [email](/docs/reference/emails) when their two-step codes are removed.
+
+## On your computer
+
+Without Docker, run the same commands through Cargo in the folder `backend`:
+
+```bash
+cargo run -- setup-code
+```
+
+For the most common ones there are shorter names: `npm run api`, `npm run worker`, `npm run migrate`, `npm run storage` and `npm run setup-code`.

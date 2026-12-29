@@ -1,0 +1,4 @@
+{
+  "title": "Your account",
+  "pages": ["index", "profile", "password", "two-step-codes", "ways-to-sign-in", "devices"]
+}

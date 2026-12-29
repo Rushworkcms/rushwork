@@ -1,0 +1,224 @@
+# Everything for one server, behind HTTPS. Start with: npm run production
+# Only Caddy can be reached from outside.
+name: rushwork-production
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  # Keeps the last 100 MB instead of filling the disk.
+  logging: { driver: local }
+
+x-settings: &settings
+  RUSHWORK_PUBLIC_URL: https://${RUSHWORK_DOMAIN:?Run scripts/new-env.sh with your hostname first}
+  DATABASE_URL: postgres://rushwork_app:${RUSHWORK_APP_PASSWORD:?}@postgres:5432/rushwork
+  DATABASE_DELIVERY_URL: postgres://rushwork_delivery:${RUSHWORK_DELIVERY_PASSWORD:?}@postgres:5432/rushwork
+  RUSHWORK_LOG: ${RUSHWORK_LOG:-info}
+  DNS_RESOLVERS: ${DNS_RESOLVERS:-}
+  WEBHOOK_ALLOWED_NETWORKS: ${WEBHOOK_ALLOWED_NETWORKS:-}
+  # The file store below. For another S3 service, set these in backend/.env.production. See /docs/run/storage.
+  STORAGE_URL: ${STORAGE_URL:-http://storage:8333}
+  STORAGE_UPLOAD_URL: ${STORAGE_UPLOAD_URL:-https://${MEDIA_DOMAIN:?}}
+  STORAGE_REGION: ${STORAGE_REGION:-}
+  STORAGE_KEY_ID: ${STORAGE_KEY_ID:?}
+  STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:?}
+  STORAGE_UPLOAD_BUCKET: ${STORAGE_UPLOAD_BUCKET:-}
+  STORAGE_MEDIA_BUCKET: ${STORAGE_MEDIA_BUCKET:-}
+  MEDIA_URL: ${MEDIA_URL:-https://${MEDIA_DOMAIN:?}/rushwork-media}
+  MEDIA_MAX_MB: ${MEDIA_MAX_MB:-}
+  RUSHWORK_PASSWORD_KEY: ${RUSHWORK_PASSWORD_KEY:?}
+  RUSHWORK_PASSWORD_KEY_OLD: ${RUSHWORK_PASSWORD_KEY_OLD:-}
+  RUSHWORK_TWO_STEP_KEY: ${RUSHWORK_TWO_STEP_KEY:?}
+  RUSHWORK_SIGNING_KEY: ${RUSHWORK_SIGNING_KEY:?}
+
+services:
+  caddy:
+    <<: *hardened
+    build: docker/caddy
+    environment:
+      RUSHWORK_DOMAIN: ${RUSHWORK_DOMAIN:?}
+      MEDIA_DOMAIN: ${MEDIA_DOMAIN:?}
+    # IPv4 only. Docker would hide the real address of IPv6 visitors, and they would all share one limit.
+    ports: ["0.0.0.0:80:80", "0.0.0.0:443:443"]
+    # Lets Caddy open ports 80 and 443 without any special right.
+    sysctls: { net.ipv4.ip_unprivileged_port_start: 0 }
+    volumes: ["certificates:/data"]
+    tmpfs: ["/run/caddy:uid=1000,gid=1000,mode=0700"]
+    networks:
+      public:
+      uploads:
+      inside: { ipv4_address: 10.203.17.2 }
+    mem_limit: 256m
+
+  studio:
+    <<: *hardened
+    build: { context: ., dockerfile: docker/studio/Dockerfile }
+    environment:
+      RUSHWORK_API_URL: http://server:8000
+      RUSHWORK_MEDIA_ORIGINS: ${RUSHWORK_MEDIA_ORIGINS:-https://${MEDIA_DOMAIN:?}}
+    tmpfs: ["/tmp", "/studio/.next/cache:uid=1000,gid=1000"]
+    networks: [inside]
+    mem_limit: 512m
+
+  server:
+    <<: *hardened
+    build: { context: backend, dockerfile: ../docker/server/Dockerfile }
+    image: rushwork-server
+    environment:
+      <<: *settings
+      RUSHWORK_LISTEN: 0.0.0.0:8000
+      REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379
+      # Only Caddy may say who the client is.
+      TRUSTED_PROXIES: 10.203.17.2
+      REGISTRATION_MODE: ${REGISTRATION_MODE:-}
+      TWO_STEP_CODES: ${TWO_STEP_CODES:-}
+      SESSION_IDLE_MINUTES: ${SESSION_IDLE_MINUTES:-}
+      SESSION_TOTAL_HOURS: ${SESSION_TOTAL_HOURS:-}
+      LEAK_CHECK_URL: ${LEAK_CHECK_URL:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
+      MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
+      MICROSOFT_TENANT: ${MICROSOFT_TENANT:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      PASSWORD_MEMORY_MIB: ${PASSWORD_MEMORY_MIB:-}
+      PASSWORD_SLOTS: ${PASSWORD_SLOTS:-}
+    networks: [inside, data, outgoing]
+    # Longer than the time open requests get to finish.
+    stop_grace_period: 25s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    mem_limit: 1g
+
+  worker:
+    <<: *hardened
+    image: rushwork-server
+    pull_policy: never
+    command: ["worker"]
+    environment:
+      <<: *settings
+      SMTP_URL: ${SMTP_URL:?Write your mail server into backend/.env.production first}
+      MAIL_FROM: ${MAIL_FROM:?Write the sender of your emails into backend/.env.production first}
+    networks: [data, files, outgoing]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    # A picture with 50 megapixels needs up to 400 MB while it is checked.
+    mem_limit: 1g
+
+  prepare-storage:
+    <<: *hardened
+    image: rushwork-server
+    pull_policy: never
+    restart: on-failure:10
+    command: ["storage"]
+    environment: *settings
+    networks: [files, outgoing]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      storage: { condition: service_healthy }
+    mem_limit: 256m
+
+  storage:
+    <<: *hardened
+    image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
+    # Only the file store and its S3 interface. No statistics are sent, and nothing else is started.
+    command:
+      [
+        "mini",
+        "-dir=/data",
+        "-ip=127.0.0.1",
+        "-master.telemetry=false",
+        "-webdav=false",
+        "-admin.ui=false",
+        "-mq.broker=false",
+        "-vector=false",
+        "-s3.port.iceberg=0",
+        "-s3.port.lance=0",
+        "-s3.autoCreateBucket=false",
+      ]
+    environment:
+      AWS_ACCESS_KEY_ID: ${STORAGE_KEY_ID:?}
+      AWS_SECRET_ACCESS_KEY: ${STORAGE_SECRET_KEY:?}
+    user: "1000:1000"
+    volumes: ["storage:/data"]
+    tmpfs: ["/tmp:uid=1000,gid=1000"]
+    # Its inner ports ask for no password, so only the worker and Caddy share a network with it.
+    networks: [files, uploads]
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8333"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  migrate:
+    <<: *hardened
+    image: rushwork-server
+    pull_policy: never
+    restart: "no"
+    command: ["migrate"]
+    environment:
+      DATABASE_MIGRATION_URL: postgres://rushwork_owner:${RUSHWORK_OWNER_PASSWORD:?}@postgres:5432/rushwork
+    networks: [data]
+    depends_on:
+      postgres: { condition: service_healthy }
+    mem_limit: 256m
+
+  postgres:
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      RUSHWORK_OWNER_PASSWORD: ${RUSHWORK_OWNER_PASSWORD:?}
+      RUSHWORK_APP_PASSWORD: ${RUSHWORK_APP_PASSWORD:?}
+      RUSHWORK_DELIVERY_PASSWORD: ${RUSHWORK_DELIVERY_PASSWORD:?}
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ./docker/postgres/roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
+    # Its start script prepares the folder as root and then gives these rights up.
+    cap_drop: ["ALL"]
+    cap_add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]
+    security_opt: ["no-new-privileges:true"]
+    logging: { driver: local }
+    networks: [data]
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "rushwork_app", "-d", "rushwork", "-h", "127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    <<: *hardened
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    user: "999:1000"
+    # Nothing here has to survive a restart. PostgreSQL holds the truth.
+    command:
+      [
+        "sh",
+        "-c",
+        'exec redis-server --requirepass "$$REDIS_PASSWORD" --save '''' --maxmemory 128mb --maxmemory-policy allkeys-lru',
+      ]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    networks: [data]
+    mem_limit: 256m
+
+networks:
+  public:
+  outgoing:
+  data: { internal: true }
+  files: { internal: true }
+  uploads: { internal: true }
+  # Caddy and the server share only this network, so the server always sees Caddy at its one trusted address.
+  inside:
+    internal: true
+    ipam:
+      config: [{ subnet: 10.203.17.0/24, ip_range: 10.203.17.128/25 }]
+
+volumes:
+  postgres:
+  storage:
+  certificates:

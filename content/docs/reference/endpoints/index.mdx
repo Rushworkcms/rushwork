@@ -1,0 +1,32 @@
+---
+title: Endpoints
+description: Every address of the API, with what you send and what comes back.
+---
+
+These pages are made from the server itself. Read [How the API works](/docs/reference/api) once before you use them.
+
+## How to read a page
+
+Each endpoint has the same parts, in this order:
+
+1. The method and the address. Words in braces, such as `{project}`, are for you to fill in.
+2. The permission that the person or the app needs.
+3. **In the address** and **Send**: what goes in. Fields without "optional" are needed.
+4. **Example request**: the whole request, ready to change.
+5. **Answer**: the fields that come back, with an example.
+6. **Errors**: what this endpoint can refuse. [Errors](/docs/reference/errors) has those that every endpoint shares.
+
+Values in the examples are made up.
+
+## For programs
+
+| Your program                        | Pages                                                                                                                                                                                                                                                  |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Website that reads                  | [Delivery](/docs/reference/endpoints/delivery)                                                                                                                                                                                                         |
+| [App](/docs/build/apps) that writes | [Entries](/docs/reference/endpoints/entries), [Publishing](/docs/reference/endpoints/publishing), [Media](/docs/reference/endpoints/media), [Content types](/docs/reference/endpoints/content-types), [Languages](/docs/reference/endpoints/languages) |
+
+All other pages describe what the Studio uses, for people who are signed in. An app gets `401` or `403` there.
+
+## As a file
+
+The same description is a file in the OpenAPI 3.1 format, `content/openapi.json` in the source code. [Other languages and tools](/docs/build/other-programs#build-a-client-from-the-description) shows what it is good for.

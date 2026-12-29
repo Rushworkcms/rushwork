@@ -1,0 +1,779 @@
+//! Types, fields, languages, entries and their versions.
+//! Run with: cargo test --test content -- --ignored
+
+mod common;
+
+use common::{Answer, Browser, Test};
+use serde_json::{Value, json};
+
+struct Site {
+    test: Test,
+    owner: Browser,
+    base: String,
+}
+
+impl Site {
+    /// A project with articles that have a headline, an address, a price, related articles and blocks.
+    async fn new() -> Self {
+        let (test, mut owner) = Test::with_owner().await;
+        let project = owner.project("Example site").await;
+        let mut site = Self {
+            test,
+            owner,
+            base: format!("/projects/{project}"),
+        };
+        let quote = site.add_type("component", "quote").await;
+        site.field(&quote, "text", json!({ "kind": "text" }), json!({}))
+            .await;
+        let article = site.add_type("collection", "article").await;
+        let own = json!({ "localized": true });
+        for (key, shape, more) in [
+            ("headline", json!({ "kind": "text" }), &own),
+            ("address", json!({ "kind": "slug" }), &own),
+            ("price", json!({ "kind": "number" }), &json!({})),
+            (
+                "related",
+                json!({ "kind": "reference", "types": ["article"], "many": true }),
+                &json!({}),
+            ),
+            (
+                "sections",
+                json!({ "kind": "blocks", "components": ["quote"] }),
+                &own,
+            ),
+        ] {
+            site.field(&article, key, shape, more.clone()).await;
+        }
+        site
+    }
+
+    async fn post(&mut self, path: &str, body: Value) -> Answer {
+        self.owner.post(&format!("{}{path}", self.base), body).await
+    }
+
+    async fn get(&mut self, path: &str) -> Answer {
+        self.owner.get(&format!("{}{path}", self.base)).await
+    }
+
+    async fn write(&mut self, method: &str, path: &str, body: Value) -> Answer {
+        let path = format!("{}{path}", self.base);
+        self.owner.write(method, &path, body).await
+    }
+
+    async fn add_type(&mut self, kind: &str, key: &str) -> String {
+        let answer = self
+            .post("/types", json!({ "kind": kind, "key": key, "name": key }))
+            .await;
+        assert_eq!(answer.status, 201, "{answer:?}");
+        id(&answer)
+    }
+
+    async fn try_field(&mut self, of: &str, key: &str, shape: Value, more: Value) -> Answer {
+        let mut body = json!({ "key": key, "name": key, "shape": shape });
+        body.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        self.post(&format!("/types/{of}/fields"), body).await
+    }
+
+    /// Returns the ID of the new field.
+    async fn field(&mut self, of: &str, key: &str, shape: Value, more: Value) -> String {
+        let answer = self.try_field(of, key, shape, more).await;
+        assert_eq!(answer.status, 201, "{answer:?}");
+        let fields = answer.body["fields"].as_array().unwrap();
+        fields.last().unwrap()["id"].as_str().unwrap().to_owned()
+    }
+
+    async fn article(&mut self, document: Value) -> Answer {
+        self.post(
+            "/entries",
+            json!({ "type": "article", "document": document }),
+        )
+        .await
+    }
+
+    async fn save(&mut self, entry: &str, language: &str, number: i32, document: Value) -> Answer {
+        self.post(
+            &format!("/entries/{entry}/document"),
+            json!({ "language": language, "number": number, "document": document }),
+        )
+        .await
+    }
+
+    async fn titles(&mut self, query: &str) -> Vec<String> {
+        let answer = self.get(&format!("/entries?{query}")).await;
+        assert_eq!(answer.status, 200, "{answer:?}");
+        let entries = answer.body["entries"].as_array().unwrap();
+        entries
+            .iter()
+            .map(|entry| entry["title"].as_str().unwrap_or("-").to_owned())
+            .collect()
+    }
+
+    async fn type_id(&mut self, key: &str) -> String {
+        let types = self.get("/types").await.body;
+        let types = types["types"].as_array().unwrap();
+        let found = types.iter().find(|found| found["key"] == key).unwrap();
+        found["id"].as_str().unwrap().to_owned()
+    }
+}
+
+fn id(answer: &Answer) -> String {
+    answer.body["id"].as_str().unwrap().to_owned()
+}
+
+fn expect(answer: &Answer, status: u16, code: &str) {
+    assert_eq!(
+        (answer.status.as_u16(), answer.code()),
+        (status, code),
+        "{answer:?}"
+    );
+}
+
+/// The problems of a refused document.
+fn problems(answer: &Answer) -> Vec<(String, String)> {
+    expect(answer, 422, "invalid_content");
+    let text = |value: &Value| value.as_str().unwrap().to_owned();
+    let found = answer.body["error"]["problems"].as_array().unwrap();
+    found
+        .iter()
+        .map(|found| (text(&found["path"]), text(&found["problem"])))
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn types_and_fields_follow_their_rules() {
+    let mut site = Site::new().await;
+    let article = site.type_id("article").await;
+    let quote = site.type_id("quote").await;
+
+    let again = site
+        .post(
+            "/types",
+            json!({ "kind": "single", "key": "article", "name": "x" }),
+        )
+        .await;
+    assert_eq!(again.body["error"]["fields"]["key"], "taken");
+    let wrong = site
+        .post(
+            "/types",
+            json!({ "kind": "single", "key": "My Type", "name": "" }),
+        )
+        .await;
+    assert_eq!(wrong.body["error"]["fields"]["key"], "invalid_key");
+    assert_eq!(wrong.body["error"]["fields"]["name"], "required");
+
+    let text = json!({ "kind": "text" });
+    for (of, key, shape, field, problem) in [
+        (&article, "headline", text.clone(), "key", "taken"),
+        (
+            &article,
+            "second",
+            json!({ "kind": "slug" }),
+            "shape",
+            "one_slug",
+        ),
+        (
+            &quote,
+            "address",
+            json!({ "kind": "slug" }),
+            "shape",
+            "one_slug",
+        ),
+        (
+            &article,
+            "x",
+            json!({ "kind": "component", "component": "article" }),
+            "shape",
+            "unknown_type",
+        ),
+        (
+            &article,
+            "x",
+            json!({ "kind": "reference", "types": ["quote"] }),
+            "shape",
+            "unknown_type",
+        ),
+        (
+            &quote,
+            "x",
+            json!({ "kind": "component", "component": "quote" }),
+            "shape",
+            "contains_itself",
+        ),
+        (
+            &article,
+            "x",
+            json!({ "kind": "choice", "options": [] }),
+            "shape",
+            "options_required",
+        ),
+    ] {
+        let answer = site.try_field(of, key, shape, json!({})).await;
+        assert_eq!(answer.body["error"]["fields"][field], problem, "{answer:?}");
+    }
+    let unknown = site
+        .try_field(
+            &article,
+            "x",
+            json!({ "kind": "text", "color": "red" }),
+            json!({}),
+        )
+        .await;
+    assert_eq!(unknown.status, 422);
+
+    // A field in use by another type protects the component.
+    let kept = site
+        .write("DELETE", &format!("/types/{quote}"), json!({}))
+        .await;
+    expect(&kept, 409, "in_use");
+
+    let types = site.get("/types").await.body;
+    let fields = types["types"][0]["fields"].as_array().unwrap().clone();
+    let price = fields[2]["id"].as_str().unwrap().to_owned();
+    let other = site
+        .write(
+            "PATCH",
+            &format!("/fields/{price}"),
+            json!({ "name": "Price", "shape": text }),
+        )
+        .await;
+    assert_eq!(other.body["error"]["fields"]["shape"], "other_kind");
+    let entry = site.article(json!({ "price": 3 })).await;
+    assert_eq!(entry.status, 201, "{entry:?}");
+    let moved = site
+        .write(
+            "PATCH",
+            &format!("/fields/{price}"),
+            json!({ "name": "Price", "shape": { "kind": "number" }, "localized": true }),
+        )
+        .await;
+    assert_eq!(moved.body["error"]["fields"]["localized"], "has_entries");
+    let named = site
+        .write(
+            "PATCH",
+            &format!("/fields/{price}"),
+            json!({ "name": "Price in euros", "shape": { "kind": "number", "whole": true } }),
+        )
+        .await;
+    assert_eq!(named.body["fields"][2]["name"], "Price in euros");
+    assert_eq!(named.body["fields"][2]["key"], "price");
+
+    let mut order: Vec<Value> = fields.iter().map(|field| field["id"].clone()).collect();
+    order.reverse();
+    let ordered = site
+        .post(
+            &format!("/types/{article}/order"),
+            json!({ "fields": order }),
+        )
+        .await;
+    assert_eq!(ordered.body["fields"][0]["key"], "sections");
+    order.pop();
+    let short = site
+        .post(
+            &format!("/types/{article}/order"),
+            json!({ "fields": order }),
+        )
+        .await;
+    expect(&short, 409, "changed_meanwhile");
+
+    let used = site
+        .write("DELETE", &format!("/types/{article}"), json!({}))
+        .await;
+    expect(&used, 409, "has_entries");
+    // A deleted entry can come back, so it counts as well.
+    let page = site.add_type("collection", "page").await;
+    let entry = site
+        .post("/entries", json!({ "type": "page", "document": {} }))
+        .await;
+    site.write("DELETE", &format!("/entries/{}", id(&entry)), json!({}))
+        .await;
+    let kept = site
+        .write("DELETE", &format!("/types/{page}"), json!({}))
+        .await;
+    expect(&kept, 409, "has_entries");
+    let empty = site.add_type("collection", "empty").await;
+    let gone = site
+        .write("DELETE", &format!("/types/{empty}"), json!({}))
+        .await;
+    assert_eq!(gone.status, 204);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn retired_values_come_back() {
+    let mut site = Site::new().await;
+    let types = site.get("/types").await.body;
+    let price = types["types"][0]["fields"][2]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let entry = id(&site.article(json!({ "headline": "One", "price": 3 })).await);
+    let article = site.type_id("article").await;
+
+    let retired = site
+        .post(&format!("/fields/{price}/retire"), json!({}))
+        .await;
+    assert!(retired.body["fields"][2]["retired_at"].is_string());
+    let again = site
+        .try_field(&article, "price", json!({ "kind": "text" }), json!({}))
+        .await;
+    assert_eq!(again.body["error"]["fields"]["key"], "retired");
+    // An editor that keeps what it got loses nothing.
+    let document = site
+        .get(&format!("/entries/{entry}/document?language=en"))
+        .await;
+    assert_eq!(document.body["document"]["price"], 3);
+    let mut document = document.body["document"].clone();
+    document["headline"] = json!("Two");
+    assert_eq!(site.save(&entry, "en", 1, document).await.status, 200);
+    let back = site
+        .post(&format!("/fields/{price}/restore"), json!({}))
+        .await;
+    assert!(back.body["fields"][2]["retired_at"].is_null());
+    let document = site
+        .get(&format!("/entries/{entry}/document?language=en"))
+        .await;
+    assert_eq!(
+        document.body["document"],
+        json!({ "headline": "Two", "price": 3 })
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn every_save_is_a_version_and_none_is_lost() {
+    let mut site = Site::new().await;
+    let entry = id(&site.article(json!({ "headline": "One" })).await);
+    let two = site
+        .save(&entry, "en", 1, json!({ "headline": "Two" }))
+        .await;
+    assert_eq!(two.body["number"], 2);
+    // The same person double-clicks. That is no conflict and no new version.
+    let same = site
+        .save(&entry, "en", 1, json!({ "headline": " Two " }))
+        .await;
+    assert_eq!(
+        (same.status.as_u16(), &same.body["number"]),
+        (200, &json!(2))
+    );
+    // Someone else still has version 1 open.
+    let late = site
+        .save(&entry, "en", 1, json!({ "headline": "Three" }))
+        .await;
+    expect(&late, 409, "changed_meanwhile");
+
+    let first = site
+        .get(&format!("/entries/{entry}/document?language=en&number=1"))
+        .await;
+    assert_eq!(first.body["document"]["headline"], "One");
+    let missing = site
+        .get(&format!("/entries/{entry}/document?language=en&number=9"))
+        .await;
+    expect(&missing, 404, "not_found");
+    let versions = site
+        .get(&format!("/entries/{entry}/versions?language=en"))
+        .await;
+    let numbers: Vec<_> = versions.body["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|version| version["number"].as_i64().unwrap())
+        .collect();
+    assert_eq!(numbers, [2, 1]);
+
+    // Two people save at the same moment. Exactly one of them wins.
+    let (mut a, mut b) = (site.owner.clone(), site.owner.clone());
+    let path = format!("{}/entries/{entry}/document", site.base);
+    let body =
+        |text: &str| json!({ "language": "en", "number": 2, "document": { "headline": text } });
+    let (first, second) = tokio::join!(a.post(&path, body("A")), b.post(&path, body("B")));
+    let mut results = [first.status.as_u16(), second.status.as_u16()];
+    results.sort_unstable();
+    assert_eq!(results, [200, 409], "{first:?} {second:?}");
+
+    // No role of the server may change or remove a version.
+    for sql in [
+        "update entry_versions set document = '{}'",
+        "delete from entry_versions",
+    ] {
+        let refused = sqlx::query(sql)
+            .execute(&site.test.database)
+            .await
+            .unwrap_err();
+        let code = refused.as_database_error().unwrap().code().unwrap();
+        assert_eq!(code, "42501", "{sql}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_language_holds_its_own_values_only() {
+    let mut site = Site::new().await;
+    let wrong = site.post("/languages", json!({ "code": "german" })).await;
+    assert_eq!(wrong.body["error"]["fields"]["code"], "invalid_language");
+    let added = site.post("/languages", json!({ "code": "de-ch" })).await;
+    assert_eq!(added.status, 201);
+    assert_eq!(added.body["languages"][1]["code"], "de-CH");
+    let entry = id(&site
+        .article(json!({ "headline": "One", "address": "one", "price": 3 }))
+        .await);
+
+    let empty = site
+        .get(&format!("/entries/{entry}/document?language=de-CH"))
+        .await;
+    assert_eq!(empty.body["number"], 0);
+    let shared = site
+        .save(
+            &entry,
+            "de-CH",
+            0,
+            json!({ "headline": "Eins", "price": 4 }),
+        )
+        .await;
+    assert_eq!(
+        problems(&shared),
+        [("price".to_owned(), "main_language_only".to_owned())]
+    );
+    // The same address is fine in another language.
+    let saved = site
+        .save(
+            &entry,
+            "de-CH",
+            0,
+            json!({ "headline": "Eins", "address": "one" }),
+        )
+        .await;
+    assert_eq!(saved.status, 200, "{saved:?}");
+    let unknown = site.save(&entry, "fr", 0, json!({})).await;
+    assert_eq!(unknown.body["error"]["fields"]["language"], "unknown");
+    let read = site.get(&format!("/entries/{entry}")).await;
+    assert_eq!(read.body["languages"], json!(["de-CH", "en"]));
+    assert_eq!(read.body["title"], "One", "the main language names it");
+
+    let used = site.write("DELETE", "/languages/de-CH", json!({})).await;
+    expect(&used, 409, "has_entries");
+    let main = site.write("DELETE", "/languages/en", json!({})).await;
+    expect(&main, 409, "main_language");
+    let late = site
+        .post("/languages", json!({ "code": "fr", "main": true }))
+        .await;
+    expect(&late, 409, "has_entries");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn the_main_language_changes_only_while_nothing_is_written() {
+    let mut site = Site::new().await;
+    site.post("/languages", json!({ "code": "fr" })).await;
+    let main = site
+        .post("/languages", json!({ "code": "fr", "main": true }))
+        .await;
+    assert_eq!(main.status, 201, "{main:?}");
+    assert_eq!(
+        main.body["languages"],
+        json!([{ "code": "fr", "main": true, "entries": 0 }])
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn an_address_belongs_to_one_entry() {
+    let mut site = Site::new().await;
+    let first = id(&site.article(json!({ "address": "about" })).await);
+    let second = site.article(json!({ "address": "about" })).await;
+    assert_eq!(
+        problems(&second),
+        [("address".to_owned(), "taken".to_owned())]
+    );
+    let count = site.titles("type=article").await.len();
+    assert_eq!(count, 1, "a refused entry leaves nothing behind");
+
+    site.write("DELETE", &format!("/entries/{first}"), json!({}))
+        .await;
+    let second = site.article(json!({ "address": "about" })).await;
+    assert_eq!(second.status, 201);
+    // The first one returns, but its address stays with the entry that uses it now.
+    let back = site
+        .post(&format!("/entries/{first}/restore"), json!({}))
+        .await;
+    assert_eq!(back.status, 200);
+    let stuck = site
+        .save(&first, "en", 1, json!({ "address": "about", "price": 1 }))
+        .await;
+    assert_eq!(
+        problems(&stuck),
+        [("address".to_owned(), "taken".to_owned())]
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn nothing_in_use_is_deleted() {
+    let mut site = Site::new().await;
+    let target = id(&site.article(json!({ "headline": "Target" })).await);
+    let source = id(&site
+        .article(json!({ "headline": "Source", "related": [target] }))
+        .await);
+    let used = site
+        .write("DELETE", &format!("/entries/{target}"), json!({}))
+        .await;
+    expect(&used, 409, "in_use");
+    let uses = site.get(&format!("/entries/{target}/uses")).await;
+    assert_eq!(uses.body["entries"][0]["id"], source.as_str());
+
+    let quote = site.type_id("quote").await;
+    for wrong in [
+        json!(["00000000-0000-0000-0000-000000000000"]),
+        json!([quote]),
+        json!(["../x"]),
+    ] {
+        let answer = site.article(json!({ "related": wrong })).await;
+        assert_eq!(
+            problems(&answer),
+            [("related".to_owned(), "unknown_entry".to_owned())]
+        );
+    }
+
+    let deleted = site
+        .write("DELETE", &format!("/entries/{source}"), json!({}))
+        .await;
+    assert!(deleted.body["erase_at"].is_string(), "{deleted:?}");
+    assert_eq!(site.titles("").await, ["Target"]);
+    assert_eq!(site.titles("deleted=true").await, ["Source"]);
+    let free = site
+        .write("DELETE", &format!("/entries/{target}"), json!({}))
+        .await;
+    assert_eq!(free.status, 200, "a deleted entry holds nothing back");
+    let save = site.save(&target, "en", 1, json!({})).await;
+    expect(&save, 409, "entry_deleted");
+
+    // The job comes due early, then on time.
+    let due = "update outbox_jobs set run_at = now(), done_at = null, payload = pairs.payload from (
+            select jobs.id, jsonb_build_object('project', entry.project_id, 'entry', entry.id) as payload
+            from (select id, row_number() over (order by id) as place from outbox_jobs where kind = 'erase_entry') jobs
+            join (select *, row_number() over (order by id) as place from entries) entry using (place)
+        ) pairs where outbox_jobs.id = pairs.id returning 1";
+    site.test.as_owner(due).await;
+    site.test.send_mail().await;
+    let left = "select count(*) from entries";
+    assert_eq!(site.test.really(left).await, 2);
+    site.test
+        .as_owner("update entries set erase_at = now() - interval '1 second' returning 1")
+        .await;
+    site.test.as_owner(due).await;
+    site.test.send_mail().await;
+    for table in [
+        left,
+        "select count(*) from entry_versions",
+        "select count(*) from entry_languages",
+    ] {
+        assert_eq!(site.test.really(table).await, 0, "{table}");
+    }
+    let erased = "select count(*) from audit_events where action = 'entry.erased'";
+    assert_eq!(site.test.count(erased).await, 2);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn lists_filter_search_and_turn_pages() {
+    let mut site = Site::new().await;
+    let settings = site.add_type("single", "settings").await;
+    site.field(&settings, "name", json!({ "kind": "text" }), json!({}))
+        .await;
+    for number in 0..52 {
+        let made = site
+            .article(json!({ "headline": format!("Story {number}") }))
+            .await;
+        assert_eq!(made.status, 201);
+    }
+    let one = json!({ "type": "settings", "document": { "name": "100% ours" } });
+    assert_eq!(site.post("/entries", one.clone()).await.status, 201);
+    expect(&site.post("/entries", one).await, 409, "already_exists");
+    let part = site
+        .post("/entries", json!({ "type": "quote", "document": {} }))
+        .await;
+    assert_eq!(part.body["error"]["fields"]["type"], "unknown");
+
+    assert_eq!(site.titles("type=settings").await, ["100% ours"]);
+    assert_eq!(site.titles("q=STORY%2051").await, ["Story 51"]);
+    assert_eq!(
+        site.titles("q=%25").await,
+        ["100% ours"],
+        "% is no wildcard"
+    );
+    let first = site.get("/entries?type=article").await;
+    assert_eq!(first.body["more"], true);
+    let entries = first.body["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 50);
+    let last = entries[49]["id"].as_str().unwrap().to_owned();
+    let rest = site.titles(&format!("type=article&after={last}")).await;
+    assert_eq!(rest, ["Story 1", "Story 0"]);
+    assert_eq!(site.titles(&format!("ids={last}")).await, ["Story 2"]);
+    expect(&site.get("/entries?ids=x").await, 400, "bad_request");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn large_documents_fit_and_larger_ones_do_not() {
+    let mut site = Site::new().await;
+    let article = site.type_id("article").await;
+    site.field(&article, "body", json!({ "kind": "rich_text" }), json!({}))
+        .await;
+    let text = |size: usize| {
+        let line = json!({ "type": "paragraph", "content": [{ "type": "text", "text": "a".repeat(size) }] });
+        json!({ "body": { "type": "doc", "content": [line] } })
+    };
+    assert_eq!(site.article(text(400_000)).await.status, 201);
+    expect(&site.article(text(600_000)).await, 413, "too_large");
+    let elsewhere = site
+        .post(
+            "/types",
+            json!({ "kind": "single", "key": "x", "name": "a".repeat(100_000) }),
+        )
+        .await;
+    expect(&elsewhere, 413, "too_large");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn each_permission_opens_only_its_part() {
+    let mut site = Site::new().await;
+    let entry = id(&site.article(json!({ "headline": "One" })).await);
+    let role = site
+        .post(
+            "/roles",
+            json!({ "name": "Reader", "description": "", "permissions": ["project.read", "content.read"] }),
+        )
+        .await;
+    assert_eq!(role.status, 201, "{role:?}");
+    let mut reader = site.test.member("reader@example.com").await;
+    site.post(
+        "/invitations",
+        json!({ "email": "reader@example.com", "role_id": role.body["id"] }),
+    )
+    .await;
+    let token = site.test.token().await;
+    reader
+        .post("/invitations/accept", json!({ "token": token }))
+        .await;
+
+    let base = site.base.clone();
+    for path in [
+        "types".to_owned(),
+        "languages".to_owned(),
+        "entries".to_owned(),
+        format!("entries/{entry}/document?language=en"),
+    ] {
+        let answer = reader.get(&format!("{base}/{path}")).await;
+        assert_eq!(answer.status, 200, "{path} {answer:?}");
+    }
+    for (method, path, body) in [
+        ("POST", "languages".to_owned(), json!({ "code": "de" })),
+        (
+            "POST",
+            "types".to_owned(),
+            json!({ "kind": "single", "key": "x", "name": "x" }),
+        ),
+        (
+            "POST",
+            "entries".to_owned(),
+            json!({ "type": "article", "document": {} }),
+        ),
+        (
+            "POST",
+            format!("entries/{entry}/document"),
+            json!({ "language": "en", "number": 1, "document": {} }),
+        ),
+        ("DELETE", format!("entries/{entry}"), json!({})),
+        ("POST", format!("entries/{entry}/restore"), json!({})),
+    ] {
+        let answer = reader.write(method, &format!("{base}/{path}"), body).await;
+        expect(&answer, 403, "permission_denied");
+    }
+
+    // An archived project can be read, and nothing in it changes.
+    site.post("/archive", json!({})).await;
+    let late = site.save(&entry, "en", 1, json!({})).await;
+    expect(&late, 409, "project_archived");
+    assert_eq!(site.get("/entries").await.status, 200);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn content_of_another_project_is_not_found() {
+    let mut site = Site::new().await;
+    let entry = id(&site.article(json!({ "headline": "One" })).await);
+    let article = site.type_id("article").await;
+    let field = site.get("/types").await.body["types"][0]["fields"][0]["id"].clone();
+    let field = field.as_str().unwrap();
+    let other = site.owner.project("Other").await;
+    let base = format!("/projects/{other}");
+    let shape = json!({ "kind": "text" });
+    for (method, path, body) in [
+        ("GET", format!("entries/{entry}"), json!({})),
+        ("GET", format!("entries/{entry}/uses"), json!({})),
+        (
+            "GET",
+            format!("entries/{entry}/document?language=en"),
+            json!({}),
+        ),
+        (
+            "GET",
+            format!("entries/{entry}/versions?language=en"),
+            json!({}),
+        ),
+        ("DELETE", format!("entries/{entry}"), json!({})),
+        ("POST", format!("entries/{entry}/restore"), json!({})),
+        (
+            "POST",
+            format!("entries/{entry}/document"),
+            json!({ "language": "en", "number": 1, "document": {} }),
+        ),
+        ("PATCH", format!("types/{article}"), json!({ "name": "x" })),
+        ("DELETE", format!("types/{article}"), json!({})),
+        (
+            "POST",
+            format!("types/{article}/fields"),
+            json!({ "key": "x", "name": "x", "shape": shape }),
+        ),
+        (
+            "POST",
+            format!("types/{article}/order"),
+            json!({ "fields": [] }),
+        ),
+        (
+            "PATCH",
+            format!("fields/{field}"),
+            json!({ "name": "x", "shape": shape }),
+        ),
+        ("POST", format!("fields/{field}/retire"), json!({})),
+        ("POST", format!("fields/{field}/restore"), json!({})),
+        ("DELETE", "languages/de".to_owned(), json!({})),
+    ] {
+        let path = format!("{base}/{path}");
+        let answer = if method == "GET" {
+            site.owner.get(&path).await
+        } else {
+            site.owner.write(method, &path, body).await
+        };
+        assert_eq!(answer.status, 404, "{method} {path} {answer:?}");
+    }
+    // A type with the same name there cannot point to an entry from here.
+    site.base = base;
+    let page = site.add_type("collection", "article").await;
+    site.field(
+        &page,
+        "related",
+        json!({ "kind": "reference", "types": ["article"] }),
+        json!({}),
+    )
+    .await;
+    let answer = site.article(json!({ "related": entry })).await;
+    assert_eq!(
+        problems(&answer),
+        [("related".to_owned(), "unknown_entry".to_owned())]
+    );
+    assert!(site.titles("").await.is_empty());
+}

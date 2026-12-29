@@ -1,0 +1,156 @@
+---
+title: Build your first website
+description: A Next.js website with a list of articles and a page for each one.
+---
+
+You need a running [installation](/docs/start/install), a [project](/docs/start/first-project), and a role that can change content types, publish and create keys. As the owner, you can do all of it.
+
+At the end, you have a website at `http://localhost:4000`. A change in the Studio shows there after a minute at most.
+
+## 1. Describe an article
+
+1. Open **Content types**, choose **Create type**, choose **Collection** and type the name "Article". If you have this type already, open it.
+
+2. Add the fields that are missing. The API name comes from the name, so type the names exactly like this:
+
+   | Name    | Kind      | Set                        |
+   | ------- | --------- | -------------------------- |
+   | Title   | Text      | Tick **Needed to publish** |
+   | Address | Address   | Tick **Needed to publish** |
+   | Summary | Long text |                            |
+   | Picture | Media     |                            |
+   | Body    | Rich text |                            |
+
+The address becomes the last part of the page address, such as `opening-hours`.
+
+## 2. Write two articles
+
+Open **Content**, choose **New entry**, fill in the fields, save and [publish](/docs/write/publish). **Make it from the title** fills in the address for you. Then write a second one.
+
+## 3. Create a key
+
+Open **API keys** and choose **Create key**. Choose the kind **Secret** and the environment **Production**. Copy the key.
+
+## 4. Create the website
+
+In a new folder, outside of Rushwork:
+
+```bash
+npx create-next-app@latest my-website --yes --js --app --no-src-dir --import-alias "@/*"
+cd my-website
+npm install server-only
+```
+
+Write the address of your Studio and the key into a new file. Git ignores it, so the key stays with you:
+
+```bash title=".env.local"
+RUSHWORK_URL=http://localhost:3000
+RUSHWORK_KEY=
+```
+
+## 5. Ask Rushwork
+
+This function is the only place that knows the key. The first line stops the build if a page tries to send it to the browser:
+
+```js title="lib/rushwork.js"
+import "server-only";
+
+export async function rushwork(path) {
+  const answer = await fetch(`${process.env.RUSHWORK_URL}/delivery/v1/${path}`, {
+    headers: { Authorization: `Bearer ${process.env.RUSHWORK_KEY}` },
+    next: { revalidate: 60 },
+  });
+  if (answer.status === 404) return null;
+  if (!answer.ok) throw new Error(`Rushwork answered ${answer.status}`);
+  return answer.json();
+}
+```
+
+## 6. Show the list
+
+```jsx title="app/articles/page.jsx"
+import Link from "next/link";
+
+import { rushwork } from "@/lib/rushwork";
+
+export default async function Page() {
+  const { entries } = await rushwork("content/article?per_page=20");
+  return (
+    <main>
+      <h1>Articles</h1>
+      <ul>
+        {entries.map(({ id, slug, content }) => (
+          <li key={id}>
+            <Link href={`/articles/${slug}`}>{content.title}</Link>
+          </li>
+        ))}
+      </ul>
+    </main>
+  );
+}
+```
+
+Without `sort`, the newest article is at the top.
+
+## 7. Show one article
+
+Copy the two components from [Show rich text](/docs/build/fetch-content#show-rich-text) and [Pictures](/docs/build/fetch-content#pictures) into `components/rich-text.jsx` and `components/picture.jsx`. Then add one that puts an article together:
+
+```jsx title="components/article.jsx"
+import { Picture } from "@/components/picture";
+import { RichText } from "@/components/rich-text";
+
+export function Article({ entry }) {
+  const { title, summary, picture, body } = entry.content;
+  return (
+    <article>
+      <h1>{title}</h1>
+      {summary && <p>{summary}</p>}
+      {picture && <Picture media={picture} />}
+      {body && <RichText node={body} />}
+    </article>
+  );
+}
+```
+
+A field that nobody filled in is missing from `content`. That is why three of them are checked first.
+
+```jsx title="app/articles/[slug]/page.jsx"
+import { notFound } from "next/navigation";
+
+import { Article } from "@/components/article";
+import { rushwork } from "@/lib/rushwork";
+
+export default async function Page({ params }) {
+  const { slug } = await params;
+  const entry = await rushwork(`content/article/${encodeURIComponent(slug)}`);
+  if (!entry) notFound();
+  return <Article entry={entry} />;
+}
+```
+
+## 8. Look at it
+
+The Studio uses port 3000, so give the website another one:
+
+```bash
+npm run dev -- --port 4000
+```
+
+Open [http://localhost:4000/articles](http://localhost:4000/articles). Choose an article, change its title in the Studio, publish it, and reload the page a minute later.
+
+## If something does not work
+
+| You see                  | Reason                                                                                                    |
+| ------------------------ | --------------------------------------------------------------------------------------------------------- |
+| "Rushwork answered 401"  | The key is missing or wrong. After a change of `.env.local`, start the website again                      |
+| "Rushwork answered 422"  | The type has no field with a name you used. [Errors](/docs/reference/errors) shows how to read the answer |
+| An empty list            | The articles are drafts, or published to another environment than the one of the key                      |
+| "Page not found"         | The address in the browser is not the one in the entry, or that entry is not published                    |
+| An error about `entries` | There is no type with the API name `article`                                                              |
+
+## Go on
+
+- Let people see drafts on this website: [Connect the preview](/docs/build/preview). It uses the same `Article` component.
+- Show a change at once instead of after a minute: [Webhooks](/docs/build/webhooks). Your website must be on the internet for that.
+- Give each article an author from another type: [Fetch content](/docs/build/fetch-content#filter-and-sort) with `include=1`.

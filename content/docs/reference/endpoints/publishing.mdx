@@ -1,0 +1,11 @@
+---
+title: Publishing
+description: Publish an entry, take it offline, and start a preview.
+api: Publishing
+---
+
+Send the number of the newest version. If someone saved another one meanwhile, the answer is `409` with `changed_meanwhile`, so nobody publishes something they have not seen.
+
+[Publish](/docs/write/publish) explains the order of languages, and [Connect the preview](/docs/build/preview) what a website does with the token.
+
+The fields and answers below come from the server itself. [How the API works](/docs/reference/api) explains sign-in, tokens and limits, and [Errors](/docs/reference/errors) lists the codes that every endpoint can answer.

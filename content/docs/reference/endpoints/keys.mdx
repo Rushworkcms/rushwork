@@ -1,0 +1,9 @@
+---
+title: API keys
+description: Create, replace and revoke keys.
+api: API keys
+---
+
+The full key is in the answer of `create` and `replace`, and nowhere else. The server keeps only a fingerprint. Creating and replacing need a check of the password that is not older than 10 minutes. Revoking does not, because it must work fast.
+
+The fields and answers below come from the server itself. [How the API works](/docs/reference/api) explains sign-in, tokens and limits, and [Errors](/docs/reference/errors) lists the codes that every endpoint can answer.

@@ -1,0 +1,61 @@
+---
+title: Install on your computer
+description: From an empty folder to a running Studio.
+---
+
+You need Node.js 22.12 or newer, Rust 1.95 or newer, Docker with Compose, and OpenSSL. You also need an authenticator app on your phone, because the first account must use one.
+
+## Start the parts
+
+Run these commands in the folder of the project.
+
+1. Install the packages, and write `backend/.env` with new random keys:
+
+   ```bash
+   npm ci
+   ./scripts/new-env.sh
+   ```
+
+2. Start PostgreSQL, Redis, a storage for files and a program that catches emails. Then create the tables and the buckets for files:
+
+   ```bash
+   npm run services
+   npm run migrate
+   npm run storage
+   ```
+
+3. Start the server, the worker and the Studio. Each needs its own terminal:
+
+   ```bash
+   npm run api
+   ```
+
+   ```bash
+   npm run worker
+   ```
+
+   ```bash
+   npm run dev
+   ```
+
+The first start of the server takes a few minutes, because Rust compiles it.
+
+## Create the first account
+
+1. Ask the server for a setup code. It works for one hour:
+
+   ```bash
+   npm run setup-code
+   ```
+
+2. Open [http://localhost:3000](http://localhost:3000), type the code and choose a password with at least 15 characters.
+
+3. Scan the picture with your authenticator app, type the code it shows, and save the ten recovery codes.
+
+You now see an empty list of projects.
+
+## If something does not work
+
+- **The page says that the service is not available.** The server in the first terminal has stopped or has not finished compiling. Its last lines say why.
+- **Signing in does nothing.** Open `localhost`, not `127.0.0.1`. The server answers only to the address in `RUSHWORK_PUBLIC_URL`.
+- **You wait for an email.** Nothing is sent from your computer. Read all emails at [http://127.0.0.1:8025](http://127.0.0.1:8025).

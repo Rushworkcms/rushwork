@@ -1,0 +1,17 @@
+---
+title: Entries
+description: Write entries, read their versions, and delete or restore them.
+api: Entries
+---
+
+An entry and its values are apart. `GET .../entries/{entry_id}` says in which state it is, and `GET .../document` gives the values of one language.
+
+To change an entry:
+
+1. Read its document. Remember `number`.
+2. Send **all** values back with that `number`. A field that you leave out becomes empty.
+3. If someone saved meanwhile, the answer is `409` with `changed_meanwhile`. Read again and decide.
+
+A save never changes a website. That takes [publishing](/docs/reference/endpoints/publishing). [Import content](/docs/build/import) has a complete script.
+
+The fields and answers below come from the server itself. [How the API works](/docs/reference/api) explains sign-in, tokens and limits, and [Errors](/docs/reference/errors) lists the codes that every endpoint can answer.

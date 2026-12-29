@@ -1,0 +1,11 @@
+# Only what the Studio is built from. Settings and keys stay out of the image.
+*
+!src
+!package.json
+!package-lock.json
+!.npmrc
+!next.config.mjs
+!postcss.config.mjs
+!jsconfig.json
+!content
+!source.config.mjs

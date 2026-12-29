@@ -1,0 +1,53 @@
+---
+title: The life of an entry
+description: How drafts, versions, languages and environments fit together.
+---
+
+An entry is not one text that gets overwritten. It is a row of versions, and some of them were copied to websites.
+
+## Save: a new version
+
+Each save adds a version with the next number, 1, 2, 3 and so on. A version never changes afterwards. That has two results:
+
+- You can compare and go back at any time. Going back adds a new version with the old values.
+- If two people write at once, neither loses anything. A save says which version it began with. If a newer one exists by then, the server refuses the save with `changed_meanwhile` and the Studio asks what to do.
+
+## Publish: a copy
+
+Publishing copies one version into a table of its own. Websites read only from there. So the entry can be on version 7 while the website shows version 4:
+
+| Version | What happened              | The website shows |
+| ------- | -------------------------- | ----------------- |
+| 4       | Saved and published        | 4                 |
+| 5, 6    | Saved                      | 4                 |
+| 7       | Saved, with a review asked | 4                 |
+| 7       | Published                  | 7                 |
+|         | Taken offline              | Nothing           |
+
+Version 7 is still there after that, ready to be published again.
+
+## Languages: each on its own
+
+Every language of an entry has its own versions, its own published copy, its own reviews and its own plans. Fields that are the same in every language, such as a price, live only in the main language. When a translation is read, the server puts both together.
+
+That is why the main language is published first, and why taking it offline takes the translations with it: without it, half of their values would be missing.
+
+## Environments: more than one website
+
+Publishing names an environment. Staging and development show the same as production until something newer is published to them. So they are complete without copying anything. A published copy counts by its time: whichever is newer, theirs or that of production, is shown.
+
+## References: the ID and nothing else
+
+A field that points to an author keeps the ID of that author. The name is looked up when somebody reads the article. If the author changes, every article shows it, without being published again.
+
+An entry in use cannot be deleted. An entry that is only taken offline is left out wherever it was mentioned, so websites have to be ready for a missing one.
+
+## Content types: changes keep old values
+
+A type can change while it has entries, but only in ways that never touch what is stored. A retired field keeps its values. A new limit counts at the next save, not backwards. A field can never turn into another kind, because "12 apples" is no number.
+
+## Delete: 30 days
+
+A deleted entry leaves all lists and can come back for 30 days with every version. Then the worker erases it. A deleted project works the same way.
+
+The same rules in the API: [Entries](/docs/reference/endpoints/entries) and [Publishing](/docs/reference/endpoints/publishing).

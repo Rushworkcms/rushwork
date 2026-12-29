@@ -1,0 +1,37 @@
+---
+title: Sign-in page and server projects
+description: What the owner of the server can change in the Studio.
+---
+
+The person who created the first account owns the server. Only this account sees two more pages in the navigation, under **Installation**.
+
+## Sign-in page
+
+Open **Sign-in page** to change what people see before they sign in.
+
+| Setting         | What it does                                                                                                                                            |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Arrangement** | **Split screen** shows the name and a sentence at the left and the form at the right. **Centered** shows one column with the form, without the sentence |
+| **Name**        | Stands on every signed-out page and in emails. Up to 40 characters                                                                                      |
+| **Sentence**    | One line about this place, such as "The content of North Harbour". Up to 120 characters                                                                 |
+
+The preview below shows the result before you choose **Save changes**. The words are plain text, without links and pictures, so nobody can turn the page into a trap.
+
+These settings never change what is checked when someone signs in.
+
+## Server projects
+
+**Server projects** lists every project on this server, with its name, owners and size. You do not see its content. For that, someone in the project has to invite you, as with everybody else.
+
+- **Suspend** closes a project for all of its members at once, and its keys stop. Nothing is erased. Use it when a project is abused, or when somebody took it over.
+- **Open again** undoes it. Only you can do that.
+
+Deleting a project is up to its owners.
+
+## Status
+
+Everybody who is signed in can open **Status**. It says whether the server, PostgreSQL and Redis answer. It does not know about the worker, the mail server and the storage. For those, look at the [log](/docs/run/monitor#read-the-log).
+
+## What is not in the Studio
+
+Closing accounts and removing somebody's two-step codes are [commands on the server](/docs/run/accounts). A stolen session can therefore never do these things.

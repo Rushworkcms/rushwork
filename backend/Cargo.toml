@@ -1,0 +1,102 @@
+[package]
+name = "rushwork"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+anyhow = "1"
+argon2 = "0.6"
+aws-lc-rs = "1"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio"] }
+base64 = "0.23"
+chacha20poly1305 = "0.11"
+dotenvy = "0.15"
+hickory-resolver = { version = "0.26.4", default-features = false, features = ["dnssec-aws-lc-rs", "tokio"] }
+hmac = "0.13"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", features = ["server-graceful", "service", "tokio"] }
+idna = { version = "1", default-features = false, features = ["std", "compiled_data"] }
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+ipnet = "2"
+lettre = { version = "0.11", default-features = false, features = ["aws-lc-rs", "builder", "smtp-transport", "tokio1-rustls", "webpki-roots"] }
+qrcodegen = "1.8"
+rand = { version = "0.10", default-features = false, features = ["std", "sys_rng"] }
+redis = { version = "1.8", features = ["connection-manager", "tokio-comp"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+secrecy = { version = "0.10", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.11"
+sha2 = "0.11"
+sqlx = { version = "0.9.1", default-features = false, features = ["ipnet", "json", "macros", "migrate", "postgres", "runtime-tokio", "time", "tls-rustls-aws-lc-rs", "uuid"] }
+subtle = "2"
+thiserror = "2"
+time = { version = "0.3", features = ["formatting", "macros", "serde"] }
+tokio = { version = "1.55", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+totp-rs = { version = "6", default-features = false, features = ["otpauth", "zeroize"] }
+tower = { version = "0.5", features = ["limit", "util"] }
+tower-http = { version = "0.7", features = ["catch-panic", "limit", "timeout"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+unicode-normalization = "0.1"
+url = "2.5"
+utoipa = { version = "6", features = ["axum_extras", "uuid"] }
+uuid = { version = "1.29", features = ["serde", "v7"] }
+webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui", "danger-allow-state-serialisation"] }
+webauthn-rs-proto = "0.6.3"
+zeroize = "1"
+
+[dev-dependencies]
+tokio = { version = "1.55", features = ["io-util", "test-util"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+panic = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
+todo = "deny"
+unwrap_used = "deny"
+
+[profile.release]
+overflow-checks = true
+strip = "debuginfo"
+
+# Password hashing is meant to be slow. Without this, development and tests are many times slower than production.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+# The same for pictures.
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.image-webp]
+opt-level = 3
+
+[profile.dev.package.gif]
+opt-level = 3
+
+[profile.dev.package.color_quant]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3

@@ -1,0 +1,17 @@
+---
+title: Passkeys
+description: Sign in with a passkey, use one as the check before a sensitive change, and manage your own.
+api: Passkeys
+---
+
+Each use is two requests. The first gives you `options` for the browser and sets a cookie that lasts 5 minutes. The second sends back what the device answered:
+
+```js
+const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(options);
+const credential = await navigator.credentials.get({ publicKey });
+const body = JSON.stringify({ credential: credential.toJSON() });
+```
+
+To add a passkey, use `parseCreationOptionsFromJSON` and `navigator.credentials.create` in the same way.
+
+The fields and answers below come from the server itself. [How the API works](/docs/reference/api) explains sign-in, tokens and limits, and [Errors](/docs/reference/errors) lists the codes that every endpoint can answer.

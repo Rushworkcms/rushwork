@@ -1,0 +1,444 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use time::OffsetDateTime;
+use utoipa::{IntoParams, ToSchema};
+
+use super::{
+    plans::{Plan, PlannedAction},
+    reviews::{Decision, Review},
+    shape::Shape,
+};
+use crate::modules::{
+    projects::ids::{EntryId, FieldId, TypeId},
+    websites::dto::EnvironmentKind,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum TypeKind {
+    /// Many entries, such as articles.
+    Collection,
+    /// One entry, such as the settings of a website.
+    Single,
+    /// A part that other types use.
+    Component,
+}
+
+#[derive(Clone, Serialize, ToSchema)]
+pub struct Field {
+    pub id: FieldId,
+    /// The name in the API. It never changes.
+    #[schema(example = "headline")]
+    pub key: String,
+    /// The name that editors see.
+    #[schema(example = "Headline")]
+    pub name: String,
+    /// One sentence for editors, below the field.
+    pub help: String,
+    pub shape: Shape,
+    /// An entry can be saved without it, but not published.
+    pub required: bool,
+    /// Each language has its own value. Otherwise the value of the main language counts for all.
+    pub localized: bool,
+    /// Hidden from editors and websites since then. Its values are kept.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub retired_at: Option<OffsetDateTime>,
+}
+
+#[derive(Clone, Serialize, ToSchema)]
+pub struct ContentType {
+    pub id: TypeId,
+    pub kind: TypeKind,
+    /// The name in the API. It never changes.
+    #[schema(example = "article")]
+    pub key: String,
+    #[schema(example = "Article")]
+    pub name: String,
+    pub description: String,
+    /// Where an entry stands on the website, for looking at drafts.
+    #[schema(example = "/articles/{slug}")]
+    pub preview_path: Option<String>,
+    /// Someone else has to approve a version before it goes to production.
+    pub needs_review: bool,
+    /// In the order that editors see.
+    pub fields: Vec<Field>,
+    /// How many entries it has, without deleted ones.
+    pub entries: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ContentTypes {
+    pub types: Vec<ContentType>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddType {
+    pub kind: TypeKind,
+    /// Small letters, digits and `_`, starting with a letter.
+    #[schema(example = "article")]
+    pub key: String,
+    #[schema(example = "Article")]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeType {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// A path that can hold `{slug}`, `{id}` and `{language}`. Missing or empty turns the preview off.
+    #[serde(default)]
+    #[schema(example = "/articles/{slug}")]
+    pub preview_path: Option<String>,
+    /// Someone else has to approve a version before it goes to production.
+    #[serde(default)]
+    pub needs_review: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddField {
+    #[schema(example = "headline")]
+    pub key: String,
+    #[schema(example = "Headline")]
+    pub name: String,
+    #[serde(default)]
+    pub help: String,
+    pub shape: Shape,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub localized: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeField {
+    pub name: String,
+    #[serde(default)]
+    pub help: String,
+    /// The kind must stay the same.
+    pub shape: Shape,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub localized: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Order {
+    /// Every field of the type once, also the retired ones.
+    pub fields: Vec<FieldId>,
+}
+
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
+pub struct Language {
+    #[schema(example = "en")]
+    pub code: String,
+    /// Holds the values that are the same in every language.
+    pub main: bool,
+    /// Entries written in it, also deleted ones.
+    pub entries: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Languages {
+    pub languages: Vec<Language>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddLanguage {
+    /// Such as `en`, `de-CH` or `zh-Hant`.
+    #[schema(example = "de")]
+    pub code: String,
+    /// Make it the main language. Possible only while the project has no entries.
+    #[serde(default)]
+    pub main: bool,
+}
+
+/// Compared with production, in all languages together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum EntryState {
+    /// Not on the website.
+    Draft,
+    /// On the website, and a newer version or another language is not.
+    Changed,
+    /// The website shows the newest version.
+    Live,
+}
+
+/// One language of an entry, as the websites of one environment get it.
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
+pub struct Live {
+    pub environment: EnvironmentKind,
+    #[schema(example = "en")]
+    pub language: String,
+    /// The version it was made from.
+    pub number: i32,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub published_at: OffsetDateTime,
+    /// Empty when a schedule did it.
+    pub published_by: Option<String>,
+}
+
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
+pub struct EntryRow {
+    pub id: EntryId,
+    /// The key of its content type.
+    #[sqlx(rename = "type")]
+    pub r#type: String,
+    /// Its first text field, in the main language. Empty when nothing is written there yet.
+    pub title: Option<String>,
+    pub languages: Vec<String>,
+    pub state: EntryState,
+    /// Somebody asked for a review of the newest version of a language.
+    pub review_asked: bool,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub changed_at: OffsetDateTime,
+    pub changed_by: Option<String>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub deleted_at: Option<OffsetDateTime>,
+    /// When a deleted entry is erased for good.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub erase_at: Option<OffsetDateTime>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Entries {
+    pub entries: Vec<EntryRow>,
+    pub more: bool,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct EntriesQuery {
+    /// Keys of content types, with commas between them.
+    #[serde(default, rename = "type")]
+    pub types: Option<String>,
+    /// Part of the title, in any language.
+    #[serde(default)]
+    pub q: Option<String>,
+    /// Up to 200 IDs of entries, with commas between them.
+    #[serde(default)]
+    pub ids: Option<String>,
+    #[serde(default)]
+    pub state: Option<EntryState>,
+    /// Only those that wait for a review.
+    #[serde(default)]
+    pub review_asked: bool,
+    /// Deleted entries instead of the others.
+    #[serde(default)]
+    pub deleted: bool,
+    /// The last entry of the page before.
+    #[serde(default)]
+    pub after: Option<uuid::Uuid>,
+}
+
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
+pub struct EntryLanguage {
+    #[schema(example = "en")]
+    pub language: String,
+    /// The number of the newest version.
+    pub number: i32,
+    pub title: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub changed_at: OffsetDateTime,
+    pub changed_by: Option<String>,
+    /// You wrote this version, yourself or through an app of yours. Someone else has to approve it.
+    pub yours: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Entry {
+    #[serde(flatten)]
+    pub entry: EntryRow,
+    pub versions: Vec<EntryLanguage>,
+    /// What websites get now.
+    pub live: Vec<Live>,
+    /// Of the newest version of each language.
+    pub reviews: Vec<Review>,
+    /// What happens later, the next first.
+    pub planned: Vec<Plan>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Publish {
+    pub environment: EnvironmentKind,
+    #[schema(example = "en")]
+    pub language: String,
+    /// The version that you looked at. A newer one is not published by accident.
+    pub number: i32,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Published {
+    pub entry: Entry,
+    /// Entries that it points to and that are not live there. Websites get it without them.
+    pub missing: Vec<EntryRow>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Unpublish {
+    pub environment: EnvironmentKind,
+    /// The main language takes all others with it.
+    #[schema(example = "en")]
+    pub language: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AskReview {
+    #[schema(example = "en")]
+    pub language: String,
+    /// The version that you looked at.
+    pub number: i32,
+    /// What the other person should know. Up to 1000 characters.
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DecideReview {
+    #[schema(example = "en")]
+    pub language: String,
+    /// The version that you looked at.
+    pub number: i32,
+    pub decision: Decision,
+    /// Why. Up to 1000 characters.
+    #[serde(default)]
+    pub answer: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MakePlan {
+    pub action: PlannedAction,
+    pub environment: EnvironmentKind,
+    #[schema(example = "en")]
+    pub language: String,
+    /// The version to publish. It must be the newest one now. Not for taking something offline.
+    #[serde(default)]
+    pub number: Option<i32>,
+    /// Within one year.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub at: OffsetDateTime,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Plans {
+    /// The next 200.
+    pub plans: Vec<Plan>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StartPreview {
+    pub environment: EnvironmentKind,
+    #[schema(example = "en")]
+    pub language: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Preview {
+    /// The page to open in a frame.
+    #[schema(example = "https://www.example.com/articles/opening-hours")]
+    pub url: String,
+    /// Send the token to this origin and to no other.
+    #[schema(example = "https://www.example.com")]
+    pub origin: String,
+    /// Reads this one draft, and otherwise what the environment shows.
+    pub token: String,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub ends_at: OffsetDateTime,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Document {
+    pub language: String,
+    /// The version. 0 when nothing is written in this language yet.
+    pub number: i32,
+    /// The values by the keys of their fields.
+    #[schema(value_type = Object)]
+    pub document: Map<String, Value>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct DocumentQuery {
+    #[param(example = "en")]
+    pub language: String,
+    /// The newest version when it is missing.
+    #[serde(default)]
+    pub number: Option<i32>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateEntry {
+    /// The key of a content type.
+    #[serde(rename = "type")]
+    #[schema(example = "article")]
+    pub r#type: String,
+    /// The values in the main language.
+    #[schema(value_type = Object)]
+    pub document: Map<String, Value>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SaveDocument {
+    #[schema(example = "en")]
+    pub language: String,
+    /// The version that you changed. If someone saved a newer one, yours is refused instead of replacing it.
+    pub number: i32,
+    #[schema(value_type = Object)]
+    pub document: Map<String, Value>,
+}
+
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
+pub struct Version {
+    pub number: i32,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub saved_at: OffsetDateTime,
+    pub saved_by: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Versions {
+    pub versions: Vec<Version>,
+    pub more: bool,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct VersionsQuery {
+    #[param(example = "en")]
+    pub language: String,
+    /// The last version of the page before.
+    #[serde(default)]
+    pub before: Option<i32>,
+}

@@ -1,0 +1,8 @@
+.agents
+.claude
+.next
+backend
+DESIGN.md
+docs/design-original.md
+package-lock.json
+content/openapi.json

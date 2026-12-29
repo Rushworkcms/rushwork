@@ -1,0 +1,45 @@
+---
+title: Project settings
+description: Rename a project, archive it, leave it, delete it, or bring it back.
+---
+
+Open **General** in the project. Owners see all of it. Others need a role that includes "Change project settings", and can then change the name.
+
+## Name and address
+
+Type a new name and choose **Save name**. The address, such as `/projects/north-site-7k2m`, never changes. So bookmarks and programs keep working.
+
+## Archive
+
+An archive is for a project that is finished. Only owners can do it.
+
+- Everyone can still read everything, and nobody can change anything.
+- **Its API keys stop at once.** Websites that use them get no more content.
+- **Reopen project** undoes it at any time. Keys then work again, except those that ended or were revoked meanwhile.
+
+## Leave
+
+**Leave project** ends your own access at once. To come back, you need a new invitation. The only owner cannot leave. Give the role Owner to somebody else first.
+
+## Delete
+
+Only owners can delete a project. Type its name to confirm. If your last check of password and code is over 10 minutes old, Rushwork asks for both again.
+
+The project closes at once for its members, its websites, its keys and its apps. For 30 days, it can come back.
+
+## Restore
+
+1. Open **Projects**. Deleted projects stand below the others, with the day on which they are erased.
+
+2. Choose **Restore**. Members, content, websites and keys are there as before.
+
+After 30 days, the server erases everything in it, the files too. No command brings that back, only a [backup](/docs/run/backup) of the server.
+
+## What each state means
+
+| State     | Members can | Websites get content | Who can change it                       |
+| --------- | ----------- | -------------------- | --------------------------------------- |
+| Active    | Work        | Yes                  |                                         |
+| Archived  | Read        | No                   | An owner reopens it                     |
+| Suspended | Only leave  | No                   | The person who runs the server opens it |
+| Deleted   | Nothing     | No                   | An owner restores it within 30 days     |

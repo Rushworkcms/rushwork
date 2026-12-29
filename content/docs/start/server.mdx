@@ -1,0 +1,48 @@
+---
+title: Run it on a server
+description: One server with Docker, a hostname and automatic HTTPS.
+---
+
+You need a server with Docker and Compose, a hostname such as `cms.example.com`, and a mail server that sends your emails.
+
+## Set it up
+
+1. Point two names to the IPv4 address of the server with A records: your hostname, and the same with `media.` in front, such as `media.cms.example.com`. Uploaded files are served from the second one. Do not add AAAA records, because this setup answers on IPv4 only. Open the ports 80 and 443.
+
+2. Write the settings with your hostname:
+
+   ```bash
+   ./scripts/new-env.sh cms.example.com
+   ```
+
+   Then fill in `SMTP_URL` and `MAIL_FROM` in `backend/.env.production`.
+
+3. Build and start everything. Caddy gets the HTTPS certificates by itself:
+
+   ```bash
+   npm run production
+   ```
+
+4. Get a setup code, open your hostname and create the first account:
+
+   ```bash
+   docker compose --env-file backend/.env.production --file docker-compose.production.yml exec server rushwork setup-code
+   ```
+
+5. [Back up the two keys](/docs/run/backup) before you do anything else.
+
+## What can be reached from outside
+
+Only Caddy, on the ports 80 and 443. The Studio, the server, PostgreSQL, Redis and the storage have no open ports. Caddy passes on two things to the storage: signed uploads, and requests for checked files.
+
+To try the same setup on your own computer first, use the hostname `cms.localhost`. Your browser warns about its certificate, because nobody outside knows this name.
+
+## With your own proxy
+
+Copy what `docker/caddy/Caddyfile` does. The `Strict-Transport-Security` header, the size limits and the time limits are set only there. Send `/api/v1/` and `/delivery/` to the server and everything else to the Studio. Uploaded files need the second hostname with exactly the rules that stand there. Then name your proxy in `TRUSTED_PROXIES`.
+
+<Warning>
+
+Never make the Studio reachable without the proxy in front of it. It passes on the address of the visitor that the proxy wrote, and a visitor could write a false one.
+
+</Warning>

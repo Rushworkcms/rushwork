@@ -1,0 +1,110 @@
+---
+title: Limits
+description: How much fits, and how often you can ask.
+---
+
+Limits keep one person or one broken program from slowing down everybody else. They are fixed, except where this page names a setting.
+
+## Content
+
+| What                                          | At most           |
+| --------------------------------------------- | ----------------- |
+| Content types and components in a project     | 100               |
+| Fields in a type, retired ones too            | 60                |
+| Options in a choice                           | 100               |
+| Languages in a project                        | 30                |
+| Items in a list or blocks field               | 200               |
+| Components inside each other                  | 5 levels          |
+| Lists and quotes inside each other, rich text | 8 levels          |
+| Text                                          | 1,000 characters  |
+| Long text                                     | 50,000 characters |
+| One entry in one language                     | 512 KB            |
+| Versions of an entry                          | No limit          |
+| Planned ahead                                 | 1 year            |
+| Problems named in one answer                  | 50                |
+
+## Files
+
+| What                | At most                                                                  |
+| ------------------- | ------------------------------------------------------------------------ |
+| One file            | 100 MB, changed with [`MEDIA_MAX_MB`](/docs/run/configuration#for-files) |
+| One picture         | 25 MB and 50 megapixels                                                  |
+| Time to send a file | It must start within 15 minutes                                          |
+
+## Things in a project
+
+| What                    | At most |
+| ----------------------- | ------- |
+| Webhooks                | 20      |
+| Apps                    | 50      |
+| Passkeys of one account | 10      |
+
+## Reading, with an API key
+
+| What                      | At most                          |
+| ------------------------- | -------------------------------- |
+| Requests of one key       | 600 in a minute                  |
+| Entries on a page         | 100. Without `per_page`, 20      |
+| Pages                     | 1,000                            |
+| `include`                 | 3 levels and 1,000 other entries |
+| Requests with a wrong key | 60 in a minute from one address  |
+
+## Writing
+
+Each person and each app has its own count.
+
+| What                     | At most         |
+| ------------------------ | --------------- |
+| New entries              | 600 in an hour  |
+| Saves                    | 60 in a minute  |
+| Publish and take offline | 120 in a minute |
+| Reviews                  | 60 in a minute  |
+| Plans                    | 60 in a minute  |
+| Previews                 | 60 in a minute  |
+| Uploads                  | 500 in an hour  |
+| All requests of one app  | 300 in a minute |
+
+## Projects and people
+
+| What                           | At most                     |
+| ------------------------------ | --------------------------- |
+| New projects                   | 10 in a day, per person     |
+| Deleted projects               | 3 in a day, per person      |
+| Invitations                    | 20 in an hour, per person   |
+| New or replaced keys           | 20 in a day, per project    |
+| New websites and records       | 20 in a day, per project    |
+| New or replaced tokens of apps | 20 in a day, per project    |
+| New webhooks and secrets       | 40 in a day, per project    |
+| Test messages of webhooks      | 10 in a minute, per project |
+
+## Signing in
+
+These count by network address, to stop people who guess. An account has [its own pause](/docs/account/password#when-sign-in-pauses) on top.
+
+| What                     | At most                                       |
+| ------------------------ | --------------------------------------------- |
+| Sign-in with a password  | 30 in 5 minutes                               |
+| Two-step codes           | 30 in 5 minutes, and 5 tries for each sign-in |
+| New accounts             | 5 in an hour                                  |
+| Links for a new password | 10 in an hour                                 |
+
+## How long things last
+
+| What                              | Time                                                                         |
+| --------------------------------- | ---------------------------------------------------------------------------- |
+| Session without use, and in total | 1 hour and 24 hours, both [settings](/docs/run/configuration#with-a-default) |
+| A check of password and code      | 10 minutes, then sensitive changes ask again                                 |
+| Link to confirm an address        | 24 hours                                                                     |
+| Link for a new password           | 30 minutes                                                                   |
+| Invitation                        | 7 days                                                                       |
+| Preview                           | 10 minutes, renewed while you look at it                                     |
+| DNS record of a new website       | Rushwork looks for it for 7 days                                             |
+| Deleted entry or project          | 30 days, then erased                                                         |
+| Tries of a webhook or an email    | 14, over about 7 hours                                                       |
+| List of sent webhook messages     | 7 days                                                                       |
+
+## At a limit
+
+A count answers `409 too_many`: remove something first. A rate answers `429 too_many` with the seconds to wait, in the header `Retry-After` and in `retry_after_seconds`.
+
+One request may have up to 64 KB, and up to 512 KB where an entry is saved. It must be done within 15 seconds.

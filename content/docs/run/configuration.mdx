@@ -1,0 +1,99 @@
+---
+title: Configuration
+description: Every setting of the server, with its default.
+---
+
+Settings are environment variables. On your computer they are in `backend/.env`, and on a server in `backend/.env.production`. The server does not start with a missing, short or example value for a key.
+
+After a change, restart the server and the worker.
+
+## Needed
+
+| Setting                  | What it is                                                                                                                        |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `RUSHWORK_PUBLIC_URL`    | The one address people open. HTTPS everywhere except on localhost                                                                 |
+| `RUSHWORK_PASSWORD_KEY`  | 32 random bytes that encrypt the password hashes. Losing it locks out every password                                              |
+| `RUSHWORK_TWO_STEP_KEY`  | 32 random bytes that encrypt the secrets of authenticator apps                                                                    |
+| `RUSHWORK_SIGNING_KEY`   | 32 random bytes for signatures. After a change, open forms ask again and every [webhook](/docs/build/webhooks) needs a new secret |
+| `DATABASE_URL`           | PostgreSQL with the role `rushwork_app`                                                                                           |
+| `DATABASE_DELIVERY_URL`  | The same database with the role `rushwork_delivery`, which cannot read accounts                                                   |
+| `DATABASE_MIGRATION_URL` | The same database with the role `rushwork_owner`. Only the `migrate` command reads it                                             |
+| `SMTP_URL`               | Your mail server. Only the worker reads it. Use `smtps://`, or `smtp://` with `?tls=required`                                     |
+| `MAIL_FROM`              | The sender of the emails, such as `Rushwork <cms@example.com>`                                                                    |
+
+The production setup writes most of these for you. You fill in the two for email.
+
+## For files
+
+Without the first four, nothing can be uploaded. [Storage for files](/docs/run/storage) explains them.
+
+| Setting                 | Default            | What it is                                                                                     |
+| ----------------------- | ------------------ | ---------------------------------------------------------------------------------------------- |
+| `STORAGE_URL`           | none               | The S3 service                                                                                 |
+| `STORAGE_KEY_ID`        | none               | The name of its key                                                                            |
+| `STORAGE_SECRET_KEY`    | none               | The secret of its key                                                                          |
+| `MEDIA_URL`             | none               | The public address of the bucket with checked files. It needs another hostname than the Studio |
+| `STORAGE_UPLOAD_URL`    | `STORAGE_URL`      | The address that browsers send uploads to                                                      |
+| `STORAGE_REGION`        | `us-east-1`        | The region of the service                                                                      |
+| `STORAGE_UPLOAD_BUCKET` | `rushwork-uploads` | The private bucket for new uploads                                                             |
+| `STORAGE_MEDIA_BUCKET`  | `rushwork-media`   | The public bucket                                                                              |
+| `MEDIA_MAX_MB`          | `100`              | The largest file, up to 5000                                                                   |
+
+The Studio has one setting of its own, `RUSHWORK_MEDIA_ORIGINS`: the addresses that its pages may send files to and show files from, with a space between them. The production setup fills it in.
+
+## With a default
+
+| Setting                                          | Default            | What it does                                                                                                                                         |
+| ------------------------------------------------ | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RUSHWORK_LISTEN`                                | `127.0.0.1:8000`   | Where the server listens                                                                                                                             |
+| `REDIS_URL`                                      | none               | Shares the limits between several servers. Without it, each server counts alone                                                                      |
+| `REGISTRATION_MODE`                              | `invite`           | `invite`: people need an invitation. `open`: anyone can create an account. `closed`: nobody                                                          |
+| `TWO_STEP_CODES`                                 | `roles`            | `roles`: the server owner, and people whose role lets others into a project. `everyone`: every account                                               |
+| `SESSION_IDLE_MINUTES`                           | `60`               | A session ends after this long without use. From 5 minutes to 30 days                                                                                |
+| `SESSION_TOTAL_HOURS`                            | `24`               | A session ends after this long in total. From 1 hour to 30 days                                                                                      |
+| `TRUSTED_PROXIES`                                | none               | The addresses of your own proxy. Only these may say who the visitor is                                                                               |
+| `RUSHWORK_LOG`                                   | `info`             | What the [log](/docs/run/monitor#write-less-or-more) holds: `error`, `warn`, `info` or `debug`                                                       |
+| `LEAK_CHECK_URL`                                 | Have I Been Pwned  | Where new passwords are checked against known leaks. `off` turns it off                                                                              |
+| `DNS_RESOLVERS`                                  | `1.1.1.1, 9.9.9.9` | At least two DNS servers that look for the record of a website                                                                                       |
+| `WEBHOOK_ALLOWED_NETWORKS`                       | none               | Private networks that webhooks may reach, such as `10.0.5.0/24`. Without it, they reach only the public internet, with HTTPS                         |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`       | none               | Lets people [sign in with Google](/docs/run/sign-in-providers). Both or none                                                                         |
+| `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` | none               | The same for Microsoft                                                                                                                               |
+| `MICROSOFT_TENANT`                               | `common`           | Whose Microsoft accounts count: the ID of your organization, `organizations` for all of them, `consumers` for private accounts, or `common` for both |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`       | none               | The same for GitHub                                                                                                                                  |
+| `PASSWORD_MEMORY_MIB`                            | `19`               | Memory for checking one password. More makes stolen hashes harder to break                                                                           |
+| `PASSWORD_SLOTS`                                 | processor cores    | How many passwords are checked at the same time                                                                                                      |
+| `RUSHWORK_PASSWORD_KEY_OLD`                      | none               | The key before the current one, while you change it                                                                                                  |
+
+## Passwords between the parts
+
+`scripts/new-env.sh` makes these up, and nobody has to type them. Only the Docker setups read them.
+
+| Setting                      | What it opens                                                           |
+| ---------------------------- | ----------------------------------------------------------------------- |
+| `POSTGRES_PASSWORD`          | The administrator of PostgreSQL. Rushwork itself never uses it          |
+| `RUSHWORK_OWNER_PASSWORD`    | The role that changes tables. It belongs to `DATABASE_MIGRATION_URL`    |
+| `RUSHWORK_APP_PASSWORD`      | The role of the server. It belongs to `DATABASE_URL`                    |
+| `RUSHWORK_DELIVERY_PASSWORD` | The role that reads for websites. It belongs to `DATABASE_DELIVERY_URL` |
+| `REDIS_PASSWORD`             | Redis. It belongs to `REDIS_URL`                                        |
+
+PostgreSQL takes its four passwords once, when its folder is still empty. A new value in the file alone does not change them, and the server could no longer sign in. Change the password in PostgreSQL first, with `alter role`, and then in the file. The production setup puts it into the addresses. On your computer, `backend/.env` holds the addresses too, so change it there as well.
+
+## What leaves your server
+
+- **New passwords:** the first 5 characters of a hash go to the leak check, never the password.
+- **Websites:** the DNS servers see the hostnames that people add. Then the server opens `https://` plus that name once.
+- **Webhooks** go to the addresses that people add in their projects. They hold IDs and names of types, never content.
+- **Emails** go to your mail server.
+- **Google, Microsoft and GitHub** learn who signs in through them, and when. Without their settings, nothing goes there.
+
+## Change the password key
+
+1. Move the current key to `RUSHWORK_PASSWORD_KEY_OLD` and write a new one to `RUSHWORK_PASSWORD_KEY`. This prints one:
+
+   ```bash
+   openssl rand -base64 32
+   ```
+
+2. Restart the server. Each password moves to the new key when its person signs in.
+
+3. Keep the old key until everyone has signed in once. People who did not can still reset their password.

@@ -1,0 +1,15 @@
+---
+title: Sessions
+description: Sign in, sign out and ask who is signed in.
+api: Session
+---
+
+Signing in takes one request, or two when the person has two-step codes.
+
+1. Read the form token with `GET /api/v1/auth/csrf`.
+2. Send address and password to `login`. The answer is the person, or `code_needed`.
+3. After `code_needed`, send the code to [two-step codes](/docs/reference/endpoints/two-step-codes) within 5 minutes. Only then is there a session.
+
+A wrong address and a wrong password get the same answer after the same time, so nobody can find out who has an account. After signing in, read a new form token, because it belongs to the session.
+
+The fields and answers below come from the server itself. [How the API works](/docs/reference/api) explains sign-in, tokens and limits, and [Errors](/docs/reference/errors) lists the codes that every endpoint can answer.

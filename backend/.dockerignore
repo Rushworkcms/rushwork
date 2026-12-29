@@ -1,0 +1,6 @@
+*
+!.cargo
+!migrations
+!src
+!Cargo.toml
+!Cargo.lock

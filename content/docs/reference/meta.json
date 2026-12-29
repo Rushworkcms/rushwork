@@ -1,0 +1,19 @@
+{
+  "title": "Reference",
+  "pages": [
+    "index",
+    "---Content---",
+    "field-types",
+    "limits",
+    "words",
+    "---People---",
+    "permissions",
+    "activity",
+    "emails",
+    "---Programs---",
+    "api",
+    "errors",
+    "commands",
+    "endpoints"
+  ]
+}

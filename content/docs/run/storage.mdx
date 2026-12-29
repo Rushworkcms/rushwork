@@ -1,0 +1,64 @@
+---
+title: Storage for files
+description: Where uploads go, and how to use another S3 service.
+---
+
+Pictures and other files are not in the database. They are in a storage that speaks S3. Both setups in these docs come with one, [SeaweedFS](https://github.com/seaweedfs/seaweedfs), so there is nothing to choose.
+
+## Two buckets
+
+| Bucket             | Who can read it               | What is in it                                        |
+| ------------------ | ----------------------------- | ---------------------------------------------------- |
+| `rushwork-uploads` | Only the worker               | Uploads that nobody has checked. Emptied after a day |
+| `rushwork-media`   | Everyone who knows an address | Files that passed the check                          |
+
+A browser sends a file straight to the first bucket. The server signs an address for exactly one file of exactly one size, and it works for 15 minutes. The worker then checks the file and writes the result to the second bucket.
+
+## On your computer
+
+After the first start of the services, create the buckets once:
+
+```bash
+npm run storage
+```
+
+## On a server
+
+Files get their own hostname, `media.` plus the one of your CMS. A file that tries something then has no access to the CMS. Add a second A record for it, as [Run it on a server](/docs/start/server) says. The rest happens by itself. For a different hostname, change `MEDIA_DOMAIN` in `backend/.env.production`.
+
+## Use another service
+
+Any service with the S3 interface should work, such as Amazon S3 or Cloudflare R2. We test only with the one that comes with Rushwork.
+
+1. Create a key that may read, write and delete in two buckets.
+
+2. Write these into `backend/.env.production`:
+
+   ```bash
+   STORAGE_URL=https://s3.eu-central-1.amazonaws.com
+   STORAGE_UPLOAD_URL=https://s3.eu-central-1.amazonaws.com
+   STORAGE_REGION=eu-central-1
+   STORAGE_KEY_ID=your-key-id
+   STORAGE_SECRET_KEY='your-secret-key'
+   STORAGE_UPLOAD_BUCKET=example-uploads
+   STORAGE_MEDIA_BUCKET=example-media
+   MEDIA_URL=https://media.example.com
+   RUSHWORK_MEDIA_ORIGINS="https://s3.eu-central-1.amazonaws.com https://media.example.com"
+   ```
+
+   `MEDIA_URL` is the public address of the second bucket. The last line lets the Studio send files to the one address and show them from the other.
+
+3. Start again with `npm run production`. The service `prepare-storage` creates the buckets and sets their rules. Its log says when a service does not accept a rule, and what to set by hand:
+
+   - The first bucket accepts `PUT` from the address of your CMS (CORS).
+   - Everyone may read single files in the second bucket, but not list them.
+
+<Warning>
+
+Never give the first bucket a public address. Nobody has checked what is in it.
+
+</Warning>
+
+## Move to another storage
+
+Copy everything from the media bucket to the new one with the same names, then change the settings. The database holds only the names, so all addresses follow `MEDIA_URL`.

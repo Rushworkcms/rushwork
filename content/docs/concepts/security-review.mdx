@@ -1,0 +1,104 @@
+---
+title: Security review
+description: Sign-in, sessions and access measured against OWASP ASVS 5.0, with the test for each point and what is still open.
+---
+
+[ASVS 5.0](https://github.com/OWASP/ASVS) has three levels. Rushwork aims for level 2, which is meant for most applications that hold data worth protecting. This page covers the chapters about sign-in (6), sessions (7) and access (8), and the parts of others that fit a CMS.
+
+The developers of Rushwork did this review themselves in December 2026. Nobody outside the project has checked it. The names in the last column are tests in `backend/tests`, so you can read and run each one.
+
+## Sign-in
+
+| Requirement     | How it is met                                                                                  | Test                                                                                                                              |
+| --------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| 6.1.1, 6.3.1    | Growing waits for each account, a limit for each address, and an allowance for known devices   | `pauses_grow_and_after_fifty_only_a_reset_helps`, `two_hundred_parallel_guesses_all_count`, `known_device_signs_in_during_attack` |
+| 6.2.1 to 6.2.11 | 15 to 128 characters of any kind, no forced changes, pasting allowed, common passwords refused | `a_form_reports_every_problem_at_once`                                                                                            |
+| 6.2.12          | Checked against known leaks. If that service is down, the built-in list still counts           | `a_failing_leak_service_blocks_nobody`                                                                                            |
+| 6.3.2, 6.4.1    | No default account. The first one needs a code from the server                                 | `setup_needs_the_code_and_closes_for_good`, `parallel_setup_one_wins`                                                             |
+| 6.3.5, 6.3.7    | An email after a new device, a changed detail, or a right password with a wrong code           | `knowing_the_password_gives_no_endless_tries`                                                                                     |
+| 6.3.8           | The same answer in the same time, whether an address exists or not                             | `answers_match_for_known_and_unknown_email`, `timing_matches_within_noise`                                                        |
+| 6.4.3           | A reset still asks for the two-step code                                                       | `a_reset_still_asks_for_the_code`                                                                                                 |
+| 6.5.1           | Each code works once, also for two requests at the same moment                                 | `the_same_code_in_parallel_gives_one_session`                                                                                     |
+| 6.5.2 to 6.5.4  | Recovery codes are random and stored as fingerprints. App secrets are encrypted                | `dump_contains_no_usable_secret`                                                                                                  |
+| 6.6.3           | Five codes for each attempt                                                                    | `fifty_codes_at_once_are_five_tries`                                                                                              |
+
+## Passkeys and connected accounts
+
+| Requirement                  | How it is met                                                                                                           | Test                                                                                            |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| 6.3.4                        | Every way in is on this page. A passkey counts as both steps, a connected account only as the password                  | `a_passkey_opens_the_account_alone`, `an_account_elsewhere_opens_nothing_until_it_is_connected` |
+| 6.7.2                        | A new random question for each try, which works once and for 5 minutes                                                  | `an_answer_of_a_device_counts_once_and_only_for_its_question`                                   |
+| 6.8.1, 10.5.2                | People are known by the provider and its ID for them, never by their address                                            | `an_account_elsewhere_opens_nothing_until_it_is_connected`                                      |
+| 6.8.2, 9.1.1 to 9.1.3        | Each statement of Google and Microsoft needs a right signature of the one allowed kind, with a key from a fixed address | `only_a_right_statement_counts`                                                                 |
+| 6.8.4                        | What the provider asked is unknown, so it counts as one step                                                            | `an_account_elsewhere_opens_nothing_until_it_is_connected`                                      |
+| 9.2.1, 9.2.3, 10.5.1, 10.5.4 | A statement counts only for this server, this try and its own time                                                      | `only_a_right_statement_counts`                                                                 |
+| 10.1.2, 10.2.1               | State, nonce and PKCE belong to one browser and one try                                                                 | `a_trip_to_a_provider_belongs_to_one_browser`                                                   |
+| 10.2.2                       | Each provider sends people back to an address of its own                                                                | `a_trip_to_a_provider_belongs_to_one_browser`                                                   |
+
+## Sessions
+
+| Requirement    | How it is met                                                   | Test                                             |
+| -------------- | --------------------------------------------------------------- | ------------------------------------------------ |
+| 7.2.1 to 7.2.4 | A random value, looked up on the server and replaced at sign-in | `session_value_changes_at_sign_in`               |
+| 7.3.1, 7.3.2   | Ends after 60 minutes without use and 24 hours in total         | `sessions_end_by_themselves`                     |
+| 7.4.1          | A signed-out session is refused with the next request           | `register_confirm_sign_in_and_out`               |
+| 7.4.2, 7.4.5   | Commands on the server close an account or end its sessions     | `the_server_can_sign_out_and_suspend_an_account` |
+| 7.4.3          | A new password signs out the other devices                      | `changing_the_password_keeps_only_this_device`   |
+| 7.5.1, 7.5.3   | Sensitive changes need a check from the last 10 minutes         | `sensitive_changes_need_a_fresh_check`           |
+
+## Access
+
+| Requirement  | How it is met                               | Test                                                              |
+| ------------ | ------------------------------------------- | ----------------------------------------------------------------- |
+| 8.2.1        | Each request asks for one permission        | `roles_decide_and_count_from_the_next_request`                    |
+| 8.2.2, 8.4.1 | Two independent locks between projects      | `every_project_route_with_wrong_project`, `each_lock_holds_alone` |
+| 8.2.3        | Unknown fields are refused on every address | `unknown_field_refused_on_every_route`                            |
+| 8.3.1        | The Rust server decides, never the page     | `every_private_route_needs_a_session`                             |
+| 8.3.2        | A changed role counts from the next request | `roles_decide_and_count_from_the_next_request`                    |
+
+## Files
+
+| Requirement | How it is met                                                              | Test                                                                                      |
+| ----------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| 5.2.1       | Each upload is signed for one exact size, and the size is checked again    | `only_the_announced_size_counts`                                                          |
+| 5.2.2       | The content decides what a file is. Pictures are decoded and written again | `what_a_file_is_comes_from_its_bytes`, `a_picture_is_written_again_before_anyone_sees_it` |
+| 5.2.6       | Pictures over 50 megapixels are refused before they are decoded            | `broken_and_enormous_pictures_are_refused`                                                |
+| 5.3.2       | The server makes the path of each file from random characters              | `a_picture_is_written_again_before_anyone_sees_it`                                        |
+
+Files have their own hostname, so a script in one could not reach the CMS. Documents are always downloaded and never shown in the browser. Rushwork does not look for viruses in documents.
+
+## Content and websites
+
+These points have no single requirement in ASVS. They are what can go wrong in a headless CMS.
+
+| Point                                                               | How it is met                                                                               | Test                                                                            |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Websites never get a draft                                          | They read a table of its own, with a database role that has no right to drafts              | `websites_get_what_was_published_and_nothing_else`                              |
+| A preview shows one draft, for 10 minutes                           | A signed token for one entry, checked against the website and the project each time         | `only_a_key_for_drafts_and_a_fresh_token_show_drafts`                           |
+| Nobody publishes to production alone, when a type asks for a review | Approving belongs to one version. Writers cannot approve their own, not even through an app | `somebody_else_has_to_approve`, `an_app_cannot_help_its_maker_to_approve_alone` |
+| A plan does not outlive a permission                                | Everything is asked again at its time                                                       | `a_plan_asks_everything_again_when_its_time_comes`                              |
+| Nobody can fake a webhook                                           | Every message is signed with a secret of its own, which is not in the database              | `a_webhook_is_signed_and_holds_no_content`                                      |
+
+## Webhooks and apps
+
+| Requirement  | How it is met                                                                                                         | Test                                       |
+| ------------ | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| 1.3.6        | Webhooks reach only the public internet, also when a name changes its address or an address is written in another way | `a_webhook_reaches_no_private_network`     |
+| 8.2.1, 8.2.2 | The token of an app works in one project, with chosen permissions, and on no address about accounts                   | `an_app_does_what_it_may_and_nothing_else` |
+| 8.3.1        | Nobody gives an app more than they have, or takes over the token of a stronger one                                    | `an_app_never_gets_more_than_its_maker`    |
+
+## Not met, or met in another way
+
+| Requirement    | Level | What is different                                                                                                                                            |
+| -------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 6.3.3          | 2     | Two-step codes are required only for some people. `TWO_STEP_CODES=everyone` meets it                                                                         |
+| 6.3.3          | 3     | Passkeys stop phishing, but nobody has to use one. A password with a code from an app does not stop it                                                       |
+| 6.5.5          | 2     | A code from the app is accepted for up to 90 seconds instead of 30. RFC 6238 suggests this, because clocks differ. It still works only once                  |
+| 7.1.2          | 2     | There is no limit on how many devices one account can use                                                                                                    |
+| 7.5.2          | 2     | Signing out another device does not ask for the password again, so that someone who is worried can do it at once                                             |
+| 8.2.4          | 3     | Limits and known devices use the address and the browser. Access inside a session does not                                                                   |
+| 13.2.4, 13.2.5 | 2     | People choose where webhooks go, so there is no fixed list of allowed servers. Private networks are refused instead. A firewall of yours can add such a list |
+
+## How much it can take
+
+On a laptop with four processor threads from 2015, one server handled about 65 sign-ins in a second. Other pages kept answering in a few milliseconds. With 100 people trying at the same moment, it answered most with "try again in a moment" and used 216 MB of memory. It refuses instead of running out of memory.

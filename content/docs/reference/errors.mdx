@@ -1,0 +1,105 @@
+---
+title: Errors
+description: Every error has the same form and a code that does not change.
+---
+
+```json
+{
+  "error": {
+    "code": "invalid_fields",
+    "message": "Some fields need another value.",
+    "request_id": "0199f3c2-5d1e-7a40-9a51-2f6d1c0b7e11",
+    "fields": { "password": "too_short" }
+  }
+}
+```
+
+Use `code` in your program. `message` is for people and can change. `request_id` finds the request in the log of the server.
+
+## Codes that any endpoint can answer
+
+| Status | Code                 | Meaning                                                                                                            |
+| ------ | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| 400    | `bad_request`        | The request is not valid JSON, or a value in the address is wrong                                                  |
+| 401    | `not_signed_in`      | There is no session, or it has ended                                                                               |
+| 401    | `key_invalid`        | The token of an [app](/docs/build/apps) is wrong, was replaced, or the app was removed                             |
+| 401    | `passkey_refused`    | The passkey is unknown, was removed or did not answer correctly                                                    |
+| 403    | `csrf_failed`        | `x-csrf-token` is missing or old, or `Origin` is not the address of this Studio                                    |
+| 403    | `two_step_required`  | This person must turn on two-step codes first                                                                      |
+| 403    | `step_up_required`   | Check password and code again, or a passkey, then repeat the request                                               |
+| 403    | `permission_denied`  | The role of this person does not include it                                                                        |
+| 403    | `project_suspended`  | The person who runs the server closed the project                                                                  |
+| 404    | `not_found`          | It does not exist, or it is not yours to see                                                                       |
+| 405    | `method_not_allowed` | This address exists, but not for this method                                                                       |
+| 409    | `project_archived`   | An archived project can be read, not changed                                                                       |
+| 413    | `too_large`          | The body is too big                                                                                                |
+| 415    | `not_json`           | The header `content-type` is not `application/json`                                                                |
+| 422    | `invalid_fields`     | `fields` names each problem                                                                                        |
+| 422    | `invalid_content`    | `problems` names each value of an entry that does not fit. See [field types](/docs/reference/field-types#problems) |
+| 429    | `too_many`           | Wait for `retry_after_seconds`                                                                                     |
+| 500    | `internal`           | Our mistake. The log of the server has more under the request ID                                                   |
+| 503    | `unavailable`        | The database does not answer. Try again in a moment                                                                |
+
+## Codes of content
+
+All of them have status `409`, because the request was right but the project is in the way.
+
+| Code                       | Meaning                                                                            |
+| -------------------------- | ---------------------------------------------------------------------------------- |
+| `changed_meanwhile`        | Someone saved a newer version. Read it, then send its number                       |
+| `no_storage`               | This server has no [storage](/docs/run/storage) for files                          |
+| `in_use`                   | Entries, types or fields still use it                                              |
+| `has_entries`              | Something that is possible only without entries. Deleted entries count for 30 days |
+| `entry_deleted`            | Restore the entry first                                                            |
+| `still_live`               | The entry is published. Take it offline first                                      |
+| `main_language_first`      | Publish the main language before the others                                        |
+| `no_preview`, `no_address` | The [preview](/docs/build/preview) is not set up, or the entry has no address      |
+| `review_needed`            | Someone else has to approve this version before it goes to production              |
+| `own_version`              | You wrote this version, so someone else has to approve it                          |
+| `already_exists`           | A type of the kind "single" has its one entry already                              |
+| `main_language`            | The main language cannot be removed                                                |
+| `too_many`                 | The project is at a [limit](/docs/build/content-types#limits)                      |
+| `webhook_off`              | Switch the webhook on first                                                        |
+| `more_than_you`            | The app can do more than your role allows, so you cannot make its token            |
+
+## Codes of signing in
+
+| Status | Code                  | Meaning                                                                                              |
+| ------ | --------------------- | ---------------------------------------------------------------------------------------------------- |
+| 401    | `sign_in_failed`      | The address, the password or both are wrong, or the account is paused or closed. It never says which |
+| 403    | `registration_closed` | Nobody can create an account without an invitation                                                   |
+| 403    | `setup_code_invalid`  | The code from `rushwork setup-code` is wrong or older than an hour                                   |
+| 409    | `required_by_role`    | Two-step codes cannot be turned off, because this person needs them                                  |
+| 410    | `attempt_over`        | The time or the 5 tries for a two-step code are used up. Begin again                                 |
+| 410    | `link_invalid`        | The link was used, replaced or is too old. Ask for a new one                                         |
+| 422    | `code_invalid`        | The two-step code or recovery code is wrong or was used already                                      |
+
+## Codes of people, websites and keys
+
+These have status `409` too.
+
+| Code                   | Meaning                                                                           |
+| ---------------------- | --------------------------------------------------------------------------------- |
+| `already_member`       | This address belongs to the project already                                       |
+| `other_address`        | The invitation is for another address than the one of this account                |
+| `last_owner`           | The only owner cannot leave or get another role. Make someone else an owner first |
+| `built_in`             | The role Owner cannot be changed or removed                                       |
+| `role_in_use`          | Someone still has this role. Give them another one first                          |
+| `already_added`        | The project has this website already                                              |
+| `not_verified`         | The website has no DNS record yet that proves the name is yours                   |
+| `still_verified`       | The website is verified, so it needs no new record                                |
+| `ended`                | The time for this DNS record is over. Get a new one                               |
+| `environment_archived` | Reopen the environment first                                                      |
+| `always_there`         | Production and development cannot be archived                                     |
+
+## Projects you cannot see
+
+A project you do not belong to answers `404`, the same as one that never existed. So nobody can find out which projects there are.
+
+## Codes of the delivery API
+
+| Status | Code                 | Meaning                                                            |
+| ------ | -------------------- | ------------------------------------------------------------------ |
+| 401    | `key_invalid`        | The key is wrong, has ended or was revoked                         |
+| 403    | `origin_not_allowed` | The website is not verified for the environment of this public key |
+| 403    | `browser_refused`    | A secret key came from a browser. Revoke it                        |
