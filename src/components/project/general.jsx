@@ -2,22 +2,30 @@
 
 import Link from "next/link";
 
-import { PROJECT_STATES, lastOwnerText } from "@/components/project/projects";
-import { PageHeader, News, SettingsGroup, SettingsItem } from "@/components/layout/page";
+import { ArchiveQuestion, PROJECT_STATES, lastOwnerText } from "@/components/project/projects";
+import { SettingsHeader } from "@/components/project/settings-header";
+import { News, SettingsGroup, SettingsItem } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Form, FormField, SubmitButton } from "@/components/ui/form";
 import { Question } from "@/components/ui/question";
+import { TextArea } from "@/components/ui/text-area";
 import { Day } from "@/components/ui/when";
 import { leaveNews } from "@/lib/news";
-import { thingName } from "@/lib/problems";
+import { DESCRIPTION, thingName } from "@/lib/problems";
 import { useQuestions } from "@/lib/questions";
+import { together } from "@/lib/together";
 
 const AGAIN = " If you confirmed your password more than 10 minutes ago, we ask for it first.";
 
 export function General({ project, base, me, first }) {
   const { asking, news, setNews, ask, close, act, router } = useQuestions(first);
-  const { name, slug, owner, owners } = project;
+  const { name, description, slug, owner, owners } = project;
+  const leaving = !owner
+    ? "You lose access at once."
+    : owners.length === 1
+      ? "Not possible while you are the only owner."
+      : `The other ${owners.length === 2 ? "owner keeps" : "owners keep"} it running.`;
   const archived = project.state === "archived";
   const opener = (id) => ({ "aria-expanded": asking === id, onClick: (event) => ask(id, event) });
 
@@ -29,8 +37,8 @@ export function General({ project, base, me, first }) {
   return (
     <>
       <News news={news} />
-      <PageHeader title="General" description="The name, the owners and the end of this project." />
-      <SettingsGroup title="Name" description="Shown in the menu and in invitations.">
+      <SettingsHeader base={base} current={`${base}/settings`} />
+      <SettingsGroup title="Name and description" description="Shown to the people in the project, never to visitors.">
         <SettingsItem
           name="Project name"
           text={
@@ -55,6 +63,35 @@ export function General({ project, base, me, first }) {
             </Form>
           )}
         </SettingsItem>
+        {archived ? (
+          <SettingsItem name="Description" text={description || "None."} />
+        ) : (
+          <Form
+            method="PATCH"
+            path={base}
+            words={DESCRIPTION}
+            onDone={() => {
+              setNews("The description is saved.");
+              router.refresh();
+            }}
+            className="items-start gap-3"
+          >
+            <div className="w-full">
+              <FormField
+                as={TextArea}
+                id="description"
+                name="description"
+                label="Description"
+                hint="At most 160 characters."
+                rows={3}
+                defaultValue={description}
+              />
+            </div>
+            <SubmitButton variant="secondary" working="Saving...">
+              Save description
+            </SubmitButton>
+          </Form>
+        )}
         <SettingsItem
           name="Page address"
           text={
@@ -68,7 +105,7 @@ export function General({ project, base, me, first }) {
       </SettingsGroup>
 
       <SettingsGroup title="Ownership" description="Owners can do everything, and only they can add owners.">
-        <SettingsItem name={owners.length === 1 ? "1 owner" : `${owners.length} owners`} text={`${owners.join(", ")}.`}>
+        <SettingsItem name={owners.length === 1 ? "1 owner" : `${owners.length} owners`} text={`${together(owners)}.`}>
           {project.permissions.includes("members.read") && (
             <Button asChild>
               <Link href={`${base}/members`}>See members</Link>
@@ -103,16 +140,12 @@ export function General({ project, base, me, first }) {
               </Button>
             </SettingsItem>
           ) : asking === "archive" ? (
-            <Question
-              title={`Archive ${name}?`}
-              text="Its API keys stop at once, so websites that use them get no more content. Everyone can still read everything, and nobody can change anything. An owner can reopen it at any time."
-              yes="Archive project"
-              working="Archiving..."
-              tone="primary"
+            <ArchiveQuestion
+              name={name}
               onNo={close}
               onYes={() =>
                 act("POST", `${base}/archive`, {
-                  at: `${base}/general?ask=archive`,
+                  at: `${base}/settings?ask=archive`,
                   done: () => `${name} is archived.`,
                 })
               }
@@ -141,12 +174,7 @@ export function General({ project, base, me, first }) {
             }
           />
         ) : (
-          <SettingsItem
-            name="Leave this project"
-            text={
-              owner && owners.length === 1 ? "Not possible while you are the only owner." : "You lose access at once."
-            }
-          >
+          <SettingsItem name="Leave this project" text={leaving}>
             <Button variant="danger" {...opener("leave")}>
               Leave project
             </Button>
@@ -161,7 +189,7 @@ export function General({ project, base, me, first }) {
               onYes={(typed) =>
                 act("DELETE", base, {
                   body: { name: typed },
-                  at: `${base}/general?ask=delete`,
+                  at: `${base}/settings?ask=delete`,
                   explain: (error) =>
                     error.fields?.name &&
                     `This is not the name of the project. Type ${name}, with the same capital letters.`,

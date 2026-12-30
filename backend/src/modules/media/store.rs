@@ -174,6 +174,15 @@ pub async fn hold(db: &mut ProjectDb, id: MediaId) -> Result<Option<Row>, Error>
         .await?)
 }
 
+/// What the project uses of the storage. An upload counts from its start with the size it announced,
+/// and one that was refused or never finished until it is tidied away.
+pub async fn bytes(db: &mut ProjectDb) -> Result<i64, Error> {
+    let bytes = sqlx::query_scalar(
+        "select coalesce(sum(bytes + copy_bytes), 0)::bigint from media where project_id = $1",
+    );
+    Ok(bytes.bind(db.project).fetch_one(&mut **db).await?)
+}
+
 /// Everything the project has in the storage, for the day it is erased.
 pub async fn all(db: &mut ProjectDb) -> Result<Vec<Row>, Error> {
     let rows = sqlx::query_as(rows!(""));
@@ -232,12 +241,14 @@ pub struct Found {
     pub width: Option<i32>,
     pub height: Option<i32>,
     pub sizes: Vec<i32>,
+    /// The smaller copies together.
+    pub copy_bytes: i64,
 }
 
 /// Returns false when it was deleted in the meantime.
 pub async fn accept(db: &mut ProjectDb, id: MediaId, found: &Found) -> Result<bool, Error> {
     let done = sqlx::query(
-        "update media set state = 'ready', kind = $3, content_type = $4, extension = $5, bytes = $6, width = $7, height = $8, sizes = $9
+        "update media set state = 'ready', kind = $3, content_type = $4, extension = $5, bytes = $6, width = $7, height = $8, sizes = $9, copy_bytes = $10
          where project_id = $1 and id = $2 and state = 'checking'",
     )
     .bind(db.project)
@@ -249,6 +260,7 @@ pub async fn accept(db: &mut ProjectDb, id: MediaId, found: &Found) -> Result<bo
     .bind(found.width)
     .bind(found.height)
     .bind(&found.sizes)
+    .bind(found.copy_bytes)
     .execute(&mut **db)
     .await?;
     Ok(done.rows_affected() == 1)

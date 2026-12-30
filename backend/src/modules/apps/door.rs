@@ -1,6 +1,8 @@
 //! The way into a project for a program. It ends in the same `Member` that people get, so every handler
 //! asks the same questions, and it never sees a cookie: `csrf::guard` removed them.
 
+use std::collections::BTreeSet;
+
 use axum::{
     extract::{FromRequestParts, RawPathParams},
     http::request::Parts,
@@ -44,15 +46,23 @@ pub async fn open(parts: &mut Parts, app: &App, token: &str) -> Result<Member, E
     let project = project
         .filter(|project| project.id == found.project_id)
         .ok_or(Error::NotFound)?;
-    if found.touch {
-        let mut db = ProjectDb::open(&app.database, project.id).await?;
-        store::touch(&mut db, found.id).await?;
-        db.commit().await?;
-    }
     // Checked again here, so a word in the database alone never gives more than an app can have.
-    let permissions = known(&found.permissions)
+    let permissions: BTreeSet<_> = known(&found.permissions)
         .into_iter()
         .filter(|permission| permission.fits_an_app())
         .collect();
-    Ok(Member::program(app, client, project, found.id, permissions))
+    let mut db = ProjectDb::open(&app.database, project.id).await?;
+    if found.touch {
+        store::touch(&mut db, found.id).await?;
+    }
+    let publishes_to = store::environments(&mut db, found.id).await?;
+    db.commit().await?;
+    Ok(Member::program(
+        app,
+        client,
+        project,
+        found.id,
+        permissions,
+        publishes_to,
+    ))
 }

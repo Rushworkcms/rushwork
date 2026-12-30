@@ -21,6 +21,7 @@ use crate::{
             ids::AppId,
             permission::Permission,
         },
+        websites::dto::EnvironmentKind,
     },
 };
 
@@ -51,6 +52,7 @@ async fn one(db: &mut ProjectDb, id: AppId) -> Result<Program, Error> {
 fn check(
     access: &ProjectAccess,
     input: &SaveProgram,
+    environments: &BTreeSet<EnvironmentKind>,
 ) -> Result<(String, String, Vec<&'static str>), Error> {
     let mut form = Form::default();
     let name = form.read("name", fields::name(&input.name));
@@ -63,20 +65,45 @@ fn check(
         Ok(())
     };
     let fine = form.read("permissions", fine);
-    let (Some(name), Some(description), Some(())) = (name, description, fine) else {
+    let publishes = input.permissions.contains(&Permission::ContentPublish);
+    let somewhere = if publishes && environments.is_empty() {
+        Err("required")
+    } else {
+        Ok(())
+    };
+    let somewhere = form.read("environments", somewhere);
+    let (Some(name), Some(description), Some(()), Some(())) = (name, description, fine, somewhere)
+    else {
         return Err(form.refuse());
     };
-    has_them(access, &input.permissions)?;
+    has_them(access, &input.permissions, environments)?;
     let words = input.permissions.iter().map(|one| one.name()).collect();
     Ok((name, description, words))
 }
 
-fn has_them(access: &ProjectAccess, wanted: &BTreeSet<Permission>) -> Result<(), Error> {
-    let has = access.has_all(wanted);
+fn has_them(
+    access: &ProjectAccess,
+    wanted: &BTreeSet<Permission>,
+    environments: &BTreeSet<EnvironmentKind>,
+) -> Result<(), Error> {
+    let live = wanted.contains(&Permission::ContentPublish)
+        && environments.contains(&EnvironmentKind::Production);
+    let has = access.has_all(wanted) && (!live || access.has(Permission::ContentPublishProduction));
     has.then_some(()).ok_or(Error::Conflict(
         "more_than_you",
         "This app can do more than your role allows, so someone with those permissions must do it.",
     ))
+}
+
+async fn save_environments(
+    db: &mut ProjectDb,
+    id: AppId,
+    environments: &BTreeSet<EnvironmentKind>,
+) -> Result<(), Error> {
+    if store::set_environments(db, id, environments).await? {
+        return Ok(());
+    }
+    Err(Error::InvalidFields(vec![("environments", "unknown")]))
 }
 
 /// Add an app. The answer shows its token once.
@@ -96,13 +123,15 @@ pub async fn add(
     Json(input): Json<SaveProgram>,
 ) -> Result<(StatusCode, Json<NewProgram>), Error> {
     access.may_change(Permission::AppsManage).await?;
-    let (name, description, permissions) = check(&access, &input)?;
+    let development = || BTreeSet::from([EnvironmentKind::Development]);
+    let environments = input.environments.clone().unwrap_or_else(development);
+    let (name, description, permissions) = check(&access, &input, &environments)?;
     // A token outlives the session that made it, so a session left open is not enough.
     access.person.checked()?;
     app.limit("app-token", &access.project.id.0.to_string(), 20, DAY)
         .await?;
     let token = Code::random(START)?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_count().await?;
     let values = Values {
         name: &name,
         description: &description,
@@ -113,6 +142,7 @@ pub async fn add(
         "too_many",
         "A project can have at most 50 apps.",
     ))?;
+    save_environments(&mut db, id, &environments).await?;
     access
         .record(&mut db, Action::AppAdded, ("app", id.0))
         .await?;
@@ -138,10 +168,13 @@ pub async fn change(
     Json(input): Json<SaveProgram>,
 ) -> Result<Json<Program>, Error> {
     access.may_change(Permission::AppsManage).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let before = one(&mut db, id).await?;
-    let (name, description, permissions) = check(&access, &input)?;
-    if !before.permissions.is_superset(&input.permissions) {
+    let environments = input.environments.as_ref().unwrap_or(&before.environments);
+    let (name, description, permissions) = check(&access, &input, environments)?;
+    if !before.permissions.is_superset(&input.permissions)
+        || !before.environments.is_superset(environments)
+    {
         access.person.checked()?;
     }
     let values = Values {
@@ -150,6 +183,7 @@ pub async fn change(
         permissions,
     };
     store::change(&mut db, id, values).await?;
+    save_environments(&mut db, id, environments).await?;
     access
         .record(&mut db, Action::AppChanged, ("app", id.0))
         .await?;
@@ -174,8 +208,9 @@ pub async fn new_token(
     Id(id): Id<AppId>,
 ) -> Result<Json<NewProgram>, Error> {
     access.may_change(Permission::AppsManage).await?;
-    let mut db = access.db().await?;
-    has_them(&access, &one(&mut db, id).await?.permissions)?;
+    let mut db = access.db_to_change().await?;
+    let before = one(&mut db, id).await?;
+    has_them(&access, &before.permissions, &before.environments)?;
     access.person.checked()?;
     app.limit("app-token", &access.project.id.0.to_string(), 20, DAY)
         .await?;
@@ -201,7 +236,7 @@ pub async fn new_token(
 ))]
 pub async fn remove(access: ProjectAccess, Id(id): Id<AppId>) -> Result<StatusCode, Error> {
     access.may_change(Permission::AppsManage).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     if !store::remove(&mut db, id).await? {
         return Err(Error::NotFound);
     }

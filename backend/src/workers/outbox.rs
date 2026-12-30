@@ -13,8 +13,12 @@ use crate::{
             ids::{LinkId, SessionId, UserId},
             provider::Provider,
         },
-        projects::ids::{
-            EntryId, InvitationId, KeyId, MediaId, MessageId, PlanId, ProjectId, WebsiteId,
+        projects::{
+            access::ProjectDb,
+            ids::{
+                EntryId, InvitationId, KeyId, MediaId, MessageId, PlanId, ProjectId, ReleaseId,
+                WebsiteId,
+            },
         },
     },
 };
@@ -109,6 +113,7 @@ pub enum Task {
         media: MediaId,
     },
     EraseFiles {
+        project: ProjectId,
         files: Vec<String>,
     },
     CheckWebsite {
@@ -127,18 +132,36 @@ pub enum Task {
         project: ProjectId,
         plan: PlanId,
     },
+    RunRelease {
+        project: ProjectId,
+        release: ReleaseId,
+    },
     SendWebhook {
         project: ProjectId,
         message: MessageId,
     },
 }
 
-/// Other computers can take their time. They have a lane of their own, so no email waits for them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, sqlx::Type)]
+/// Other computers can take their time, and so can large work. Both have lanes of their own, so no email waits for them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, sqlx::Type)]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 pub enum Lane {
     Main,
     Webhooks,
+    /// Files, DNS servers and websites.
+    Slow,
+    /// A thousand entries at once.
+    Releases,
+}
+
+impl Lane {
+    /// Longer than its longest job. A file is one request for itself and one for each smaller copy, with 100 seconds each.
+    const fn minutes(self) -> i32 {
+        match self {
+            Self::Main | Self::Webhooks => 2,
+            Self::Slow | Self::Releases => 15,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -175,7 +198,16 @@ pub async fn add_task(
 ) -> Result<(), Error> {
     let lane = match task {
         Task::SendWebhook { .. } => Lane::Webhooks,
-        _ => Lane::Main,
+        Task::RunRelease { .. } => Lane::Releases,
+        Task::CheckMedia { .. }
+        | Task::TidyUpload { .. }
+        | Task::EraseFiles { .. }
+        | Task::CheckWebsite { .. }
+        | Task::CheckAnswer { .. } => Lane::Slow,
+        Task::EraseProject { .. }
+        | Task::EraseEntry { .. }
+        | Task::WarnAboutKey { .. }
+        | Task::RunPlan { .. } => Lane::Main,
     };
     save(db, task, false, lane, at).await
 }
@@ -229,15 +261,24 @@ pub async fn is_slow(database: &PgPool) -> Result<bool, Error> {
 #[derive(sqlx::FromRow)]
 pub struct Job {
     pub id: Uuid,
+    /// New each time somebody takes it.
+    leased_by: Uuid,
     kind: String,
     payload: Value,
     #[sqlx(rename = "mail")]
     pub is_mail: bool,
     pub tries: i32,
     pub created_at: OffsetDateTime,
+    /// `None` for the emails of accounts.
+    project_id: Option<Uuid>,
 }
 
 impl Job {
+    /// The place of its project in the row. All emails of accounts share one.
+    pub fn turn(&self) -> Uuid {
+        self.project_id.unwrap_or_default()
+    }
+
     pub fn mail(&self) -> Option<Mail> {
         let value = if self.kind == "nothing" {
             json!({ "kind": self.kind })
@@ -252,23 +293,70 @@ impl Job {
     }
 }
 
-/// Takes one job for two minutes. Another worker skips it, and gets it if this one stops halfway.
-pub async fn take(database: &PgPool, lane: Lane) -> Result<Option<Job>, Error> {
+/// Takes one job for a while. Another worker skips it, and gets it if this one stops halfway.
+///
+/// The projects take turns: the job comes from the first project after `turn` that has one waiting. A thousand jobs
+/// of one project then hold up a job of another project by one job, and not by a thousand.
+/// A project that already has its share of work running is passed over, and its jobs keep waiting.
+/// `share` is for projects without a limit of their own. The main lane has no share, because its work is short
+/// and an email must not wait for a large file.
+pub async fn take(
+    database: &PgPool,
+    lane: Lane,
+    turn: Uuid,
+    share: i32,
+) -> Result<Option<Job>, Error> {
+    let mut db = database.begin().await?;
+    // Two workers that count at the same moment would both see the last free place.
+    sqlx::query("select pg_advisory_xact_lock(hashtext('rushwork.take'))")
+        .execute(&mut *db)
+        .await?;
     let job = sqlx::query_as(
-        "update outbox_jobs set tries = tries + 1, leased_until = now() + interval '2 minutes'
-         where id = (select id from outbox_jobs
-                     where lane = $1 and done_at is null and failed_at is null and run_at <= now() and (leased_until is null or leased_until < now())
-                     order by run_at, id limit 1 for update skip locked)
-         returning id, kind, payload, mail, tries, created_at",
-    );
-    Ok(job.bind(lane).fetch_optional(database).await?)
+        "with full_projects as materialized (
+             select project_id from outbox_jobs
+             where $1 <> 'main' and lane <> 'main' and project_id is not null and leased_until > now()
+             group by project_id having count(*) >= coalesce(jobs_allowed(project_id), $5)
+         )
+         update outbox_jobs set tries = tries + 1, leased_by = $2, leased_until = now() + make_interval(mins => $3)
+         where id = coalesce(
+             (select id from outbox_jobs
+              where lane = $1 and done_at is null and failed_at is null and run_at <= now() and (leased_until is null or leased_until < now())
+                and coalesce(project_id, '00000000-0000-0000-0000-000000000000') > $4
+                and not exists (select from full_projects f where f.project_id = outbox_jobs.project_id)
+              order by coalesce(project_id, '00000000-0000-0000-0000-000000000000'), run_at, id limit 1 for update skip locked),
+             (select id from outbox_jobs
+              where lane = $1 and done_at is null and failed_at is null and run_at <= now() and (leased_until is null or leased_until < now())
+                and coalesce(project_id, '00000000-0000-0000-0000-000000000000') <= $4
+                and not exists (select from full_projects f where f.project_id = outbox_jobs.project_id)
+              order by coalesce(project_id, '00000000-0000-0000-0000-000000000000'), run_at, id limit 1 for update skip locked))
+         returning id, leased_by, kind, payload, mail, tries, created_at, project_id",
+    )
+    .bind(lane)
+    .bind(Uuid::now_v7())
+    .bind(lane.minutes())
+    .bind(turn)
+    .bind(share)
+    .fetch_optional(&mut *db)
+    .await?;
+    db.commit().await?;
+    Ok(job)
 }
 
+/// How much work of one project runs at this moment.
+pub async fn running(db: &mut ProjectDb) -> Result<i64, Error> {
+    let running = sqlx::query_scalar(
+        "select count(*) from outbox_jobs where project_id = $1 and lane <> 'main' and leased_until > now()",
+    );
+    Ok(running.bind(db.project).fetch_one(&mut **db).await?)
+}
+
+/// This and the next two change nothing when another worker has taken the job meanwhile.
 pub async fn finish(database: &PgPool, job: &Job) -> Result<(), Error> {
     sqlx::query(
-        "update outbox_jobs set done_at = now(), payload = '{}', leased_until = null where id = $1",
+        "update outbox_jobs set done_at = now(), payload = '{}', leased_until = null, leased_by = null where id = $1 and leased_by = $2",
     )
     .bind(job.id)
+    .bind(job.leased_by)
     .execute(database)
     .await?;
     Ok(())
@@ -277,19 +365,23 @@ pub async fn finish(database: &PgPool, job: &Job) -> Result<(), Error> {
 /// Waits 30 seconds, then a minute, then two, up to an hour.
 pub async fn try_later(database: &PgPool, job: &Job) -> Result<(), Error> {
     sqlx::query(
-        "update outbox_jobs set leased_until = null, run_at = now() + least(30 * power(2, tries - 1), 3600) * interval '1 second'
-         where id = $1",
+        "update outbox_jobs set leased_until = null, leased_by = null, run_at = now() + least(30 * power(2, tries - 1), 3600) * interval '1 second'
+         where id = $1 and leased_by = $2",
     )
     .bind(job.id)
+    .bind(job.leased_by)
     .execute(database)
     .await?;
     Ok(())
 }
 
 pub async fn give_up(database: &PgPool, job: &Job) -> Result<(), Error> {
-    sqlx::query("update outbox_jobs set failed_at = now(), payload = '{}', leased_until = null where id = $1")
-        .bind(job.id)
-        .execute(database)
-        .await?;
+    sqlx::query(
+        "update outbox_jobs set failed_at = now(), payload = '{}', leased_until = null, leased_by = null where id = $1 and leased_by = $2",
+    )
+    .bind(job.id)
+    .bind(job.leased_by)
+    .execute(database)
+    .await?;
     Ok(())
 }

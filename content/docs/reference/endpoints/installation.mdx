@@ -6,4 +6,6 @@ api: Installation
 
 The sign-in page can be read by everybody, because it is shown before anyone is signed in. All others are only for the person who owns the server, and everybody else gets `404`. The list of projects holds no content.
 
+To change the limits of a project, send all five. `null` stands for the value of the server, and a missing one is refused, so nothing goes back to it by accident. It needs a check of the password that is not older than 10 minutes. [Usage and limits](/docs/manage/usage) explains each one.
+
 The fields and answers below come from the server itself. [How the API works](/docs/reference/api) explains sign-in, tokens and limits, and [Errors](/docs/reference/errors) lists the codes that every endpoint can answer.

@@ -16,6 +16,7 @@ use crate::{
             access::ProjectDb,
             ids::{ProjectId, WebsiteId},
             service::tell_owners,
+            store::sends_letters,
         },
     },
     outgoing::{self, Dns, Verdict},
@@ -45,6 +46,7 @@ fn next_check(website: &Website, now: OffsetDateTime) -> OffsetDateTime {
     }
 }
 
+/// The check of a closed project goes on, so nobody gets a name back that they lost meanwhile. Its letters stop.
 pub async fn record(
     database: &PgPool,
     dns: &dyn Dns,
@@ -69,6 +71,7 @@ pub async fn record(
     if now.record_value != before.record_value || now.state == WebsiteState::Ended {
         return Ok(());
     }
+    let letters = sends_letters(&mut db).await?;
     let client = Client::on_the_server();
     let target = ("website", website.0);
     let at = OffsetDateTime::now_utc();
@@ -99,12 +102,16 @@ pub async fn record(
         };
         if let Some((action, news)) = news {
             audit::record_in(&mut db, &client, action, None, target).await?;
-            tell_owners(&mut db, news).await?;
+            if letters {
+                tell_owners(&mut db, news).await?;
+            }
         }
     } else if found.is_none() {
         if store::verify(&mut db, website, &now.record_value).await? {
             audit::record_in(&mut db, &client, Action::WebsiteVerified, None, target).await?;
-            tell_owners(&mut db, ProjectNews::WebsiteVerified).await?;
+            if letters {
+                tell_owners(&mut db, ProjectNews::WebsiteVerified).await?;
+            }
             let task = Task::CheckAnswer { project, website };
             outbox::add_task(&mut db, task, None).await?;
         } else {
@@ -135,17 +142,17 @@ fn wait_or_end(website: &Website, now: OffsetDateTime, state: WebsiteState) -> W
     }
 }
 
-/// Opens the website once. Only a proven name is ever contacted.
+/// Opens the website once. Only a proven name of an open project is ever contacted.
 pub async fn answer(
     database: &PgPool,
     dns: &dyn Dns,
     project: ProjectId,
     website: WebsiteId,
 ) -> Result<(), Error> {
-    let Some((db, found)) = find(database, project, website).await? else {
+    let Some((mut db, found)) = find(database, project, website).await? else {
         return Ok(());
     };
-    if found.state != WebsiteState::Verified {
+    if found.state != WebsiteState::Verified || !sends_letters(&mut db).await? {
         return Ok(());
     }
     drop(db);

@@ -1,9 +1,16 @@
+# Every test, for each pull request and each change on main. The release runs the same tests again.
+# In the branch rules, require only "All tests": it fails when any other job does.
 name: CI
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
+  # Every Monday, because new flaws in old packages become known without any change here.
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_call:
 
 permissions:
   contents: read
@@ -12,99 +19,26 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# Actions are fixed to exact commits, because a tag can be moved later.
 jobs:
-  studio:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 24, cache: npm }
-      - run: npm ci
-      - run: npm audit --audit-level=high
-      - run: npm run lint
-      - run: npm run test:docs
-      - run: npm run build
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
-
-  server:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
-        env: { POSTGRES_PASSWORD: ci-only }
-        ports: ["127.0.0.1:5432:5432"]
-        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 12
-      redis:
-        image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
-        ports: ["127.0.0.1:6379:6379"]
-        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 12
-    env:
-      # Every test makes its own database with this one and removes it at the end.
-      DATABASE_ADMIN_URL: postgres://postgres:ci-only@127.0.0.1:5432/postgres
-      REDIS_URL: redis://127.0.0.1:6379
-      DATABASE_URL: postgres://rushwork_app:ci-only@127.0.0.1:5432/rushwork
-      DATABASE_DELIVERY_URL: postgres://rushwork_delivery:ci-only@127.0.0.1:5432/rushwork
-      DATABASE_MIGRATION_URL: postgres://rushwork_owner:ci-only@127.0.0.1:5432/rushwork
-    defaults:
-      run: { working-directory: backend }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { workspaces: backend }
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - name: SQL must be fixed text
-        run: "! grep -rn AssertSqlSafe src"
-      - run: ../docker/postgres/roles.sh
-        env:
-          PGHOST: 127.0.0.1
-          PGPASSWORD: ci-only
-          POSTGRES_USER: postgres
-          POSTGRES_DB: postgres
-          RUSHWORK_OWNER_PASSWORD: ci-only
-          RUSHWORK_APP_PASSWORD: ci-only
-          RUSHWORK_DELIVERY_PASSWORD: ci-only
-      - name: The committed API description is current
-        run: cargo run --locked -- openapi | diff ../content/openapi.json -
-      - run: cargo test --locked -- --include-ignored
-
+  frontend:
+    uses: $/.github/workflows/frontend.yml
+  backend:
+    uses: $/.github/workflows/backend.yml
+  docs:
+    uses: $/.github/workflows/docs.yml
   production:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    env: { COMPOSE_FILE: docker-compose.production.yml, COMPOSE_ENV_FILES: backend/.env.production }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 24 }
-      # For a name that ends in .localhost, Caddy makes its own certificate and asks nobody.
-      - run: ./scripts/new-env.sh cms.localhost
-      - run: sed -i "s|^SMTP_URL=.*|SMTP_URL='smtps://mail.example.com'|; s|^MAIL_FROM=.*|MAIL_FROM='Rushwork <cms@example.com>'|" backend/.env.production
-      - run: npm run production
-      - name: The Studio and the server answer through Caddy
-        run: |
-          for path in setup api/v1/setup; do
-            curl --insecure --fail --silent --show-error --output /dev/null --retry 30 --retry-delay 2 --retry-all-errors "https://cms.localhost/$path"
-          done
-      - name: Only Caddy has open ports
-        run: test "$(docker ps --filter publish=1-65535 --format '{{.Label "com.docker.compose.service"}}')" = caddy
-      - run: docker compose cp caddy:/usr/bin/caddy "$RUNNER_TEMP/caddy"
-      - run: CADDY="$RUNNER_TEMP/caddy" npm run test:caddy
-      - if: failure()
-        run: docker compose logs --tail 100
+    uses: $/.github/workflows/production.yml
+  security:
+    uses: $/.github/workflows/security.yml
 
-  dependencies:
+  passed:
+    name: All tests
+    needs: [frontend, backend, docs, production, security]
+    if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 5
+    permissions: {}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
-        with: { manifest-path: backend/Cargo.toml }
+      - run: echo "$RESULTS" && test "$RESULTS" = "success success success success success"
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}

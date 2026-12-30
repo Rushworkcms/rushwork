@@ -9,18 +9,25 @@ This section is for owners and admins. The first person in a project is its owne
 | ---------------------------------------------- | ---------------------------------------- |
 | Let someone in, change their role, remove them | [People](/docs/manage/people)            |
 | Decide what each role may do                   | [Roles](/docs/manage/roles)              |
-| Rename, archive, leave, delete or restore it   | [Project settings](/docs/manage/project) |
+| Change its settings, archive or delete it      | [Project settings](/docs/manage/project) |
 | Find out who changed what                      | [Activity](/docs/manage/activity)        |
 
 ## The overview
 
-A project opens on its overview. It has up to three parts:
+A project opens on its overview. It starts with the main website, the state and the last change in production. If there are API keys but none for production, it warns you, because then no website can read what you publish. Below that are up to four parts:
 
 - **Needs attention** lists what stops working soon: a website that lost its DNS record, a key that ends, members who have no two-step codes although their role needs them.
 - **Next steps** lists what is not set up yet. Each one disappears when it is done.
+- **Recent activity** shows the last changes to settings and access. You need a role that includes "Change project settings and read its activity".
 - **Set up** counts websites, keys, members and environments.
 
 You see only parts that your role may open.
+
+## Find a project
+
+**Projects** lists every project you belong to, the one with the newest activity first. Search for a part of the name, show only one state, or sort by name or age. The three dots in a row lead to its settings, websites, environments and members.
+
+Inside a project, choose its name at the top to switch to another one.
 
 ## Two owners are better than one
 

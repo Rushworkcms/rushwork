@@ -1,0 +1,9 @@
+# Settings of the search for forgotten secrets. See .github/workflows/security.yml.
+[extend]
+useDefault = true
+
+# Every block of content has a "_key" that names it. It is not a secret.
+[[allowlists]]
+description = "Names of content blocks"
+regexTarget = "match"
+regexes = ['''^"?_key": "''']

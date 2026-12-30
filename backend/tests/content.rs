@@ -777,3 +777,52 @@ async fn content_of_another_project_is_not_found() {
     );
     assert!(site.titles("").await.is_empty());
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn two_entries_can_link_to_each_other_at_once() {
+    let mut site = Site::new().await;
+    let one = id(&site.article(json!({ "headline": "One" })).await);
+    let two = id(&site.article(json!({ "headline": "Two" })).await);
+    let mut other = site.owner.clone();
+    for number in 1..=15 {
+        let link = |target: &str| json!({ "language": "en", "number": number, "document": { "headline": format!("Round {number}"), "related": [target] } });
+        let path = |entry: &str| format!("{}/entries/{entry}/document", site.base);
+        let (first, second) = (path(&one), path(&two));
+        let (first, second) = tokio::join!(
+            site.owner.post(&first, link(&two)),
+            other.post(&second, link(&one))
+        );
+        assert_eq!(first.status, 200, "round {number}: {first:?}");
+        assert_eq!(second.status, 200, "round {number}: {second:?}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn nothing_links_to_an_entry_that_is_being_deleted() {
+    let mut site = Site::new().await;
+    let target = id(&site.article(json!({ "headline": "Target" })).await);
+    let source = id(&site.article(json!({ "headline": "Source" })).await);
+
+    // Another request has just deleted it, and has not committed yet.
+    let mut deletion = site.test.database.begin().await.unwrap();
+    for sql in [
+        "select set_config('rushwork.project', (select id::text from projects), true)",
+        "select 1 from entries where id = (select entry_id from entry_languages where title = 'Target') for update",
+        "update entries set deleted_at = now(), erase_at = now() + interval '30 days'
+         where id = (select entry_id from entry_languages where title = 'Target')",
+    ] {
+        sqlx::query(sql).execute(&mut *deletion).await.unwrap();
+    }
+    let mut owner = site.owner.clone();
+    let path = format!("{}/entries/{source}/document", site.base);
+    let link = json!({ "language": "en", "number": 1, "document": { "headline": "Source", "related": [target] } });
+    let save = tokio::spawn(async move { owner.post(&path, link).await });
+    assert!(site.test.until_blocked().await);
+    deletion.commit().await.unwrap();
+    assert_eq!(
+        problems(&save.await.unwrap()),
+        [("related".to_owned(), "unknown_entry".to_owned())]
+    );
+}

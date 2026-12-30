@@ -143,7 +143,7 @@ pub async fn add(
     app.limit("webhook", &access.project.id.0.to_string(), 40, DAY)
         .await?;
     let salt = salt()?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_count().await?;
     let environment = open_environment(&mut db, input.environment).await?;
     let values = Values {
         name: &read.name,
@@ -170,7 +170,7 @@ pub async fn add(
 /// Needs `webhooks.manage`.
 #[utoipa::path(patch, path = "/api/v1/projects/{project}/webhooks/{webhook_id}", tag = "Webhooks", params(("project" = String, Path), ("webhook_id" = WebhookId, Path)), request_body = SaveWebhook, responses(
     (status = 200, body = Webhook),
-    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 403, body = ErrorBody, description = "`permission_denied`, or `step_up_required`: only when the address changes"),
     (status = 404, body = ErrorBody),
     (status = 409, body = ErrorBody, description = "`environment_archived` or `project_archived`"),
     (status = 422, body = ErrorBody, description = "`invalid_fields`")
@@ -182,9 +182,13 @@ pub async fn change(
     Json(input): Json<SaveWebhook>,
 ) -> Result<Json<Webhook>, Error> {
     access.may_change(Permission::WebhooksManage).await?;
-    let mut db = access.db().await?;
-    store::one(&mut db, id).await?;
+    let mut db = access.db_to_change().await?;
+    let before = store::one(&mut db, id).await?;
     let read = check(&app, &input)?;
+    // Messages would go to somebody else from now on.
+    if read.url != before.url {
+        access.person.checked()?;
+    }
     let values = Values {
         name: &read.name,
         url: &read.url,
@@ -221,7 +225,7 @@ pub async fn new_secret(
     app.limit("webhook", &access.project.id.0.to_string(), 40, DAY)
         .await?;
     let salt = salt()?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     store::one(&mut db, id).await?;
     store::renew(&mut db, id, &salt).await?;
     access
@@ -243,7 +247,7 @@ pub async fn new_secret(
 ))]
 pub async fn delete(access: ProjectAccess, Id(id): Id<WebhookId>) -> Result<StatusCode, Error> {
     access.may_change(Permission::WebhooksManage).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     if !store::delete(&mut db, id).await? {
         return Err(Error::NotFound);
     }
@@ -276,7 +280,7 @@ pub async fn test(
     access.may_change(Permission::WebhooksManage).await?;
     app.limit("webhook-test", &access.project.id.0.to_string(), 10, MINUTE)
         .await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     if store::one(&mut db, id).await?.off.is_some() {
         return Err(is_off());
     }
@@ -323,7 +327,7 @@ pub async fn again(
     access.may_change(Permission::WebhooksManage).await?;
     app.limit("webhook-test", &access.project.id.0.to_string(), 10, MINUTE)
         .await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     match store::message(&mut db, id).await? {
         None => return Err(Error::NotFound),
         Some((_, false)) => return Err(is_off()),

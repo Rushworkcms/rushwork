@@ -73,6 +73,7 @@ pub async fn erase(db: &mut ProjectDb, rows: &[Row]) -> Result<(), Error> {
     let files: Vec<String> = rows.iter().flat_map(Row::files).collect();
     for files in files.chunks(FILES_PER_JOB) {
         let task = Task::EraseFiles {
+            project: db.project,
             files: files.to_vec(),
         };
         outbox::add_task(db, task, None).await?;

@@ -103,11 +103,11 @@ export function Activity({ events, more, older }) {
         {rows.length ? (
           <DataTable label="Security activity" columns={COLUMNS} rows={rows} />
         ) : (
-          <p className="px-4 py-6 text-muted md:px-8">There is nothing older than this.</p>
+          <p className="px-edge py-6 text-muted">There is nothing older than this.</p>
         )}
       </Section>
       {(more || older) && (
-        <nav aria-label="Pages" className="flex flex-wrap gap-3 px-4 py-5 md:px-8">
+        <nav aria-label="Pages" className="flex flex-wrap gap-3 px-edge py-5">
           {older && (
             <Button asChild>
               <Link href="/account/activity">Newest</Link>

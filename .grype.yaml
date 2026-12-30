@@ -1,0 +1,10 @@
+# Known flaws that the scan of the images leaves out. See .github/workflows/production.yml.
+# These six are inside the Caddy program itself. They can cost memory or time, or stop a request. Caddy 2.11.9 is
+# the newest version and still has them. Delete this list with the next version of Caddy.
+ignore:
+  - { vulnerability: GHSA-fpmh-frq8-7rj8, package: { type: go-module, location: /usr/bin/caddy } }
+  - { vulnerability: GO-2026-6860, package: { type: go-module, location: /usr/bin/caddy } }
+  - { vulnerability: GO-2026-7037, package: { type: go-module, location: /usr/bin/caddy } }
+  - { vulnerability: GO-2026-7038, package: { type: go-module, location: /usr/bin/caddy } }
+  - { vulnerability: GO-2026-7051, package: { type: go-module, location: /usr/bin/caddy } }
+  - { vulnerability: GO-2026-7052, package: { type: go-module, location: /usr/bin/caddy } }

@@ -1,9 +1,25 @@
 ---
 title: API keys
-description: Create, replace and revoke keys.
+description: Create, limit, replace and revoke keys.
 api: API keys
 ---
 
-The full key is in the answer of `create` and `replace`, and nowhere else. The server keeps only a fingerprint. Creating and replacing need a check of the password that is not older than 10 minutes. Revoking does not, because it must work fast.
+The full key is in the answer of `create` and `replace`, and nowhere else. The server keeps only a fingerprint. Creating, replacing and changing limits need a check of the password that is not older than 10 minutes. Revoking does not, because it must work fast.
+
+For keys of production, all four also need `keys.manage_production`.
+
+A project with as many working keys as [it may have](/docs/manage/usage) gets `409 limit_reached` for a new one. Replacing still works.
+
+`fields` names what is wrong with the limits:
+
+| Field        | Problem           | Meaning                                                          |
+| ------------ | ----------------- | ---------------------------------------------------------------- |
+| `per_minute` | `out_of_range`    | Not between 1 and the limit of the project                       |
+| `networks`   | `too_many`        | More than 20                                                     |
+| `networks`   | `invalid_network` | One of them is no address and no network                         |
+| `networks`   | `every_address`   | One of them stands for every address. Send an empty list instead |
+| `networks`   | `only_secret`     | A public key cannot have networks                                |
+
+`explorer/pass` is for the explorer in the Studio. Apps cannot use it, and the pass answers only to pages of the Studio.
 
 The fields and answers below come from the server itself. [How the API works](/docs/reference/api) explains sign-in, tokens and limits, and [Errors](/docs/reference/errors) lists the codes that every endpoint can answer.

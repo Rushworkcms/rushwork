@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
-import { answerApi, CENTERED, signInAs, watchForProblems } from "./helpers.js";
+import { answerApi, CENTERED, signInAs, test, watchForProblems } from "./helpers.js";
 
 const START = "POST /auth/passkeys/sign-in/start";
 const FINISH = "POST /auth/passkeys/sign-in";

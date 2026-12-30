@@ -11,7 +11,7 @@ use time::{OffsetDateTime, macros::format_description};
 use url::Url;
 
 const UNSIGNED: &str = "UNSIGNED-PAYLOAD";
-/// Shorter than the two minutes a worker holds a job.
+/// The lane for slow work counts with this. See `Lane::minutes`.
 const PATIENCE: Duration = Duration::from_secs(100);
 
 #[derive(Debug)]

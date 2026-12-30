@@ -10,5 +10,6 @@ pub mod delivery;
 pub mod installation;
 pub mod media;
 pub mod projects;
+pub mod usage;
 pub mod webhooks;
 pub mod websites;

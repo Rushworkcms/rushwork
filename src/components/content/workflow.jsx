@@ -2,13 +2,13 @@
 
 import { useState } from "react";
 
-import { PLACES } from "@/components/content/publish";
 import { Button } from "@/components/ui/button";
 import { Choice } from "@/components/ui/choice";
 import { Question } from "@/components/ui/question";
 import { Status } from "@/components/ui/status";
 import { TextArea } from "@/components/ui/text-area";
 import { When } from "@/components/ui/when";
+import { PLACES } from "@/lib/environments";
 import { languageName } from "@/lib/languages";
 
 const REVIEWS = {
@@ -131,6 +131,7 @@ const FAILED = {
   permission_denied: "The person who planned it may no longer publish.",
   invalid_content: "A value that is needed to publish was missing or not right.",
   main_language_first: "The main language was not published yet.",
+  types_not_released: "The environment did not have this content type.",
   environment_archived: "The environment is archived.",
   project_archived: "The project was archived.",
   project_suspended: "The project was suspended.",
@@ -151,7 +152,7 @@ export function PlanMoment({ plan }) {
   );
 }
 
-/** The plans of one entry in one language. `onCancel(plan, event)` asks first. */
+/** The plans of one entry in one language. `mayPublish(kind)` says which can be cancelled, and `onCancel(plan, event)` asks first. */
 export function PlannedList({ plans, mayPublish, onCancel }) {
   return (
     <div className="flex flex-col gap-1.5">
@@ -165,7 +166,7 @@ export function PlannedList({ plans, mayPublish, onCancel }) {
               <span className="text-sm text-muted">
                 <PlanMoment plan={plan} />
               </span>
-              {mayPublish && (
+              {mayPublish(plan.environment) && (
                 <Button
                   size="compact"
                   className="mt-1"

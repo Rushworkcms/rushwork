@@ -2,12 +2,13 @@
 
 import { Fragment, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { ListIcon, SidebarSimpleIcon, XIcon } from "@phosphor-icons/react";
 
 import { Logo } from "@/components/brand/logo";
 import { Cross } from "@/components/layout/cross";
 import { AccountMenu, AccountRows } from "@/components/studio/account-menu";
+import { EnvironmentPicker } from "@/components/studio/environment-picker";
 import { currentPage, projectNavigation, topNavigation } from "@/components/studio/navigation";
 import { ProjectPicker } from "@/components/studio/project-picker";
 import { Button } from "@/components/ui/button";
@@ -42,17 +43,46 @@ function Navigation({ groups, current, narrow = false, onChoose }) {
   );
 }
 
-/** With `project`, the navigation shows its pages, and `projects` fill the picker. */
-export function AppShell({ startNarrow, person, project, projects, children }) {
+/** The server reads this again for the next page, so nothing jumps while it loads. */
+const remember = (name, value) => {
+  document.cookie = `rushwork_${name}=${value}; path=/; max-age=31536000; samesite=lax`;
+};
+
+/** What the choice of an environment means on the pages that follow it. They are below the project. */
+const SHOWS = "Lists show only this environment.";
+const FOLLOW = {
+  websites: SHOWS,
+  api: "This page is about this environment.",
+  keys: SHOWS,
+  explorer: "Requests read this environment.",
+  webhooks: SHOWS,
+  content: "The states compare with this environment.",
+};
+
+/** With `project`, the navigation shows its pages, and `projects` fills the picker. */
+export function AppShell({ startNarrow, startLayout, person, project, projects, environment, children }) {
   const groups = project ? projectNavigation(project) : topNavigation(person);
-  const current = currentPage(groups, usePathname());
+  const path = usePathname();
+  const current = currentPage(groups, path);
+  const part = path.split("/")[3];
+  // An entry shows every environment at once. Only the list follows the choice.
+  const follows = project && Object.hasOwn(FOLLOW, part ?? "") && (part !== "content" || path === current?.href);
   const [narrow, setNarrow] = useState(startNarrow);
+  const [layout, setLayout] = useState(startLayout);
   const [menu, setMenu] = useState(false);
+  const router = useRouter();
   const menuButton = useRef(null);
 
   function toggleSidebar() {
-    document.cookie = `rushwork_sidebar=${narrow ? "wide" : "narrow"}; path=/; max-age=31536000; samesite=lax`;
+    remember("sidebar", narrow ? "wide" : "narrow");
     setNarrow(!narrow);
+  }
+
+  function chooseLayout(value) {
+    remember("layout", value);
+    setLayout(value);
+    // The server decides whether a list is read for the space beside its details.
+    router.refresh();
   }
 
   function closeWithEscape(event) {
@@ -63,6 +93,7 @@ export function AppShell({ startNarrow, person, project, projects, children }) {
 
   return (
     <div
+      data-layout={layout}
       className={cn(
         "grid min-h-dvh",
         narrow ? "md:grid-cols-[64px_minmax(0,1fr)]" : "md:grid-cols-[248px_minmax(0,1fr)]",
@@ -90,7 +121,7 @@ export function AppShell({ startNarrow, person, project, projects, children }) {
           <Navigation groups={groups} current={current} narrow={narrow} />
         </div>
         <div>
-          <AccountMenu person={person} narrow={narrow} />
+          <AccountMenu person={person} narrow={narrow} layout={layout} onLayout={chooseLayout} />
         </div>
       </aside>
 
@@ -123,10 +154,24 @@ export function AppShell({ startNarrow, person, project, projects, children }) {
             </Button>
             {project ? (
               <>
-                <ProjectPicker project={project} projects={projects} />
+                <ProjectPicker project={project} {...projects} />
                 <span aria-hidden="true" className="text-muted max-md:hidden">
                   /
                 </span>
+                {follows && (
+                  <>
+                    <EnvironmentPicker
+                      base={`/projects/${project.slug}`}
+                      environments={project.environments}
+                      chosen={environment}
+                      text={FOLLOW[part]}
+                      mayOpen={project.permissions.includes("websites.read")}
+                    />
+                    <span aria-hidden="true" className="text-muted max-md:hidden">
+                      /
+                    </span>
+                  </>
+                )}
                 <span className="px-1 max-md:hidden">{current?.name}</span>
               </>
             ) : (
@@ -150,7 +195,7 @@ export function AppShell({ startNarrow, person, project, projects, children }) {
           </div>
         </header>
 
-        <main id="content" tabIndex={-1} className="flex flex-1 flex-col outline-none">
+        <main id="content" tabIndex={-1} className="page-edge flex flex-1 flex-col outline-none">
           {children}
         </main>
       </div>

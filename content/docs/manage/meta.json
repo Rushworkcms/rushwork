@@ -1,4 +1,4 @@
 {
   "title": "Manage a project",
-  "pages": ["index", "people", "roles", "project", "activity"]
+  "pages": ["index", "people", "roles", "project", "usage", "activity"]
 }

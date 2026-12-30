@@ -5,7 +5,9 @@ import { redirect } from "next/navigation";
 
 import { Down } from "@/components/auth/down";
 import { AppShell } from "@/components/studio/app-shell";
-import { readProjects, readSession } from "@/lib/api-server";
+import { readProjectNames, readSession } from "@/lib/api-server";
+import { chosenEnvironment } from "@/lib/chosen-environment";
+import { readLayout } from "@/lib/layout";
 
 /**
  * Checks the session and draws the shell. `project` adds the pages of one project.
@@ -20,9 +22,18 @@ export async function StudioShell({ project, children }) {
   }
   if (session.person.two_step_missing) redirect("/protect-account");
   const narrow = (await cookies()).get("rushwork_sidebar")?.value === "narrow";
-  const projects = project && (await readProjects()).projects.map(({ slug, name, state }) => ({ slug, name, state }));
+  const [projects, environment] = project
+    ? await Promise.all([readProjectNames(), chosenEnvironment(project.slug)])
+    : [];
   return (
-    <AppShell startNarrow={narrow} person={session.person} project={project} projects={projects}>
+    <AppShell
+      startNarrow={narrow}
+      startLayout={await readLayout()}
+      person={session.person}
+      project={project}
+      projects={projects}
+      environment={environment}
+    >
       {children}
     </AppShell>
   );

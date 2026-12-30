@@ -9,7 +9,7 @@ You need this only when code in the browser reads content. A website that loads 
 
 1. Open **Websites** and choose **Add website**. Type only the hostname, such as `www.example.com`.
 
-2. Choose the environment that its pages may read.
+2. If you like, type a name for your own lists. Choose the environment that its pages may read.
 
 3. Rushwork shows a DNS record. Add it where you manage the DNS of the name:
 
@@ -24,6 +24,20 @@ You need this only when code in the browser reads content. A website that loads 
 4. Wait. Rushwork looks for the record on its own for 7 days, and an email tells the owners when it is there. DNS changes can take a day.
 
 Leave the record in place. Rushwork looks every day. If the record is gone for 7 days, the website loses its access, because the name may have a new owner by then.
+
+## Name it, and choose the main one
+
+Open the website. Its name helps you in your own lists, and visitors never see it. **Make it the main website** shows its address in the list of projects and on the overview. One project has one main website. Without one, Rushwork shows the first that you added to production.
+
+## Move it to another environment
+
+1. Open the website and choose **Move to another environment**.
+
+2. Choose where to. If you signed in more than 10 minutes ago, Rushwork asks for your password and a code first.
+
+From the next request, its pages get what is published there. The DNS proof stays valid. Keys do not move with the website: a public key of the old environment stops working on it at once, so create a [key](/docs/build/api-keys) for the new one first.
+
+To move a website to production or away from it, your role also needs "Do the same for keys of production".
 
 ## What a browser may do
 

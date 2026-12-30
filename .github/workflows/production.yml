@@ -1,0 +1,43 @@
+# The Docker images: builds them, starts everything like on a real server, attacks the proxy and looks for known flaws.
+name: Production
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  production:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env: { COMPOSE_FILE: docker-compose.production.yml, COMPOSE_ENV_FILES: backend/.env.production }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      # For a name that ends in .localhost, Caddy makes its own certificate and asks nobody.
+      - run: ./scripts/new-env.sh cms.localhost
+      - run: sed -i "s|^SMTP_URL=.*|SMTP_URL='smtps://mail.example.com'|; s|^MAIL_FROM=.*|MAIL_FROM='Rushwork <cms@example.com>'|" backend/.env.production
+      - run: npm run production
+      - name: The Studio and the server answer through Caddy
+        run: |
+          for path in setup api/v1/setup; do
+            curl --insecure --fail --silent --show-error --output /dev/null --retry 30 --retry-delay 2 --retry-all-errors "https://cms.localhost/$path"
+          done
+      - name: Only Caddy has open ports
+        run: test "$(docker ps --filter publish=1-65535 --format '{{.Label "com.docker.compose.service"}}')" = caddy
+      - run: docker compose cp caddy:/usr/bin/caddy "$RUNNER_TEMP/caddy"
+      - run: CADDY="$RUNNER_TEMP/caddy" npm run test:caddy
+      - name: No image has a known serious flaw that an update would fix
+        run: |
+          for image in rushwork-server rushwork-production-studio rushwork-production-caddy; do
+            docker run --rm --volume /var/run/docker.sock:/var/run/docker.sock --volume grype:/list --env GRYPE_DB_CACHE_DIR=/list \
+              --volume "$PWD/.grype.yaml:/grype.yaml:ro" "$GRYPE" "$image" --config /grype.yaml --only-fixed --fail-on high
+          done
+        env:
+          GRYPE: anchore/grype:v0.124.0@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
+      - if: failure()
+        run: docker compose logs --tail 100

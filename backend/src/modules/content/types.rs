@@ -11,9 +11,13 @@ use super::{
 };
 use crate::{
     error::Error,
-    modules::projects::{
-        access::ProjectDb,
-        ids::{FieldId, TypeId},
+    modules::{
+        auth::domain::ids::UserId,
+        projects::{
+            access::ProjectDb,
+            ids::{EnvironmentId, FieldId, ReleaseId, TypeId},
+        },
+        websites::dto::EnvironmentKind,
     },
 };
 
@@ -54,13 +58,92 @@ pub async fn schema(db: &mut ProjectDb) -> Result<Schema, Error> {
     with_fields(db, types).await
 }
 
-/// Without the number of entries, which the delivery role cannot count.
-pub async fn delivered_schema(db: &mut ProjectDb) -> Result<Schema, Error> {
+/// The types that websites of this environment get. Those of development are the newest, all others wait for a release.
+pub async fn schema_in(
+    db: &mut ProjectDb,
+    environment: EnvironmentId,
+    kind: EnvironmentKind,
+) -> Result<Schema, Error> {
+    if kind == EnvironmentKind::Development {
+        return schema(db).await;
+    }
+    released(db, environment).await
+}
+
+/// Like `schema_in`, without the number of entries, which the delivery role cannot count.
+pub async fn delivered_schema(
+    db: &mut ProjectDb,
+    environment: EnvironmentId,
+    kind: EnvironmentKind,
+) -> Result<Schema, Error> {
+    if kind != EnvironmentKind::Development {
+        return released(db, environment).await;
+    }
     let types = sqlx::query_as(
         "select id, kind, key, name, description, preview_path, needs_review, 0::bigint from content_types where project_id = $1",
     );
     let types = types.bind(db.project).fetch_all(&mut **db).await?;
     with_fields(db, types).await
+}
+
+/// The types of the last release. None before the first one.
+async fn released(db: &mut ProjectDb, environment: EnvironmentId) -> Result<Schema, Error> {
+    let types: Option<Json<Vec<ContentType>>> = sqlx::query_scalar(
+        "select types from environment_types where project_id = $1 and environment_id = $2 order by number desc limit 1",
+    )
+    .bind(db.project)
+    .bind(environment)
+    .fetch_optional(&mut **db)
+    .await?;
+    Ok(by_key(types.map(|types| types.0).unwrap_or_default()))
+}
+
+/// The types that a release brought, and those before it.
+pub async fn around(db: &mut ProjectDb, release: ReleaseId) -> Result<(Schema, Schema), Error> {
+    let types: Vec<Json<Vec<ContentType>>> = sqlx::query_scalar(
+        "select o.types from environment_types t
+         join environment_types o on o.project_id = t.project_id and o.environment_id = t.environment_id
+              and o.number in (t.number, t.number - 1)
+         where t.project_id = $1 and t.release_id = $2 order by o.number desc",
+    )
+    .bind(db.project)
+    .bind(release)
+    .fetch_all(&mut **db)
+    .await?;
+    let mut types = types.into_iter().map(|types| by_key(types.0));
+    Ok((
+        types.next().unwrap_or_default(),
+        types.next().unwrap_or_default(),
+    ))
+}
+
+pub fn by_key(types: Vec<ContentType>) -> Schema {
+    let types = types.into_iter().map(|of| (of.key.clone(), of));
+    Schema(types.collect())
+}
+
+/// Adds the next copy. The caller holds the environment, so two releases cannot take the same number.
+pub async fn release(
+    db: &mut ProjectDb,
+    environment: EnvironmentId,
+    release: ReleaseId,
+    by: UserId,
+    types: &Schema,
+) -> Result<(), Error> {
+    let types: Vec<&ContentType> = types.0.values().collect();
+    sqlx::query(
+        "insert into environment_types (project_id, environment_id, number, types, released_by, release_id)
+         select $1, $2, coalesce(max(number), 0) + 1, $3, $4, $5
+         from environment_types where project_id = $1 and environment_id = $2",
+    )
+    .bind(db.project)
+    .bind(environment)
+    .bind(Json(types))
+    .bind(by)
+    .bind(release)
+    .execute(&mut **db)
+    .await?;
+    Ok(())
 }
 
 type TypeRow = (
@@ -124,10 +207,11 @@ pub async fn add(
     key: &str,
     name: &str,
     description: &str,
+    needs_review: bool,
 ) -> Result<TypeId, Error> {
     let id = TypeId::new();
     sqlx::query(
-        "insert into content_types (project_id, id, kind, key, name, description) values ($1, $2, $3, $4, $5, $6)",
+        "insert into content_types (project_id, id, kind, key, name, description, needs_review) values ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(db.project)
     .bind(id)
@@ -135,6 +219,7 @@ pub async fn add(
     .bind(key)
     .bind(name)
     .bind(description)
+    .bind(needs_review)
     .execute(&mut **db)
     .await?;
     Ok(id)

@@ -11,7 +11,8 @@
 		max_header_size 16KB
 		timeouts {
 			read_header 10s
-			read_body 30s
+			# For a whole body, on every route. The routes below ask for a speed, so nobody holds a connection for that long.
+			read_body 1h
 			idle 2m
 		}
 	}
@@ -35,11 +36,15 @@ https://{$RUSHWORK_DOMAIN} {
 	# Content documents are the only large requests. Rust has the exact limits.
 	@documents path /api/v1/projects/*/entries /api/v1/projects/*/entries/*/document
 	@others not path /api/v1/projects/*/entries /api/v1/projects/*/entries/*/document
+	# 10 seconds, and one more for every 20,000 bytes that arrived.
+	timeouts {
+		read_timeout 10s 20000
+	}
 	request_body @documents {
-		max_size 520KB
+		max_size 520KiB
 	}
 	request_body @others {
-		max_size 72KB
+		max_size 72KiB
 	}
 
 	# Caddy must close an unused connection first. Otherwise a request can meet one that the server is just closing.
@@ -84,7 +89,9 @@ https://{$MEDIA_DOMAIN} {
 	handle @upload {
 		request_body {
 			max_size 5GB
-			read_timeout 1h
+		}
+		timeouts {
+			read_timeout 30s 1024
 		}
 		reverse_proxy storage:8333
 	}

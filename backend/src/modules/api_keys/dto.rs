@@ -57,6 +57,9 @@ impl OldKeyWorks {
     }
 }
 
+/// What a key gets when nobody chooses, or less if the project may not send that many.
+pub const PER_MINUTE: i32 = 600;
+
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateKey {
@@ -67,6 +70,25 @@ pub struct CreateKey {
     /// Read drafts too. Only for secret keys.
     pub drafts: bool,
     pub lifetime: Lifetime,
+    /// How many requests it may send in a minute, up to the limit of the project. Without it, 600.
+    #[schema(minimum = 1, example = 600)]
+    pub per_minute: Option<i32>,
+    /// At most 20 addresses or networks from which it works. Empty means every address. Only for secret keys.
+    #[serde(default)]
+    #[schema(example = json!(["203.0.113.0/24"]))]
+    pub networks: Vec<String>,
+}
+
+/// Both together. They count from the next request.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeKey {
+    /// Up to the limit of the project.
+    #[schema(minimum = 1, example = 600)]
+    pub per_minute: i32,
+    /// At most 20 addresses or networks. Empty means every address. Only for secret keys.
+    #[schema(example = json!(["203.0.113.0/24"]))]
+    pub networks: Vec<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -85,6 +107,11 @@ pub struct Key {
     #[schema(example = "rw_sec_EXAMPLE1...")]
     pub shown: String,
     pub drafts: bool,
+    /// How many requests it may send in a minute.
+    pub per_minute: i32,
+    /// Where it works from. Empty means every address.
+    #[schema(example = json!(["203.0.113.0/24"]))]
+    pub networks: Vec<String>,
     pub created_by: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]

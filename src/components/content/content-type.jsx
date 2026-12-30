@@ -85,7 +85,10 @@ export function ContentType({ project, base, type, types }) {
           </>
         }
       />
-      <SettingsGroup title="Fields" description="Editors see them in this order.">
+      <SettingsGroup
+        title="Fields"
+        description="Editors see them in this order. A change reaches staging and production only with a release."
+      >
         <div>
           {shown.length > 0 ? (
             <OrderedRows
@@ -139,7 +142,7 @@ export function ContentType({ project, base, type, types }) {
                     <div className="border-t py-4">
                       <Question
                         title={`Retire ${field.name}?`}
-                        text="Editors and websites stop seeing it. What was written there is kept, and you can bring it back."
+                        text="Editors stop seeing it at once, and so do websites of development. Staging and production keep it until the next release. What was written there is kept, and you can bring it back."
                         yes="Retire field"
                         working="Retiring..."
                         onNo={close}
@@ -180,7 +183,10 @@ export function ContentType({ project, base, type, types }) {
         </div>
       </SettingsGroup>
       {retired.length > 0 && (
-        <SettingsGroup title="Retired fields" description="Hidden from editors and websites. Their values are kept.">
+        <SettingsGroup
+          title="Retired fields"
+          description="Hidden from editors. Staging and production stop getting them with a release. Their values are kept."
+        >
           {retired.map((field) => (
             <SettingsItem
               key={field.id}

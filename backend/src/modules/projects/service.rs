@@ -56,7 +56,7 @@ fn slug(name: &str) -> Result<String, Error> {
     Ok(format!("{slug}-{end}"))
 }
 
-/// The project with its roles, its first owner and both environments. All of it, or nothing.
+/// The project with its roles, its first owner, its environments and its first website. All of it, or nothing.
 pub async fn create(
     app: &App,
     client: &Client,
@@ -69,14 +69,27 @@ pub async fn create(
         None | Some("") => Some(None),
         Some(text) => form.read("website", websites::host::parse(text)).map(Some),
     };
-    let (Some(name), Some(host)) = (name, host) else {
+    let description = form.read(
+        "description",
+        content::handlers::sentence(&input.description),
+    );
+    let origin = input.preview_origin.as_deref().map(str::trim);
+    let origin = match origin.map(|origin| origin.trim_end_matches('/')) {
+        None | Some("") => Ok(None),
+        Some(origin) if websites::host::is_localhost(origin) => Ok(Some(origin)),
+        Some(_) => Err("not_localhost"),
+    };
+    let origin = form.read("preview_origin", origin);
+    let (Some(name), Some(host), Some(description), Some(origin)) =
+        (name, host, description, origin)
+    else {
         return Err(form.refuse());
     };
 
     let mut db = ProjectDb::open(&app.database, ProjectId::new()).await?;
     let mut address = slug(&name)?;
     for _ in 0..5 {
-        if store::create(&mut db, &address, &name).await? {
+        if store::create(&mut db, &address, &name, &description).await? {
             break;
         }
         address = slug(&name)?;
@@ -84,9 +97,10 @@ pub async fn create(
     let owner = collaboration::store::add_starting_roles(&mut db).await?;
     collaboration::store::add_member(&mut db, user, owner).await?;
     content::types::add_starting_language(&mut db).await?;
-    let production = websites::store::add_starting_environments(&mut db).await?;
+    let production =
+        websites::store::add_starting_environments(&mut db, input.staging, origin).await?;
     if let Some(host) = host {
-        let website = websites::store::add(&mut db, production, &host).await?;
+        let website = websites::store::add(&mut db, production, &host, "").await?;
         let website = website.ok_or(Error::Internal)?;
         let project = db.project;
         outbox::add_task(&mut db, Task::CheckWebsite { project, website }, None).await?;

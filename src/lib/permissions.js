@@ -13,10 +13,11 @@ export const PERMISSION_GROUPS = [
     text: "Who can read content from outside.",
     items: [
       ["websites.read", "See websites"],
-      ["websites.manage", "Add, check and remove websites"],
+      ["websites.manage", "Add, check, move and remove websites"],
       ["environments.manage", "Add and archive environments"],
       ["keys.read", "See API keys, never the key itself"],
-      ["keys.manage", "Create, replace and revoke API keys"],
+      ["keys.manage", "Create, limit, replace and revoke API keys"],
+      ["keys.manage_production", "Do the same for keys of production"],
       ["webhooks.manage", "Add, change and delete webhooks"],
       ["apps.manage", "Add, change and remove apps, with at most the own permissions"],
     ],
@@ -41,6 +42,7 @@ export const PERMISSION_GROUPS = [
       ["content.update", "Change content"],
       ["content.review", "Approve content in review"],
       ["content.publish", "Publish and unpublish content"],
+      ["content.publish_production", "Do the same in production"],
       ["content.delete", "Delete content"],
     ],
   },
@@ -53,3 +55,32 @@ export const PERMISSION_GROUPS = [
     ],
   },
 ];
+
+const may = (project, permission) => project.state === "active" && project.permissions.includes(permission);
+
+// Production asks for a second right. The server decides. This only leaves out what it would refuse.
+export const mayPublishTo = (project, kind) =>
+  may(project, "content.publish") && (kind !== "production" || may(project, "content.publish_production"));
+/** What may move there with a release. Development has no types of its own. */
+export function mayRelease(project, kind) {
+  const publishes = mayPublishTo(project, kind);
+  const reads = may(project, "content.read");
+  return {
+    entries: reads && publishes,
+    types: reads && kind !== "development" && may(project, "types.manage") && (kind !== "production" || publishes),
+  };
+}
+/** Whether there is any place that this person may release to. */
+export const mayReleaseAnywhere = (project) =>
+  project.environments.some(({ kind, archived_at }) => {
+    const { entries, types } = mayRelease(project, kind);
+    return !archived_at && (entries || types);
+  });
+export const mayManageKeysOf = (project, kind) =>
+  may(project, "keys.manage") && (kind !== "production" || may(project, "keys.manage_production"));
+
+/** Rights that count only together with another one. */
+export const NEEDS = {
+  "keys.manage_production": "keys.manage",
+  "content.publish_production": "content.publish",
+};

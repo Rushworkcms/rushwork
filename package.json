@@ -10,6 +10,7 @@
   "scripts": {
     "services": "docker compose --env-file backend/.env up --detach --wait",
     "production": "docker compose --env-file backend/.env.production --file docker-compose.production.yml up --detach --build",
+    "production:images": "docker compose --env-file backend/.env.production --file docker-compose.production.yml --file docker-compose.images.yml up --detach",
     "api": "cd backend && cargo run -- serve",
     "worker": "cd backend && cargo run -- worker",
     "migrate": "cd backend && cargo run -- migrate",

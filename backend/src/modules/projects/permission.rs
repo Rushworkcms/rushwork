@@ -49,6 +49,7 @@ permissions! {
     EnvironmentsManage = "environments.manage",
     KeysRead = "keys.read",
     KeysManage = "keys.manage",
+    KeysManageProduction = "keys.manage_production",
     WebhooksManage = "webhooks.manage",
     AppsManage = "apps.manage",
     TypesManage = "types.manage",
@@ -57,6 +58,7 @@ permissions! {
     ContentUpdate = "content.update",
     ContentReview = "content.review",
     ContentPublish = "content.publish",
+    ContentPublishProduction = "content.publish_production",
     ContentDelete = "content.delete",
     MediaUpload = "media.upload",
     MediaDelete = "media.delete",
@@ -74,6 +76,7 @@ impl Permission {
     }
 
     /// What an app can get. Letting people in, keys, settings and reviews stay with people.
+    /// Where it may publish is a list of environments of its own, so the right for production is missing here.
     pub const fn fits_an_app(self) -> bool {
         matches!(
             self,
@@ -123,6 +126,7 @@ pub const STARTING_ROLES: &[StartingRole] = &[
             EnvironmentsManage,
             KeysRead,
             KeysManage,
+            KeysManageProduction,
             WebhooksManage,
             AppsManage,
             TypesManage,
@@ -141,6 +145,7 @@ pub const STARTING_ROLES: &[StartingRole] = &[
             ContentUpdate,
             ContentReview,
             ContentPublish,
+            ContentPublishProduction,
             MediaUpload,
         ],
     },
@@ -164,7 +169,7 @@ mod tests {
             assert_eq!(serde_json::json!(permission), word);
             assert!(
                 word.chars()
-                    .all(|letter| letter.is_ascii_lowercase() || letter == '.')
+                    .all(|letter| letter.is_ascii_lowercase() || "._".contains(letter))
             );
         }
         assert_eq!(Permission::parse("project.own"), None);

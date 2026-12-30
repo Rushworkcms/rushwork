@@ -27,10 +27,11 @@ use crate::{
         apps::handlers as apps,
         auth::handlers::{self as auth, connected, devices, passkeys, two_step},
         collaboration::handlers as people,
-        content::{handlers as content, publish, workflow},
+        content::{handlers as content, publish, releases::handlers as releases, workflow},
         delivery, installation,
         media::handlers as media,
         projects::handlers as projects,
+        usage::handlers as usage,
         webhooks::handlers as webhooks,
         websites::handlers as websites,
     },
@@ -58,14 +59,24 @@ pub fn router(app: App) -> Router {
             "/installation/projects/{project}/open",
             post(projects::open),
         )
+        .route(
+            "/installation/projects/{project}/limits",
+            get(usage::limits).patch(usage::change_limits),
+        )
         .route("/projects", get(projects::list).post(projects::create))
+        .route("/projects/names", get(projects::names))
         .route(
             "/projects/{project}",
             get(projects::read)
-                .patch(projects::rename)
+                .patch(projects::change)
                 .delete(projects::delete),
         )
         .route("/projects/{project}/overview", get(projects::overview))
+        .route(
+            "/projects/{project}/settings",
+            get(projects::settings).patch(projects::change_settings),
+        )
+        .route("/projects/{project}/usage", get(usage::read))
         .route("/projects/{project}/activity", get(projects::activity))
         .route("/projects/{project}/archive", post(projects::archive))
         .route("/projects/{project}/reopen", post(projects::reopen))
@@ -106,7 +117,7 @@ pub fn router(app: App) -> Router {
         )
         .route(
             "/projects/{project}/environments/{environment_id}",
-            patch(websites::change_environment),
+            get(websites::environment).patch(websites::change_environment),
         )
         .route(
             "/projects/{project}/environments/{environment_id}/archive",
@@ -122,7 +133,9 @@ pub fn router(app: App) -> Router {
         )
         .route(
             "/projects/{project}/websites/{website_id}",
-            get(websites::read).delete(websites::remove),
+            get(websites::read)
+                .patch(websites::change)
+                .delete(websites::remove),
         )
         .route(
             "/projects/{project}/websites/{website_id}/check",
@@ -140,7 +153,14 @@ pub fn router(app: App) -> Router {
             "/projects/{project}/keys",
             get(keys::list).post(keys::create),
         )
-        .route("/projects/{project}/keys/{key_id}", get(keys::read))
+        .route(
+            "/projects/{project}/keys/{key_id}",
+            get(keys::read).patch(keys::change),
+        )
+        .route(
+            "/projects/{project}/explorer/pass",
+            post(delivery::explorer::pass),
+        )
         .route(
             "/projects/{project}/keys/{key_id}/replace",
             post(keys::replace),
@@ -268,6 +288,19 @@ pub fn router(app: App) -> Router {
             "/projects/{project}/webhook-messages/{message_id}/again",
             post(webhooks::again),
         )
+        .route(
+            "/projects/{project}/environments/{environment_id}/promotions",
+            get(releases::compare).post(releases::start),
+        )
+        .route(
+            "/projects/{project}/environments/{environment_id}/promotions/check",
+            post(releases::check),
+        )
+        .route("/projects/{project}/releases", get(releases::list))
+        .route(
+            "/projects/{project}/releases/{release_id}",
+            get(releases::read),
+        )
         .route("/projects/{project}/apps", get(apps::list).post(apps::add))
         .route(
             "/projects/{project}/apps/{app_id}",
@@ -375,9 +408,11 @@ pub fn router(app: App) -> Router {
     let delivery = Router::new()
         .route("/key", get(delivery::handlers::key))
         .route("/languages", get(delivery::handlers::languages))
+        .route("/site", get(delivery::handlers::site))
         .route("/content/{type}", get(delivery::handlers::list))
         .route("/content/{type}/{entry}", get(delivery::handlers::read))
         .route("/single/{type}", get(delivery::handlers::single))
+        .route("/media/{id}", get(delivery::handlers::media))
         .layer(from_fn(delivery::access::cors));
 
     with_layers(
@@ -421,6 +456,8 @@ pub fn with_layers(routes: Router) -> Router {
         projects::all,
         projects::suspend,
         projects::open,
+        usage::limits,
+        usage::change_limits,
         auth::setup_state,
         auth::setup,
         auth::csrf_token,
@@ -463,11 +500,15 @@ pub fn with_layers(routes: Router) -> Router {
         devices::security,
         devices::activity,
         projects::list,
+        projects::names,
         projects::create,
         projects::read,
-        projects::rename,
+        projects::change,
+        projects::settings,
+        projects::change_settings,
         projects::delete,
         projects::overview,
+        usage::read,
         projects::activity,
         projects::archive,
         projects::reopen,
@@ -488,6 +529,7 @@ pub fn with_layers(routes: Router) -> Router {
         people::accept,
         people::decline,
         websites::environments,
+        websites::environment,
         websites::add_environment,
         websites::change_environment,
         websites::archive_environment,
@@ -495,6 +537,7 @@ pub fn with_layers(routes: Router) -> Router {
         websites::list,
         websites::add,
         websites::read,
+        websites::change,
         websites::remove,
         websites::check,
         websites::check_connection,
@@ -502,6 +545,7 @@ pub fn with_layers(routes: Router) -> Router {
         keys::list,
         keys::create,
         keys::read,
+        keys::change,
         keys::replace,
         keys::revoke,
         content::list_languages,
@@ -533,6 +577,11 @@ pub fn with_layers(routes: Router) -> Router {
         workflow::make_plan,
         workflow::list_plans,
         workflow::cancel_plan,
+        releases::compare,
+        releases::check,
+        releases::start,
+        releases::list,
+        releases::read,
         webhooks::list,
         webhooks::add,
         webhooks::read,
@@ -556,9 +605,12 @@ pub fn with_layers(routes: Router) -> Router {
         media::delete,
         delivery::handlers::key,
         delivery::handlers::languages,
+        delivery::handlers::site,
         delivery::handlers::list,
         delivery::handlers::read,
         delivery::handlers::single,
+        delivery::handlers::media,
+        delivery::explorer::pass,
     ),
     components(schemas(ErrorBody)),
     modifiers(&KeyScheme)

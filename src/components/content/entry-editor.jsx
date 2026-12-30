@@ -7,10 +7,10 @@ import { Editing, Fields } from "@/components/content/fields";
 import {
   at,
   LiveList,
-  missingNews,
+  NotReleased,
   OfflineQuestion,
-  PLACES,
   PublishQuestion,
+  publishedNews,
   timeProblem,
 } from "@/components/content/publish";
 import { entryTitle } from "@/components/content/reference";
@@ -25,7 +25,9 @@ import { TextLink } from "@/components/ui/text-link";
 import { Day, When } from "@/components/ui/when";
 import { get, send } from "@/lib/api-client";
 import { readAt, trail, writeAt } from "@/lib/document";
+import { PLACES } from "@/lib/environments";
 import { languageName } from "@/lib/languages";
+import { mayPublishTo } from "@/lib/permissions";
 import { leaveNews } from "@/lib/news";
 import { generalProblem } from "@/lib/problems";
 import { useQuestions } from "@/lib/questions";
@@ -173,9 +175,13 @@ export function EntryEditor(props) {
           goTo(error.problems[0].path);
           return " ";
         }
+        if (error.code === "types_not_released") {
+          return <NotReleased base={base} project={project} type={type} kind={environment} />;
+        }
         return SAID.includes(error.code) ? error.message : timeProblem(error);
       },
-      done: (data) => (at ? "It is planned. You can cancel it until then." : missingNews(number, data.missing)),
+      done: (data) =>
+        at ? "It is planned. You can cancel it until then." : publishedNews(number, PLACES[environment], data),
     });
     return wrong === " " ? undefined : wrong;
   }
@@ -212,9 +218,11 @@ export function EntryEditor(props) {
   const holder = place.length ? readAt(document, place) : document;
   const here = `${base}/content/${entry?.id}`;
   const live = entry?.live.find(at("production", language));
-  const mayPublish = !deleted && number > 0 && may("content.publish");
-  const unpublished = mayPublish && live?.number !== number;
-  const shows = !deleted && type.preview_path && environments.some((place) => place.preview_origin);
+  const mayPublishHere = (kind) => mayPublishTo(project, kind);
+  const places = environments.filter(({ kind }) => mayPublishHere(kind));
+  const mayPublish = !deleted && number > 0 && places.length > 0;
+  const unpublished = mayPublish && (live?.number !== number || live.left_out);
+  const shows = !deleted && type.preview_path && environments.some((place) => place.preview_works);
   const offline = asking?.startsWith?.("offline ") && asking.slice(8);
   const cancelled = asking?.startsWith?.("plan ") && entry.planned.find(({ id }) => id === asking.slice(5));
   const others = entry?.live.filter((live) => live.environment === offline && live.language !== language).length > 0;
@@ -231,7 +239,7 @@ export function EntryEditor(props) {
     (review ? review.state !== "approved" : Boolean(type.needs_review));
   // The step that comes next stands at the top. The others stand beside what they belong to.
   const next = waits && mayReview && review?.state === "asked" ? "review" : waits && mayAsk ? "ask review" : null;
-  const elsewhere = environments.some(({ kind }) => kind !== "production");
+  const elsewhere = places.some(({ kind }) => kind !== "production");
   function askAtTop(id, event) {
     ask(id, event);
     window.scrollTo({ top: 0 });
@@ -239,6 +247,7 @@ export function EntryEditor(props) {
 
   return (
     <div
+      className="page-full"
       onKeyDown={(event) => {
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
           event.preventDefault();
@@ -247,7 +256,7 @@ export function EntryEditor(props) {
       }}
     >
       <News news={news} />
-      <div className="sticky top-0 z-10 flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b bg-background px-4 py-2 md:px-8">
+      <div className="sticky top-0 z-10 flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b bg-background px-edge py-2">
         <TextLink href={`${base}/content?type=${type.key}`} className="text-sm">
           All of type {type.name}
         </TextLink>
@@ -295,7 +304,7 @@ export function EntryEditor(props) {
       </div>
 
       {leaving && (
-        <div className="border-b px-4 py-4 md:px-8">
+        <div className="border-b px-edge py-4">
           <Question
             title="Leave without saving?"
             text="What you changed since the last save is lost."
@@ -312,12 +321,12 @@ export function EntryEditor(props) {
         </div>
       )}
       {asking === "publish" && !unsaved && (
-        <div className="border-b px-4 py-4 md:px-8">
+        <div className="border-b px-edge py-4">
           <PublishQuestion
             number={number}
             language={language}
             several={languages.length > 1}
-            environments={environments}
+            environments={places}
             waits={waits}
             onPublish={publish}
             onNo={close}
@@ -325,7 +334,7 @@ export function EntryEditor(props) {
         </div>
       )}
       {asking === "ask review" && mayAsk && (
-        <div className="border-b px-4 py-4 md:px-8">
+        <div className="border-b px-edge py-4">
           <AskReviewQuestion
             number={number}
             language={language}
@@ -336,7 +345,7 @@ export function EntryEditor(props) {
         </div>
       )}
       {asking === "review" && mayReview && (
-        <div className="border-b px-4 py-4 md:px-8">
+        <div className="border-b px-edge py-4">
           <ReviewQuestion
             number={number}
             language={language}
@@ -354,7 +363,7 @@ export function EntryEditor(props) {
         </div>
       )}
       {cancelled && (
-        <div className="border-b px-4 py-4 md:px-8">
+        <div className="border-b px-edge py-4">
           <Question
             title={cancelled.failed ? "Remove this plan from the list?" : "Cancel this plan?"}
             text={`${planWords(cancelled)}, ${PLACES[cancelled.environment].toLowerCase()}. The entry stays as it is.`}
@@ -367,7 +376,7 @@ export function EntryEditor(props) {
         </div>
       )}
       {offline && (
-        <div className="border-b px-4 py-4 md:px-8">
+        <div className="border-b px-edge py-4">
           <OfflineQuestion
             place={offline}
             text={
@@ -381,7 +390,7 @@ export function EntryEditor(props) {
         </div>
       )}
       {newer && (
-        <div className="border-b px-4 py-4 md:px-8">
+        <div className="border-b px-edge py-4">
           <Question
             title="Someone saved a newer version while you were writing"
             text={
@@ -403,7 +412,7 @@ export function EntryEditor(props) {
         </div>
       )}
       {(problem || problems.length > 0) && (
-        <div className="border-b px-4 py-4 md:px-8">
+        <div className="border-b px-edge py-4">
           <Note role="alert" tone="danger">
             {problem ?? `Nothing was ${refused}. These values need fixing:`}
           </Note>
@@ -426,7 +435,7 @@ export function EntryEditor(props) {
         </div>
       )}
       {deleted && (
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b px-4 py-4 md:px-8">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b px-edge py-4">
           <Note tone="archived">
             This entry is deleted. It is erased for good on <Day at={entry.erase_at} />.
           </Note>
@@ -446,7 +455,7 @@ export function EntryEditor(props) {
       )}
 
       <div className="grid lg:grid-cols-[minmax(0,1fr)_300px]">
-        <div ref={column} tabIndex={-1} className="min-w-0 px-4 pt-6 pb-10 outline-none md:px-8">
+        <div ref={column} tabIndex={-1} className="min-w-0 px-edge pt-6 pb-10 outline-none">
           <div className="flex max-w-[760px] flex-col gap-7">
             <div className="flex flex-col gap-1.5">
               {place.length > 0 && (
@@ -525,7 +534,7 @@ export function EntryEditor(props) {
 
         <aside
           aria-label="About this entry"
-          className="flex flex-col gap-7 border-t px-4 pt-6 pb-10 md:px-8 lg:border-t-0 lg:border-l lg:px-6"
+          className="flex flex-col gap-7 border-t px-edge pt-6 pb-10 lg:border-t-0 lg:border-l lg:px-6"
         >
           <Facts
             narrow
@@ -570,14 +579,14 @@ export function EntryEditor(props) {
               language={language}
               number={number}
               environments={environments}
-              mayPublish={may("content.publish")}
+              mayPublish={mayPublishHere}
               onOffline={(kind, event) => askAtTop(`offline ${kind}`, event)}
             />
           )}
           {planned.length > 0 && (
             <PlannedList
               plans={planned}
-              mayPublish={may("content.publish")}
+              mayPublish={mayPublishHere}
               onCancel={(plan, event) => askAtTop(`plan ${plan.id}`, event)}
             />
           )}

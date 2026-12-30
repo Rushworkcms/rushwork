@@ -72,7 +72,7 @@ export function Versions({ project, base, entry, type, types, language, versions
     !isNewest && !entry.deleted_at && project.state === "active" && project.permissions.includes("content.update");
 
   return (
-    <>
+    <div className="page-full">
       <News news={news} />
       <BackLink href={`${here}?language=${language}`}>Back to {entryTitle(entry)}</BackLink>
       <PageHeader
@@ -89,7 +89,7 @@ export function Versions({ project, base, entry, type, types, language, versions
                     href={to(number)}
                     scroll={false}
                     aria-current={number === chosen.number ? "page" : undefined}
-                    className="block px-4 py-2.5 hover:bg-subtle focus-visible:-outline-offset-2 aria-[current=page]:bg-subtle md:px-8"
+                    className="block px-edge py-2.5 hover:bg-subtle focus-visible:-outline-offset-2 aria-[current=page]:bg-subtle"
                   >
                     <span className="font-medium">
                       Version {number}
@@ -104,14 +104,14 @@ export function Versions({ project, base, entry, type, types, language, versions
               ))}
             </ol>
             {more && (
-              <p className="px-4 py-3 md:px-8">
+              <p className="px-edge py-3">
                 <Button asChild size="compact">
                   <Link href={`${to(chosen.number)}&before=${versions.at(-1).number}`}>Older versions</Link>
                 </Button>
               </p>
             )}
           </nav>
-          <div className="flex min-w-0 flex-col gap-6 px-4 py-6 md:px-8">
+          <div className="flex min-w-0 flex-col gap-6 px-edge py-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <h2 className="text-lg font-medium">
                 {isNewest ? `Version ${chosen.number} is the newest` : `Version ${chosen.number} and the newest one`}
@@ -177,6 +177,6 @@ export function Versions({ project, base, entry, type, types, language, versions
           </div>
         </div>
       </Section>
-    </>
+    </div>
   );
 }

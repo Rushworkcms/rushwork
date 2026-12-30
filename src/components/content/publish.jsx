@@ -9,14 +9,15 @@ import { MomentField } from "@/components/ui/moment-field";
 import { Question } from "@/components/ui/question";
 import { Select } from "@/components/ui/select";
 import { Status } from "@/components/ui/status";
+import { TextLink } from "@/components/ui/text-link";
 import { When } from "@/components/ui/when";
+import { PLACES } from "@/lib/environments";
 import { languageName } from "@/lib/languages";
-
-export const PLACES = { production: "Production", staging: "Staging", development: "Development" };
+import { mayRelease } from "@/lib/permissions";
 
 const STATES = { draft: ["muted", "Draft"], changed: ["wait", "Live, with changes"], live: ["success", "Live"] };
 
-/** How an entry compares with production. */
+/** How an entry compares with one environment, normally production. */
 export function EntryState({ state }) {
   const [tone, words] = STATES[state];
   return <Status tone={tone}>{words}</Status>;
@@ -53,10 +54,10 @@ function PlanTime({ value, onChange }) {
   );
 }
 
-/** `onPublish(place, at)` returns the text of a problem that belongs here. `at` is empty for now. */
+/** `environments` are those where this person may publish. `onPublish(place, at)` returns the text of a problem that belongs here. `at` is empty for now. */
 export function PublishQuestion({ number, language, several, environments, waits, onPublish, onNo }) {
   const [place, setPlace] = useState(
-    waits ? environments.find(({ kind }) => kind !== "production").kind : "production",
+    (waits ? environments.find(({ kind }) => kind !== "production") : environments[0]).kind,
   );
   const [at, setAt] = useState(null);
   const later = at !== null;
@@ -121,7 +122,7 @@ const TIMES = {
 /** The words for a time that the server refused. */
 export const timeProblem = (error) => TIMES[error.fields?.at];
 
-/** What each environment shows of this entry in this language. */
+/** What each environment shows of this entry in this language. `mayPublish(kind)` says where it can be taken offline. */
 export function LiveList({ entry, language, number, environments, mayPublish, onOffline }) {
   const shown = environments.filter(({ kind }) => kind === "production" || entry.live.some(at(kind, language)));
   return (
@@ -144,9 +145,10 @@ export function LiveList({ entry, language, number, environments, mayPublish, on
                 <span className="text-sm text-muted">
                   Published <When inside at={live.published_at} />
                   {live.published_by && ` by ${live.published_by}`}
+                  {live.left_out && ". Without fields that were not released there. Publish it again to add them"}
                 </span>
               )}
-              {live && mayPublish && (
+              {live && mayPublish(kind) && (
                 <Button
                   size="compact"
                   className="mt-1"
@@ -166,15 +168,39 @@ export function LiveList({ entry, language, number, environments, mayPublish, on
 
 export const at = (kind, language) => (live) => live.environment === kind && live.language === language;
 
-/** After publishing something that points to entries nobody can see. */
-export function missingNews(number, missing) {
+/** Why an environment cannot take an entry before its type is released there, and the way to do that. */
+export function NotReleased({ base, project, type, kind }) {
+  const place = PLACES[kind].toLowerCase();
+  return (
+    <>
+      {PLACES[kind]} does not have the content type {type.name} yet. It gets it with a release.{" "}
+      {mayRelease(project, kind).types ? (
+        <TextLink href={`${base}/releases/new?from=development&to=${kind}`}>Release it to {place}</TextLink>
+      ) : (
+        "Ask someone who may change content types to do that."
+      )}
+    </>
+  );
+}
+
+const names = (all) => `${all.slice(0, 3).join(", ")}${all.length > 3 ? ` and ${all.length - 3} more` : ""}`;
+
+/** After publishing: what the environment did not take, and entries that it points to and nobody can see. */
+export function publishedNews(number, place, { missing, left_out = [] }) {
   const text = `Version ${number} is published.`;
-  if (!missing.length) return text;
-  const names = missing.slice(0, 3).map(entryTitle).join(", ");
-  const others = missing.length > 3 ? ` and ${missing.length - 3} more` : "";
-  const one = missing.length === 1;
-  return {
-    tone: "warning",
-    text: `${text} It points to ${names}${others}, and ${one ? "that entry is" : "those entries are"} not published yet. Websites leave ${one ? "it" : "them"} out until then.`,
-  };
+  if (!missing.length && !left_out.length) return text;
+  const parts = [text];
+  if (left_out.length) {
+    const one = left_out.length === 1;
+    parts.push(
+      `${place} does not have ${one ? "the field" : "the fields"} ${names(left_out)} yet, so ${one ? "it was" : "they were"} left out. Release the content type, then publish this version again.`,
+    );
+  }
+  if (missing.length) {
+    const one = missing.length === 1;
+    parts.push(
+      `It points to ${names(missing.map(entryTitle))}, and ${one ? "that entry is" : "those entries are"} not published yet. Websites leave ${one ? "it" : "them"} out until then.`,
+    );
+  }
+  return { tone: "warning", text: parts.join(" ") };
 }

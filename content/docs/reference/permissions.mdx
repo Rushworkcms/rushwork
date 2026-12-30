@@ -15,6 +15,9 @@ Owners hold all of them, and they alone can archive, delete and restore a projec
 - A change counts with the next click of each person. Nobody has to sign in again.
 - Owners need [two-step codes](/docs/account/two-step-codes). So does everyone whose role includes `project.settings.update`, `members.invite`, `members.remove` or `roles.manage`. The project stays closed to them until they turn them on.
 - An [app](/docs/build/apps) can hold only the permissions about content, types and files, and never more than the person who gives them has.
+- `content.publish_production` and `keys.manage_production` count only together with `content.publish` and `keys.manage`. Moving a website to production or away from it needs `websites.manage` and both rights about keys.
+- A [release](/docs/build/releases) of types needs `types.manage`, and one of entries `content.publish`, both together with `content.read`. To production, each needs `content.publish` and `content.publish_production` as well.
+- For an app, a list of [environments](/docs/build/apps) takes the place of `content.publish_production`.
 - The last owner of a project cannot leave.
 
 ## Which ones belong together
@@ -25,7 +28,8 @@ Some permissions are of little use alone:
 | ----------------------- | -------------------------------------------------------------------------------------------------------------- |
 | Read everything         | `project.read`, `content.read`                                                                                 |
 | Write drafts            | The two above, `content.create`, `content.update`, `media.upload`                                              |
-| Put them online         | The same, and `content.publish`                                                                                |
+| Publish to staging      | The same, and `content.publish`                                                                                |
+| Put them online         | The same, `content.publish` and `content.publish_production`                                                   |
 | Approve texts of others | `project.read`, `content.read`, `content.review`                                                               |
 | Build the website       | `project.read`, `content.read`, `types.manage`, `websites.read`, `websites.manage`, `keys.read`, `keys.manage` |
 | Manage the team         | `project.read`, `members.read`, `members.invite`, `members.remove`, `roles.manage`                             |

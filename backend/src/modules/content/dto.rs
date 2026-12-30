@@ -25,7 +25,7 @@ pub enum TypeKind {
     Component,
 }
 
-#[derive(Clone, Serialize, ToSchema)]
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct Field {
     pub id: FieldId,
     /// The name in the API. It never changes.
@@ -47,7 +47,7 @@ pub struct Field {
     pub retired_at: Option<OffsetDateTime>,
 }
 
-#[derive(Clone, Serialize, ToSchema)]
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct ContentType {
     pub id: TypeId,
     pub kind: TypeKind,
@@ -65,7 +65,15 @@ pub struct ContentType {
     /// In the order that editors see.
     pub fields: Vec<Field>,
     /// How many entries it has, without deleted ones.
+    #[serde(default)]
     pub entries: i64,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+pub struct TypesQuery {
+    /// The types as websites of this environment get them. Without it, the newest ones, which you can change.
+    pub environment: Option<EnvironmentKind>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -164,7 +172,7 @@ pub struct AddLanguage {
     pub main: bool,
 }
 
-/// Compared with production, in all languages together.
+/// In all languages together. Compared with production, or with the environment that a list was asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
@@ -185,6 +193,8 @@ pub struct Live {
     pub language: String,
     /// The version it was made from.
     pub number: i32,
+    /// A field of it was not released there. Publish it again after the release, and websites get that field too.
+    pub left_out: bool,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub published_at: OffsetDateTime,
@@ -238,6 +248,9 @@ pub struct EntriesQuery {
     pub ids: Option<String>,
     #[serde(default)]
     pub state: Option<EntryState>,
+    /// What `state` compares with. Production when it is missing. Staging and development also show what production shows.
+    #[serde(default)]
+    pub environment: Option<EnvironmentKind>,
     /// Only those that wait for a review.
     #[serde(default)]
     pub review_asked: bool,
@@ -292,6 +305,9 @@ pub struct Published {
     pub entry: Entry,
     /// Entries that it points to and that are not live there. Websites get it without them.
     pub missing: Vec<EntryRow>,
+    /// Names of fields that are filled in and not released to this environment. Websites get it without them.
+    #[schema(example = json!(["Summary"]))]
+    pub left_out: Vec<String>,
 }
 
 #[derive(Deserialize, ToSchema)]

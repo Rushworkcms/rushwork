@@ -4,7 +4,7 @@ description: What your websites read, with an API key.
 api: Delivery
 ---
 
-[Fetch content](/docs/build/fetch-content) has examples for a list, one entry, filters and Next.js.
+[Fetch content](/docs/build/fetch-content) has examples for a list, one entry, one file, filters, chosen fields, the website defaults and Next.js.
 
 An answer to a wrong word in the address is `422`. `fields` names the part:
 
@@ -12,7 +12,7 @@ An answer to a wrong word in the address is `422`. `fields` names the part:
 | ----------------------------- | --------------- | -------------------------------------------------------------------------- |
 | `query`                       | `unknown`       | There is no such word. Look for a typing mistake                           |
 | `query`                       | `twice`         | The same word stands there two times                                       |
-| `where`, `sort`               | `unknown_field` | The type has no such field, or it cannot be sorted                         |
+| `where`, `sort`, `fields`     | `unknown_field` | The type has no such field here, or it cannot be sorted                    |
 | `where`                       | `wrong_kind`    | For example a word for a number                                            |
 | `language`                    | `unknown`       | The project does not have this language                                    |
 | `page`, `per_page`, `include` | `out_of_range`  | Not in the limits below                                                    |

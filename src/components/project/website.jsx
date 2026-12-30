@@ -5,12 +5,18 @@ import { useEffect, useState } from "react";
 import { websiteAnswer, websiteStatus } from "@/components/project/websites";
 import { BackLink, News, PageHeader, SettingsGroup, SettingsItem } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
+import { Choice } from "@/components/ui/choice";
 import { CopyRow } from "@/components/ui/copy-row";
 import { DotLoader } from "@/components/ui/dot-loader";
+import { Field } from "@/components/ui/field";
+import { Form, FormField, SubmitButton } from "@/components/ui/form";
 import { Question } from "@/components/ui/question";
 import { Environment, Status } from "@/components/ui/status";
 import { Day, When } from "@/components/ui/when";
+import { PLACES, rememberEnvironment } from "@/lib/environments";
 import { leaveNews } from "@/lib/news";
+import { mayManageKeysOf } from "@/lib/permissions";
+import { thingName } from "@/lib/problems";
 import { useQuestions } from "@/lib/questions";
 
 const FOUND = {
@@ -25,8 +31,138 @@ const LEADS = {
   ended: "Pages on this website cannot read content.",
 };
 
-export function Website({ project, base, website }) {
-  const { asking, news, setNews, ask, close, act, router } = useQuestions();
+/** Where a website can go. Production is on one side of a move more often than not, and asks for its own right. */
+function targets(project, website) {
+  const others = project.environments.filter(({ kind, archived_at }) => !archived_at && kind !== website.environment);
+  const allowed = others.filter(
+    ({ kind }) => ![kind, website.environment].includes("production") || mayManageKeysOf(project, "production"),
+  );
+  return [allowed.map(({ kind }) => kind), allowed.length < others.length];
+}
+
+function MoveQuestion({ base, website, path, kinds, first, act, onNo }) {
+  const [to, setTo] = useState(kinds.includes(first) ? first : kinds[0]);
+  const { host, environment } = website;
+  return (
+    <Question
+      title={`Move ${host} to ${to}?`}
+      text={`From their next request, its pages get what is published in ${to}. The keys of ${environment} stop working on it, so your website also needs a key for ${to}. The DNS proof stays valid. If you signed in more than 10 minutes ago, we first ask for your password and a code again.`}
+      yes={`Move to ${to}`}
+      working="Moving..."
+      tone="primary"
+      onNo={onNo}
+      onYes={() =>
+        act("PATCH", path, {
+          body: { environment: to },
+          at: `${path}?ask=move-${to}`,
+          done: () => {
+            // The lists follow it, or it would be missing from the one beside this page.
+            rememberEnvironment(base, to);
+            return `${host} reads ${to} now. Its proof is unchanged.`;
+          },
+        })
+      }
+    >
+      {kinds.length > 1 && (
+        <Choice
+          label="Move to"
+          name="target"
+          options={kinds.map((kind) => [kind, PLACES[kind]])}
+          defaultValue={to}
+          onChange={setTo}
+        />
+      )}
+    </Question>
+  );
+}
+
+/** What the website is for: its name, whether it is the main one, and which environment it reads. */
+function Use({ project, base, website, path, mayChange, questions }) {
+  const { asking, setNews, ask, close, act, router } = questions;
+  const { host, name, main, environment } = website;
+  const [kinds, needsRight] = targets(project, website);
+  const move = asking?.startsWith?.("move-") && mayChange && kinds.length > 0;
+  return (
+    <SettingsGroup title="Use" description="What this website is for.">
+      {mayChange ? (
+        <div>
+          <Form
+            method="PATCH"
+            path={path}
+            words={thingName("website")}
+            className="max-w-[480px] gap-4"
+            onDone={({ name }) => {
+              setNews(name ? `${host} is called ${name} now.` : `${host} has no name now.`);
+              router.refresh();
+            }}
+          >
+            <FormField
+              as={Field}
+              label="Name, optional"
+              name="name"
+              hint="For your own lists. Visitors never see it."
+              defaultValue={name}
+            />
+            <SubmitButton working="Saving..." variant="secondary" className="self-start">
+              Save name
+            </SubmitButton>
+          </Form>
+        </div>
+      ) : (
+        name && <SettingsItem name={name} text="For your own lists. Visitors never see it." />
+      )}
+      <SettingsItem
+        name="Main website"
+        text={
+          main
+            ? "This one. It is shown in the list of projects and on the overview."
+            : "The one that is shown in the list of projects and on the overview."
+        }
+      >
+        {mayChange && (
+          <Button
+            onClick={async () => {
+              const done = () =>
+                main ? `${host} is not the main website any more.` : `${host} is the main website now.`;
+              const problem = await act("PATCH", path, { body: { main: !main }, done });
+              if (problem) setNews({ tone: "danger", text: problem });
+            }}
+          >
+            {main ? "Remove as main website" : "Make it the main website"}
+          </Button>
+        )}
+      </SettingsItem>
+      {move ? (
+        <MoveQuestion
+          key={asking}
+          {...{ base, website, path, kinds, act }}
+          first={asking.slice("move-".length)}
+          onNo={close}
+        />
+      ) : (
+        <SettingsItem
+          name={<Environment kind={environment} />}
+          text={
+            <>
+              Its pages read this environment and no other.
+              {mayChange &&
+                needsRight &&
+                " Moving it to production or away from it needs the permission to manage keys of production."}
+            </>
+          }
+        >
+          {mayChange && kinds.length > 0 && (
+            <Button onClick={(event) => ask(`move-${kinds[0]}`, event)}>Move to another environment</Button>
+          )}
+        </SettingsItem>
+      )}
+    </SettingsGroup>
+  );
+}
+
+export function Website({ project, base, website, first }) {
+  const questions = useQuestions(first);
+  const { asking, news, setNews, ask, close, act, router } = questions;
   const [asked, setAsked] = useState(null);
   const { id, host, readable, environment, state, record_name, record_value } = website;
   const path = `${base}/websites/${id}`;
@@ -87,6 +223,8 @@ export function Website({ project, base, website }) {
           </>
         }
       />
+
+      <Use {...{ project, base, website, path, mayChange, questions }} />
 
       <SettingsGroup title="State" description="Two separate facts. A website that is down is still yours.">
         <SettingsItem
@@ -199,10 +337,6 @@ export function Website({ project, base, website }) {
               This one only. Subdomains and http:// are refused.
             </>
           }
-        />
-        <SettingsItem
-          name={<Environment kind={environment} />}
-          text="To use another environment, remove the website and add it again."
         />
       </SettingsGroup>
 

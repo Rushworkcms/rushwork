@@ -11,11 +11,29 @@ Content is written once for the whole project. An environment is a place it is p
 | Staging     | Checking content before it goes live. You add it when you need it |
 | Development | Building. `http://localhost` can read it too                      |
 
-A key belongs to one environment and never opens another. A website reads one environment too.
+A key belongs to one environment and never opens another. A website reads one environment too, and you can [move it](/docs/build/websites#move-it-to-another-environment).
+
+Open one under **Environments** to see how much is published there, which content types were released to it, which websites and keys read it, and which roles may change it.
+
+## Choose what the lists show
+
+The header of **Websites**, **API**, **Webhooks** and **Content** names one environment, next to the name of the project. The lists show only what belongs to it, and the line below says what the others have. Under **Content** you see every entry, and the state compares with this environment.
+
+The Studio remembers your choice for each project, in this browser. It changes nothing for other people.
+
+## Production asks for more
+
+Publishing to production needs "Do the same in production", and creating, replacing or revoking its keys needs "Do the same for keys of production". Both are parts of a [role](/docs/manage/roles). Without them, a person can still publish to staging and development and make keys for them.
+
+## Each has its own content types
+
+Development always uses the newest [content types](/docs/build/content-types). Staging and production use those of their last [release](/docs/build/releases), so a change you make while building never surprises a live website. The page of an environment says how many changes wait.
+
+A release can also move many entries from one environment to another in one step.
 
 ## What staging and development show
 
-They show what production shows, until you publish something newer to them. So a new staging website is complete from the first minute, and you publish only what you want to check there.
+They show what production shows, until you publish something newer to them. So a new staging website is complete from the first minute, and you publish only what you want to check there. It starts with the content types of production, too.
 
 When you then publish the same entry to production, staging shows that one, because it is newer. **Take offline** on staging removes only its own copy, and the entry from production shows again.
 
@@ -23,10 +41,10 @@ Publishing to staging never changes production.
 
 ## The website for previews
 
-Under **Previews**, each environment can name the website that shows [drafts inside of the Studio](/docs/build/preview).
+Open an environment. **Website for previews** is the one that shows [drafts inside of the Studio](/docs/build/preview). When you move that website to another environment, choose a new one here.
 
 ## Archive staging
 
-Archive staging when you stop using it. Its websites and keys stop at once. What was published to it stays. **Reopen** brings everything back as it was.
+Open staging and choose **Archive staging** when you stop using it. Its websites and keys stop at once. What was published to it stays. **Reopen** brings everything back as it was.
 
 Production and development are always there.

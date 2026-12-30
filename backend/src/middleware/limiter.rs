@@ -33,8 +33,8 @@ impl Limiter {
         }
     }
 
-    /// Counts this request. The error holds the seconds until the window ends.
-    async fn count(&self, key: String, most: u32, window: Duration) -> Result<(), u64> {
+    /// Counts this request and returns its place in the window. The error holds the seconds until the window ends.
+    async fn count(&self, key: String, most: u32, window: Duration) -> Result<u32, u64> {
         let (count, left) = match self.shared(&key, window).await {
             Some(answer) => answer,
             None => self.alone(key, window),
@@ -42,7 +42,7 @@ impl Limiter {
         if count > most {
             Err(left.max(1))
         } else {
-            Ok(())
+            Ok(count)
         }
     }
 
@@ -102,7 +102,8 @@ impl App {
     ) -> Result<(), Error> {
         self.within(name, who, most, window)
             .await
-            .map_err(Error::TooMany)
+            .map_err(Error::TooMany)?;
+        Ok(())
     }
 
     pub async fn limit_network(
@@ -124,7 +125,7 @@ impl App {
         who: &str,
         most: u32,
         window: Duration,
-    ) -> Result<(), u64> {
+    ) -> Result<u32, u64> {
         let hash = keyed::hash(&self.settings.signing_key, "limit", who.as_bytes());
         let key = format!("limit:{name}:{}", URL_SAFE_NO_PAD.encode(hash));
         self.limiter.count(key, most, window).await

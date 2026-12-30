@@ -2,15 +2,20 @@
 
 import { useRef, useState } from "react";
 
+import { KeyLimitFields } from "@/components/project/key-limits";
 import { ShownKey } from "@/components/project/new-key";
 import { BackLink, News, PageHeader, SettingsGroup, SettingsItem } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { Choice } from "@/components/ui/choice";
 import { Facts } from "@/components/ui/facts";
+import { Form, SubmitButton } from "@/components/ui/form";
 import { Question } from "@/components/ui/question";
 import { Environment } from "@/components/ui/status";
 import { Day, When } from "@/components/ui/when";
+import { confirmAt } from "@/lib/confirm";
+import { LIMIT_WORDS, limitsOf, perMinute, wrongLimit } from "@/lib/key-limits";
 import { leaveNews } from "@/lib/news";
+import { mayManageKeysOf } from "@/lib/permissions";
 import { useQuestions } from "@/lib/questions";
 
 const OLD = [
@@ -19,13 +24,15 @@ const OLD = [
   ["7_days", "7 days"],
 ];
 
-export function Key({ project, base, detail, first }) {
-  const { asking, news, ask, close, act, router } = useQuestions(first);
+export function Key({ project, base, detail, usage, first }) {
+  const { asking, news, setNews, ask, close, act, router } = useQuestions(first);
   const [created, setCreated] = useState(null);
   const old = useRef("1_day");
   const { id, name, kind, shown, environment, drafts, created_by, created_at, last_used_at, ends_at } = detail;
+  const { per_minute, networks } = detail;
+  const { most } = usage.requests;
   const path = `${base}/keys/${id}`;
-  const mayChange = project.permissions.includes("keys.manage") && project.state === "active";
+  const mayChange = mayManageKeysOf(project, environment);
   const toList = () => {
     router.push(`${base}/keys`);
     router.refresh();
@@ -37,7 +44,7 @@ export function Key({ project, base, detail, first }) {
       <News news={news} />
       <BackLink href={`${base}/keys`}>All API keys</BackLink>
       <PageHeader title={name} description={<code className="font-mono text-sm break-all">{shown}</code>} />
-      <SettingsGroup title="Key" description="None of this can be changed. Create another key for something else.">
+      <SettingsGroup title="Key" description="This cannot be changed. Create another key for something else.">
         <Facts
           rows={[
             ["Kind", kind === "secret" ? "Secret" : "Public"],
@@ -54,6 +61,43 @@ export function Key({ project, base, detail, first }) {
             ["Ends", ends_at ? <Day key="ends" at={ends_at} /> : "No end date"],
           ]}
         />
+      </SettingsGroup>
+      <SettingsGroup title="Limits" description="These count from the next request.">
+        {mayChange ? (
+          <Form
+            method="PATCH"
+            path={path}
+            words={LIMIT_WORDS}
+            check={wrongLimit(Math.max(most, per_minute))}
+            prepare={limitsOf}
+            explain={(error) => {
+              if (error.code === "step_up_required") window.location.assign(confirmAt(path));
+              return error.code === "key_ended" && error.message;
+            }}
+            onDone={(saved) => {
+              setNews(
+                saved.networks.length
+                  ? "Saved. Requests from other networks are refused from now on."
+                  : `Saved. The key can send ${perMinute(saved.per_minute)} requests a minute from now on.`,
+              );
+              window.scrollTo(0, 0);
+              router.refresh();
+            }}
+            className="items-start gap-5"
+          >
+            <KeyLimitFields kind={kind} most={most} perMinute={per_minute} networks={networks} />
+            <SubmitButton variant="secondary" working="Saving...">
+              Save limits
+            </SubmitButton>
+          </Form>
+        ) : (
+          <Facts
+            rows={[
+              ["Requests a minute", perMinute(per_minute)],
+              ...(kind === "secret" ? [["Allowed networks", networks.join(", ") || "Every address"]] : []),
+            ]}
+          />
+        )}
       </SettingsGroup>
       {mayChange && (
         <SettingsGroup

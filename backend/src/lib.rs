@@ -8,6 +8,7 @@ pub mod modules;
 pub mod outgoing;
 pub mod routes;
 pub mod server;
+mod signed;
 pub mod storage;
 pub mod workers;
 
@@ -19,8 +20,11 @@ use sqlx::PgPool;
 
 use config::Settings;
 use middleware::limiter::Limiter;
-use modules::auth::infrastructure::{
-    cipher::Cipher, hasher::Hasher, leak_check::LeakCheck, providers::Providers,
+use modules::{
+    auth::infrastructure::{
+        cipher::Cipher, hasher::Hasher, leak_check::LeakCheck, providers::Providers,
+    },
+    usage::requests::Counter,
 };
 use storage::Storage;
 use url::Host;
@@ -43,6 +47,8 @@ pub struct App {
     /// `None` when the public address is a number. Browsers bind a passkey to a name.
     pub passkeys: Option<Arc<Webauthn>>,
     pub limiter: Arc<Limiter>,
+    /// What websites asked since it was last saved.
+    pub requests: Arc<Counter>,
     /// `None` until the person who runs the server has set one up. Then there are no uploads.
     pub storage: Option<Arc<Storage>>,
 }
@@ -74,6 +80,7 @@ impl App {
             providers: Arc::new(Providers::new(&settings.providers)?),
             passkeys: passkeys(&settings)?.map(Arc::new),
             limiter: Arc::new(Limiter::new(redis.clone())),
+            requests: Arc::default(),
             settings: Arc::new(settings),
             redis,
         })

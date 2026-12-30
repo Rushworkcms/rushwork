@@ -6,7 +6,7 @@ use rushwork::{
     App, config, database, error::Error, middleware::client::Client, modules, outgoing::Resolvers,
     routes, server, storage::Storage, workers::Worker,
 };
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::oneshot};
 use tracing_subscriber::EnvFilter;
 
 const USAGE: &str = "Usage: rushwork <command>
@@ -74,18 +74,28 @@ async fn serve() -> anyhow::Result<()> {
     };
     let (listen, public_url) = (settings.listen, settings.public_url.clone());
     let app = App::new(settings, pool, delivery, redis)?;
+    let (requests, pool) = (app.requests.clone(), app.database.clone());
     let listener = TcpListener::bind(listen)
         .await
         .with_context(|| format!("Cannot listen on {listen}"))?;
 
     tracing::info!(address = %listen, %public_url, "Rushwork is ready");
-    server::run(
+    let (answered, end) = oneshot::channel();
+    let answering = server::run(
         listener,
         routes::router(app),
         server::Limits::default(),
         stop_signal(),
-    )
-    .await;
+    );
+    tokio::join!(
+        async {
+            answering.await;
+            let _: Result<(), ()> = answered.send(());
+        },
+        requests.save_until(&pool, async {
+            let _ = end.await;
+        })
+    );
     Ok(())
 }
 
@@ -93,16 +103,8 @@ async fn work() -> anyhow::Result<()> {
     let settings = config::Settings::from_env()?;
     let mail = config::MailSettings::from_env()?;
     let pool = database::connect(&settings.database_url).await?;
-    let storage = settings.storage.map(Storage::new).transpose()?;
-    let worker = Worker::new(
-        pool,
-        settings.public_url,
-        mail,
-        Arc::new(Resolvers::new(&settings.dns_resolvers)?),
-        storage.map(Arc::new),
-        settings.signing_key,
-        settings.webhook_networks,
-    )?;
+    let dns = Arc::new(Resolvers::new(&settings.dns_resolvers)?);
+    let worker = Worker::new(pool, settings, mail, dns)?;
     tracing::info!("The worker is ready");
     worker.run(stop_signal()).await;
     Ok(())

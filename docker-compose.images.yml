@@ -1,0 +1,16 @@
+# Uses the finished images of a release instead of building them. Start with: npm run production:images
+# Both settings belong in backend/.env.production. The release on GitHub shows them.
+services:
+  caddy:
+    build: !reset null
+    image: ${RUSHWORK_IMAGES:?}/caddy:${RUSHWORK_VERSION:?}
+  studio:
+    build: !reset null
+    image: ${RUSHWORK_IMAGES:?}/studio:${RUSHWORK_VERSION:?}
+  server: &server
+    build: !reset null
+    image: ${RUSHWORK_IMAGES:?}/server:${RUSHWORK_VERSION:?}
+    pull_policy: missing
+  worker: *server
+  prepare-storage: *server
+  migrate: *server

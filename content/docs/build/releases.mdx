@@ -1,0 +1,71 @@
+---
+title: Releases
+description: Move content types and entries from one environment to another, all together or not at all.
+---
+
+You build and try things in development. A release brings them to staging or production in one step, after it has shown you exactly what will change.
+
+## Why types wait for a release
+
+Websites depend on the fields they read. So a change to a [content type](/docs/build/content-types) counts in development at once, and in staging and production only after a release. Until then they keep the types of their last release:
+
+- A new field stays out of what you publish there. The Studio names it after publishing, and the entry shows it once the field is released and the entry is published again.
+- A retired field keeps reaching websites.
+- An entry of a new type cannot be published there yet. The Studio offers the release.
+
+A project from before releases existed keeps working: the update saved its types for each environment. A new project has no released types. Its first release brings them to production. When you add staging, it starts with the types of production.
+
+## Make one
+
+1. Open **Releases** and choose **New release**.
+
+2. Choose where it comes from and where it goes. Below, you see what is new or changed there. Nothing is chosen for you, except the first types of an environment.
+
+3. Tick the content types and entries that move. A line under an entry says when it needs something else, such as its type.
+
+4. Choose **Check release**. If something is in the way, you get the whole list at once, with a way to solve each point: **Add** what is missing, **Leave out** what no longer exists, or open the entry.
+
+5. Read the summary. It names each version that goes online and each field that comes or goes.
+
+6. Choose **Release to production**. You can leave the page while it runs.
+
+A release moves published versions. A draft that was never published to the first environment is not in the list.
+
+## What it promises
+
+- **All or nothing.** If one entry cannot move, none does, and the page of the release says why.
+- **What you saw.** The versions from the summary go online, even if someone saves a newer one before the release runs. If something changes between the summary and your click, you see a new summary first.
+- **Once.** A second click or a lost connection never starts a second release.
+- **Your rights at that moment.** They are asked again when it runs. If you lost them meanwhile, nothing changes.
+
+Two releases to the same environment run one after the other.
+
+## What stays where it is
+
+Keys, websites, webhooks and apps belong to one environment and never move. Entries that exist only in the target stay there. To take one offline, use [its own page](/docs/write/publish#take-it-offline).
+
+There is no button that undoes a release. To go back, publish the older [version](/docs/write/versions) of an entry, or bring a retired field back and release the type again.
+
+## Who may do it
+
+| To release                  | The role needs                                                            |
+| --------------------------- | ------------------------------------------------------------------------- |
+| Content types to staging    | "Change content types and fields"                                         |
+| Content types to production | The same, "Publish and unpublish content" and "Do the same in production" |
+| Entries to staging          | "Publish and unpublish content"                                           |
+| Entries to production       | The same, and "Do the same in production"                                 |
+
+All of them need "Read content" too. Everyone who has it sees the list of releases. An [app](/docs/build/apps) can release too, to the environments ticked for it.
+
+## If it fails
+
+Nothing was changed. The page of the release lists the reasons, and **Start again with the same choice** opens a new one with the same types and entries.
+
+| It says                                         | Do this                                                                   |
+| ----------------------------------------------- | ------------------------------------------------------------------------- |
+| An approval was withdrawn                       | [Ask for a review](/docs/write/review) again, or leave it out             |
+| It links to an entry that is not there          | Add that entry to the release                                             |
+| Its address belongs to another entry            | Change one of the two [addresses](/docs/write/publish#change-the-address) |
+| The person who started it may no longer do this | Someone with the right starts it again                                    |
+
+One release moves up to 1,000 entries. For more, make several, and start with the entries that others link to.

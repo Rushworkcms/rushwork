@@ -284,6 +284,13 @@ pub async fn runs_the_server(database: &PgPool, user: UserId) -> Result<bool, Er
     Ok(owner.bind(user).fetch_one(database).await?)
 }
 
+pub async fn is_open(database: impl PgExecutor<'_>, user: UserId) -> Result<bool, Error> {
+    let open = sqlx::query_scalar(
+        "select exists (select 1 from users where id = $1 and status = 'active')",
+    );
+    Ok(open.bind(user).fetch_one(database).await?)
+}
+
 /// Returns false when the account already was that way.
 pub async fn set_open(db: &mut PgConnection, user: UserId, open: bool) -> Result<bool, Error> {
     let changed = sqlx::query("update users set status = $2 where id = $1 and status <> $2")

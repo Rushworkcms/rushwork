@@ -5,9 +5,10 @@ import { useState } from "react";
 /**
  * One of a few, all visible. Real radio buttons, so arrow keys and forms work without extra code.
  * `options` are `[value, name, hint]`. The hint of the chosen one stands below.
+ * It starts with `defaultValue`, or with the first one when that is not offered.
  */
 export function Choice({ label, hideLabel, name, options, defaultValue, onChange }) {
-  const [value, setValue] = useState(defaultValue ?? options[0][0]);
+  const [value, setValue] = useState((options.find(([option]) => option === defaultValue) ?? options[0])[0]);
   const hint = options.find(([option]) => option === value)?.[2];
   return (
     <fieldset className="flex min-w-0 flex-col items-start gap-2">

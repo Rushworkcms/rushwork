@@ -10,6 +10,8 @@ An upload takes three requests:
 2. `PUT` the file to that `url` within 15 minutes. It leads to the storage and not to this server, so send no cookies and no token there.
 3. `POST` to `uploaded`. The worker checks the file. Read it again after a second until `state` is `ready` or `refused`.
 
+If the file does not fit in the [storage of the project](/docs/manage/usage), the first request answers `409 limit_reached`, before anything is sent.
+
 [Files and formats](/docs/write/media#files-and-formats) lists what is accepted.
 
 The fields and answers below come from the server itself. [How the API works](/docs/reference/api) explains sign-in, tokens and limits, and [Errors](/docs/reference/errors) lists the codes that every endpoint can answer.

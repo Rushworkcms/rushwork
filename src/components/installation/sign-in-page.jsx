@@ -81,12 +81,12 @@ export function SignInPageEditor({ site }) {
           <Preview {...draft} />
         </SettingsGroup>
         <Section>
-          <div className="px-4 py-5 md:px-8 md:py-6">
+          <div className="px-edge py-5 md:py-6">
             <SubmitButton working="Saving...">Save changes</SubmitButton>
           </div>
         </Section>
       </Form>
-      <p className="px-4 pb-5 text-sm text-muted md:px-8">
+      <p className="px-edge pb-5 text-sm text-muted">
         Who may create an account is a setting of the server.{" "}
         <TextLink href="/docs/run/configuration">Read about the settings</TextLink>
       </p>

@@ -7,7 +7,9 @@ use axum::{
     extract::{FromRequestParts, RawPathParams},
     http::request::Parts,
 };
+use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{
@@ -22,7 +24,8 @@ use crate::{
     modules::{
         apps,
         audit::{self, Action},
-        auth::{domain::ids::UserId, handlers::Current},
+        auth::{domain::ids::UserId, handlers::Current, infrastructure::accounts},
+        websites::dto::EnvironmentKind,
     },
 };
 
@@ -66,7 +69,10 @@ impl DerefMut for ProjectDb {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+#[schema(as = ProjectState)]
 pub enum State {
     Active,
     Archived,
@@ -82,6 +88,10 @@ pub struct Member {
     pub role: RoleId,
     pub owner: bool,
     permissions: BTreeSet<Permission>,
+    /// Where an app may publish. `None` for people, whose role decides.
+    publishes_to: Option<BTreeSet<EnvironmentKind>>,
+    /// Whether the list of members already has today as their last day here.
+    seen_today: bool,
 }
 
 /// Somebody who may work in a project that is open.
@@ -113,6 +123,28 @@ impl Member {
         deleted: bool,
     ) -> Result<Self, Error> {
         let project = store::find(&app.database, slug, deleted).await?;
+        Self::of(app, client, person, project).await
+    }
+
+    /// For something that we signed for this project. Whether the person still belongs to it is asked anew.
+    pub async fn again(
+        app: &App,
+        client: Client,
+        person: Current,
+        project: ProjectId,
+    ) -> Result<Self, Error> {
+        let mut db = ProjectDb::open(&app.database, project).await?;
+        let project = store::read(&mut db).await?;
+        db.commit().await?;
+        Self::of(app, client, person, project).await
+    }
+
+    async fn of(
+        app: &App,
+        client: Client,
+        person: Current,
+        project: Option<store::Project>,
+    ) -> Result<Self, Error> {
         let id = project
             .as_ref()
             .map_or(ProjectId(Uuid::nil()), |project| project.id);
@@ -135,6 +167,8 @@ impl Member {
             role: membership.role_id,
             owner: membership.owner,
             permissions,
+            publishes_to: None,
+            seen_today: membership.seen_today,
         })
     }
 
@@ -145,6 +179,7 @@ impl Member {
         project: store::Project,
         id: Uuid,
         permissions: BTreeSet<Permission>,
+        publishes_to: BTreeSet<EnvironmentKind>,
     ) -> Self {
         Self {
             app: app.clone(),
@@ -154,6 +189,8 @@ impl Member {
             role: RoleId(Uuid::nil()),
             owner: false,
             permissions,
+            publishes_to: Some(publishes_to),
+            seen_today: true,
         }
     }
 
@@ -192,11 +229,30 @@ impl Member {
         ProjectDb::open(&self.app.database, self.project.id).await
     }
 
+    /// For changing something. The project cannot be archived, suspended or deleted until this transaction ends.
+    pub async fn db_to_change(&self) -> Result<ProjectDb, Error> {
+        let mut db = self.db().await?;
+        still_open(store::hold(&mut db).await?)?;
+        Ok(db)
+    }
+
+    /// For a change that first counts what is there. Only one at a time goes through, so two cannot both take the last place.
+    /// The strong lock comes first: two requests that go from the weak one to this one would block each other.
+    pub async fn db_to_count(&self) -> Result<ProjectDb, Error> {
+        let mut db = self.db().await?;
+        still_open(store::hold_alone(&mut db).await?)?;
+        Ok(db)
+    }
+
     /// For looking at something.
     pub async fn may(&self, permission: Permission) -> Result<(), Error> {
         if self.has(permission) {
             return Ok(());
         }
+        self.refuse(permission).await
+    }
+
+    async fn refuse(&self, permission: Permission) -> Result<(), Error> {
         let who = format!(
             "{}:{}:{}",
             self.project.id.0,
@@ -213,10 +269,56 @@ impl Member {
         Err(Error::PermissionDenied)
     }
 
-    /// For changing something. Nothing changes in an archived project.
+    /// Asked before a change starts. `db_to_change` asks for the state again, because it can be another one by then.
     pub async fn may_change(&self, permission: Permission) -> Result<(), Error> {
         self.may(permission).await?;
         self.not_archived()
+    }
+
+    /// Publishing, taking offline and planning. Production asks for a right of its own on top of the first one,
+    /// and an app publishes only to the environments on its list.
+    pub async fn may_publish(&self, kind: EnvironmentKind) -> Result<(), Error> {
+        self.may_change(Permission::ContentPublish).await?;
+        let fine = match &self.publishes_to {
+            Some(list) => list.contains(&kind),
+            None => {
+                kind != EnvironmentKind::Production
+                    || self.has(Permission::ContentPublishProduction)
+            }
+        };
+        if fine {
+            return Ok(());
+        }
+        self.refuse(Permission::ContentPublishProduction).await
+    }
+
+    /// Moving types asks for the right to change them. Entries, and everything that goes to production,
+    /// ask for the right to publish there.
+    pub async fn may_release(
+        &self,
+        kind: EnvironmentKind,
+        types: bool,
+        entries: bool,
+    ) -> Result<(), Error> {
+        if types {
+            self.may_change(Permission::TypesManage).await?;
+        }
+        if entries || !types || kind == EnvironmentKind::Production {
+            return self.may_publish(kind).await;
+        }
+        match &self.publishes_to {
+            Some(list) if !list.contains(&kind) => self.refuse(Permission::ContentPublish).await,
+            _ => Ok(()),
+        }
+    }
+
+    /// Creating, replacing and revoking keys. Those of production ask for a right of their own on top of the first one.
+    pub async fn may_manage_keys(&self, kind: EnvironmentKind) -> Result<(), Error> {
+        self.may_change(Permission::KeysManage).await?;
+        if kind == EnvironmentKind::Production {
+            self.may(Permission::KeysManageProduction).await?;
+        }
+        Ok(())
     }
 
     pub fn not_archived(&self) -> Result<(), Error> {
@@ -255,18 +357,55 @@ pub fn known(words: &[String]) -> BTreeSet<Permission> {
         .collect()
 }
 
-/// For work that somebody planned: whether that person or app could still do it now.
-pub async fn still_may(
+/// Nothing changes in a project that is archived, suspended or gone.
+pub fn still_open(project: Option<store::Project>) -> Result<(), Error> {
+    match project.ok_or(Error::NotFound)?.state() {
+        State::Active => Ok(()),
+        State::Archived => Err(Error::ProjectArchived),
+        State::Suspended => Err(Error::ProjectSuspended),
+    }
+}
+
+/// For work that somebody planned: whether that person or app could still publish there now.
+pub async fn still_may_publish(
     db: &mut ProjectDb,
     who: UserId,
-    permission: Permission,
+    kind: EnvironmentKind,
 ) -> Result<bool, Error> {
-    let permissions = match store::membership(db, who).await? {
-        Some(membership) if membership.owner => return Ok(true),
-        Some(membership) => membership.permissions,
-        None => apps::store::permissions(db, who).await?.unwrap_or_default(),
+    let Some(membership) = store::membership(db, who).await? else {
+        return apps::store::may_publish(db, who, kind).await;
     };
-    Ok(known(&permissions).contains(&permission))
+    if !accounts::is_open(&mut **db, who).await? {
+        return Ok(false);
+    }
+    let permissions = known(&membership.permissions);
+    let in_production = permissions.contains(&Permission::ContentPublishProduction);
+    Ok(membership.owner
+        || (permissions.contains(&Permission::ContentPublish)
+            && (kind != EnvironmentKind::Production || in_production)))
+}
+
+/// The same as `may_release`, for the moment when the release runs.
+pub async fn still_may_release(
+    db: &mut ProjectDb,
+    who: UserId,
+    kind: EnvironmentKind,
+    types: bool,
+    entries: bool,
+) -> Result<bool, Error> {
+    let publishing = entries || !types || kind == EnvironmentKind::Production;
+    if publishing && !still_may_publish(db, who, kind).await? {
+        return Ok(false);
+    }
+    if !types {
+        return Ok(true);
+    }
+    let Some(membership) = store::membership(db, who).await? else {
+        return apps::store::may_release_types(db, who, kind).await;
+    };
+    let allowed =
+        membership.owner || known(&membership.permissions).contains(&Permission::TypesManage);
+    Ok(allowed && accounts::is_open(&mut **db, who).await?)
 }
 
 /// Whether a role in any project keeps this person from turning two-step codes off.
@@ -302,7 +441,13 @@ impl FromRequestParts<App> for ProjectAccess {
         if let Some(token) = csrf::bearer(&parts.headers).map(str::to_owned) {
             return apps::door::open(parts, app, &token).await?.enter();
         }
-        Member::from_request_parts(parts, app).await?.enter()
+        let access = Member::from_request_parts(parts, app).await?.enter()?;
+        if !access.seen_today {
+            let mut db = access.db().await?;
+            store::see(&mut db, access.user()).await?;
+            db.commit().await?;
+        }
+        Ok(access)
     }
 }
 
@@ -330,12 +475,7 @@ impl FromRequestParts<App> for ServerOwner {
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Error> {
         let person = Current::from_request_parts(parts, app).await?;
-        if crate::modules::auth::infrastructure::accounts::runs_the_server(
-            &app.database,
-            person.user,
-        )
-        .await?
-        {
+        if accounts::runs_the_server(&app.database, person.user).await? {
             Ok(Self(person))
         } else {
             Err(Error::NotFound)

@@ -12,9 +12,12 @@ use uuid::Uuid;
 
 use super::{
     access::KeyAccess,
-    dto::{DeliveredEntries, DeliveredEntry, DeliveredLanguages, KeyCheck, Listing, Reading},
+    dto::{
+        DeliveredEntries, DeliveredEntry, DeliveredFile, DeliveredLanguages, DeliveredSite,
+        InLanguage, KeyCheck, Listing, Reading, SharePicture,
+    },
     query,
-    render::Reader,
+    render::{self, Reader},
     store::{self, Place, Row, Scope},
 };
 use crate::{
@@ -26,15 +29,17 @@ use crate::{
             shape::Schema,
             types,
         },
-        projects::access::ProjectDb,
+        media as files,
+        projects::{access::ProjectDb, ids::MediaId, settings},
+        websites::dto::EnvironmentKind,
     },
 };
 
 /// Test a key.
 #[utoipa::path(get, path = "/delivery/v1/key", tag = "Delivery", security(("key" = [])), responses(
-    (status = 200, body = KeyCheck),
+    (status = 200, body = KeyCheck, description = "The project and the environment of the key"),
     (status = 401, body = ErrorBody, description = "`key_invalid`: wrong, ended, revoked or unknown"),
-    (status = 403, body = ErrorBody, description = "`origin_not_allowed`: a public key on a website that is not verified. `browser_refused`: a secret key in a browser"),
+    (status = 403, body = ErrorBody, description = "`origin_not_allowed`: a public key on a website that is not verified. `browser_refused`: a secret key in a browser. `address_not_allowed`: a secret key outside its networks."),
     (status = 429, body = ErrorBody, description = "`too_many`")
 ))]
 pub async fn key(access: KeyAccess) -> Result<Json<KeyCheck>, Error> {
@@ -93,8 +98,9 @@ struct Asked {
 impl Asked {
     async fn new(app: App, access: &KeyAccess) -> Result<Self, Error> {
         let mut db = access.db().await?;
-        let scope = Scope::new(&mut db, access).await?;
-        let schema = types::delivered_schema(&mut db).await?;
+        let schema =
+            types::delivered_schema(&mut db, access.environment, access.environment_kind).await?;
+        let scope = Scope::new(&mut db, access, &schema).await?;
         let languages = store::languages(&mut db).await?;
         let main = languages.iter().find(|language| language.main);
         Ok(Self {
@@ -117,10 +123,10 @@ impl Asked {
             .ok_or(Error::NotFound)
     }
 
-    fn language(&self, reading: &Reading) -> Result<String, Error> {
-        let language = reading.language.as_ref().unwrap_or(&self.main);
-        if self.languages.contains(language) {
-            return Ok(language.clone());
+    fn language(&self, asked: Option<&str>) -> Result<String, Error> {
+        let language = asked.unwrap_or(&self.main);
+        if self.languages.iter().any(|known| known == language) {
+            return Ok(language.to_owned());
         }
         Err(Error::InvalidFields(vec![("language", "unknown")]))
     }
@@ -141,6 +147,7 @@ impl Asked {
             place: &place,
             storage: self.app.storage.as_deref(),
             include: reading.include,
+            only: reading.fields.as_ref(),
         };
         reader.render(&mut self.db, rows).await
     }
@@ -152,11 +159,11 @@ impl Asked {
         of: &str,
         name: Option<&str>,
     ) -> Result<Response, Error> {
-        let reading = query::one(query)?;
-        let language = self.language(&reading)?;
+        let of = self.of(of)?;
+        let reading = query::one(query, of)?;
+        let (of, language) = (of.id, self.language(reading.language.as_deref())?);
         let id = name.and_then(|name| name.parse::<Uuid>().ok());
         let slug = name.filter(|_| id.is_none());
-        let of = self.of(of)?.id;
         let place = Place {
             scope: &self.scope,
             main: &self.main,
@@ -171,8 +178,11 @@ impl Asked {
 
 /// The languages of the project, the main one first.
 #[utoipa::path(get, path = "/delivery/v1/languages", tag = "Delivery", security(("key" = [])), responses(
-    (status = 200, body = DeliveredLanguages),
-    (status = 401, body = ErrorBody, description = "`key_invalid`")
+    (status = 200, body = DeliveredLanguages, description = "The languages, the main one first"),
+    (status = 304, description = "The same as the answer with the tag in `if-none-match`"),
+    (status = 401, body = ErrorBody, description = "`key_invalid`"),
+    (status = 403, body = ErrorBody, description = "`origin_not_allowed`, `browser_refused` or `address_not_allowed`"),
+    (status = 429, body = ErrorBody, description = "`too_many`")
 ))]
 pub async fn languages(access: KeyAccess, headers: HeaderMap) -> Result<Response, Error> {
     let mut db = access.db().await?;
@@ -180,13 +190,56 @@ pub async fn languages(access: KeyAccess, headers: HeaderMap) -> Result<Response
     answer(&headers, &DeliveredLanguages { languages })
 }
 
-/// Read the entries of a content type.
-#[utoipa::path(get, path = "/delivery/v1/content/{type}", tag = "Delivery", security(("key" = [])), params(("type" = String, Path, example = "article"), Reading, Listing), responses(
-    (status = 200, body = DeliveredEntries),
+/// The website defaults of the project: texts for pages that have none of their own.
+#[utoipa::path(get, path = "/delivery/v1/site", tag = "Delivery", security(("key" = [])), responses(
+    (status = 200, body = DeliveredSite, description = "The texts, the share picture, and whether search engines may list the website"),
     (status = 304, description = "The same as the answer with the tag in `if-none-match`"),
     (status = 401, body = ErrorBody, description = "`key_invalid`"),
-    (status = 404, body = ErrorBody, description = "There is no such type"),
-    (status = 422, body = ErrorBody, description = "`invalid_fields`: `language`, `sort`, `where`, `page`, `per_page`, `include` or `query`"),
+    (status = 403, body = ErrorBody, description = "`origin_not_allowed`, `browser_refused` or `address_not_allowed`"),
+    (status = 429, body = ErrorBody, description = "`too_many`")
+))]
+pub async fn site(
+    State(app): State<App>,
+    access: KeyAccess,
+    headers: HeaderMap,
+) -> Result<Response, Error> {
+    let mut db = access.db().await?;
+    let defaults = settings::website(&mut db).await?;
+    let languages = store::languages(&mut db).await?;
+    let mut descriptions = defaults.descriptions;
+    descriptions.retain(|code, _| languages.iter().any(|language| language.code == *code));
+    let picture = match defaults.share_picture {
+        Some(id) => files::store::delivered(&mut db, &[id.0]).await?.pop(),
+        None => None,
+    };
+    let picture = picture.map(|row| row.shown(app.storage.as_deref()));
+    answer(
+        &headers,
+        &DeliveredSite {
+            name: Some(defaults.name).filter(|name| !name.is_empty()),
+            title_pattern: defaults.title_pattern,
+            descriptions,
+            share_picture: picture.map(|picture| SharePicture {
+                url: picture.url,
+                width: picture.width,
+                height: picture.height,
+                sizes: picture.sizes,
+                descriptions: picture.descriptions,
+            }),
+            search_engines: defaults.search_engines
+                && access.environment_kind == EnvironmentKind::Production,
+        },
+    )
+}
+
+/// Read the entries of a content type.
+#[utoipa::path(get, path = "/delivery/v1/content/{type}", tag = "Delivery", security(("key" = [])), params(("type" = String, Path, example = "article"), Reading, Listing), responses(
+    (status = 200, body = DeliveredEntries, description = "The entries, with the number of all of them"),
+    (status = 304, description = "The same as the answer with the tag in `if-none-match`"),
+    (status = 401, body = ErrorBody, description = "`key_invalid`"),
+    (status = 403, body = ErrorBody, description = "`origin_not_allowed`, `browser_refused` or `address_not_allowed`"),
+    (status = 404, body = ErrorBody, description = "There is no such content type"),
+    (status = 422, body = ErrorBody, description = "`invalid_fields`: `language`, `fields`, `sort`, `where`, `page`, `per_page`, `include` or `query`"),
     (status = 429, body = ErrorBody, description = "`too_many`")
 ))]
 pub async fn list(
@@ -199,7 +252,7 @@ pub async fn list(
     let mut asked = Asked::new(app, &access).await?;
     let of = asked.of(&of)?;
     let (reading, listing, filters) = query::many(query.as_deref(), of)?;
-    let (of, language) = (of.id, asked.language(&reading)?);
+    let (of, language) = (of.id, asked.language(reading.language.as_deref())?);
     let place = Place {
         scope: &asked.scope,
         main: &asked.main,
@@ -221,11 +274,12 @@ pub async fn list(
 
 /// Read one entry by its address or its ID.
 #[utoipa::path(get, path = "/delivery/v1/content/{type}/{entry}", tag = "Delivery", security(("key" = [])), params(("type" = String, Path, example = "article"), ("entry" = String, Path, example = "opening-hours"), Reading), responses(
-    (status = 200, body = DeliveredEntry),
+    (status = 200, body = DeliveredEntry, description = "The entry, with its content"),
     (status = 304, description = "The same as the answer with the tag in `if-none-match`"),
     (status = 401, body = ErrorBody, description = "`key_invalid`"),
+    (status = 403, body = ErrorBody, description = "`origin_not_allowed`, `browser_refused` or `address_not_allowed`"),
     (status = 404, body = ErrorBody, description = "It does not exist, or it is not published in this language"),
-    (status = 422, body = ErrorBody, description = "`invalid_fields`: `language`, `include` or `query`"),
+    (status = 422, body = ErrorBody, description = "`invalid_fields`: `language`, `fields`, `include` or `query`"),
     (status = 429, body = ErrorBody, description = "`too_many`")
 ))]
 pub async fn read(
@@ -243,11 +297,12 @@ pub async fn read(
 
 /// Read the only entry of a type of the kind "single".
 #[utoipa::path(get, path = "/delivery/v1/single/{type}", tag = "Delivery", security(("key" = [])), params(("type" = String, Path, example = "settings"), Reading), responses(
-    (status = 200, body = DeliveredEntry),
+    (status = 200, body = DeliveredEntry, description = "The entry, with its content"),
     (status = 304, description = "The same as the answer with the tag in `if-none-match`"),
     (status = 401, body = ErrorBody, description = "`key_invalid`"),
-    (status = 404, body = ErrorBody, description = "There is no such type, or its entry is not published in this language"),
-    (status = 422, body = ErrorBody, description = "`invalid_fields`: `language`, `include` or `query`"),
+    (status = 403, body = ErrorBody, description = "`origin_not_allowed`, `browser_refused` or `address_not_allowed`"),
+    (status = 404, body = ErrorBody, description = "There is no such content type, or its entry is not published in this language"),
+    (status = 422, body = ErrorBody, description = "`invalid_fields`: `language`, `fields`, `include` or `query`"),
     (status = 429, body = ErrorBody, description = "`too_many`")
 ))]
 pub async fn single(
@@ -262,4 +317,34 @@ pub async fn single(
         return Err(Error::NotFound);
     }
     asked.one(&headers, query.as_deref(), &of, None).await
+}
+
+/// Read one file by its ID, if something you may read shows it.
+#[utoipa::path(get, path = "/delivery/v1/media/{id}", tag = "Delivery", security(("key" = [])), params(("id" = MediaId, Path), InLanguage), responses(
+    (status = 200, body = DeliveredFile, description = "The file, with its address and its sizes"),
+    (status = 304, description = "The same as the answer with the tag in `if-none-match`"),
+    (status = 401, body = ErrorBody, description = "`key_invalid`"),
+    (status = 403, body = ErrorBody, description = "`origin_not_allowed`, `browser_refused` or `address_not_allowed`"),
+    (status = 404, body = ErrorBody, description = "It does not exist, or nothing published shows it"),
+    (status = 422, body = ErrorBody, description = "`invalid_fields`: `language` or `query`"),
+    (status = 429, body = ErrorBody, description = "`too_many`")
+))]
+pub async fn media(
+    State(app): State<App>,
+    access: KeyAccess,
+    Path(id): Path<String>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Result<Response, Error> {
+    let mut asked = Asked::new(app, &access).await?;
+    let language = query::in_language(query.as_deref())?.language;
+    let language = asked.language(language.as_deref())?;
+    let id: Uuid = id.parse().map_err(|_| Error::NotFound)?;
+    if !store::uses(&mut asked.db, &asked.scope, id).await? {
+        return Err(Error::NotFound);
+    }
+    let row = files::store::delivered(&mut asked.db, &[id]).await?.pop();
+    let storage = asked.app.storage.as_deref();
+    let file = render::file(row.ok_or(Error::NotFound)?, storage, &language, &asked.main);
+    answer(&headers, &file)
 }

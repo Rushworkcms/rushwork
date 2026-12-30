@@ -119,6 +119,13 @@ pub async fn role_name_is_taken(
         .await?)
 }
 
+pub const MOST_ROLES: i64 = 50;
+
+pub async fn count_roles(db: &mut ProjectDb) -> Result<i64, Error> {
+    let count = sqlx::query_scalar("select count(*) from roles where project_id = $1");
+    Ok(count.bind(db.project).fetch_one(&mut **db).await?)
+}
+
 pub async fn add_role(
     db: &mut ProjectDb,
     name: &str,
@@ -188,7 +195,7 @@ pub async fn members(
     most: i64,
 ) -> Result<Vec<MemberRow>, Error> {
     let members = sqlx::query_as(
-        "select u.id, u.name, u.email, m.role_id, r.name as role, r.owner, two_step_on(u.id) as two_step, m.joined_at
+        "select u.id, u.name, u.email, m.role_id, r.name as role, r.owner, two_step_on(u.id) as two_step, m.joined_at, m.seen_on::text
          from project_members m join roles r on r.project_id = m.project_id and r.id = m.role_id join users u on u.id = m.user_id
          where m.project_id = $1
            and ($2::uuid is null or (m.joined_at, m.user_id) > (select a.joined_at, a.user_id from project_members a
@@ -205,7 +212,7 @@ pub async fn members(
 
 pub async fn member(db: &mut ProjectDb, user: UserId) -> Result<Option<MemberRow>, Error> {
     let member = sqlx::query_as(
-        "select u.id, u.name, u.email, m.role_id, r.name as role, r.owner, two_step_on(u.id) as two_step, m.joined_at
+        "select u.id, u.name, u.email, m.role_id, r.name as role, r.owner, two_step_on(u.id) as two_step, m.joined_at, m.seen_on::text
          from project_members m join roles r on r.project_id = m.project_id and r.id = m.role_id join users u on u.id = m.user_id
          where m.project_id = $1 and m.user_id = $2",
     );

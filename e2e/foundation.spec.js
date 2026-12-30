@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
-import { expectNoProblems, expectNothingCutOff, openMenuOnPhone, signInAs, watchForProblems } from "./helpers.js";
+import { expectNoProblems, expectNothingCutOff, openMenuOnPhone, signInAs, test, watchForProblems } from "./helpers.js";
 
 test.beforeEach(({ page }) => signInAs(page, "owner"));
 
@@ -108,6 +108,8 @@ test("the keyboard reaches everything, starting with the skip link", async ({ pa
     ["menuitemradio", "System theme"],
     ["menuitemradio", "Dark theme"],
     ["menuitemradio", "Light theme"],
+    ["menuitemradio", "Centered layout"],
+    ["menuitemradio", "Wide layout"],
     ["menuitem", "Sign out"],
   ]) {
     await expect(page.getByRole(role, { name })).toBeFocused();

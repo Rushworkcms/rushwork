@@ -64,6 +64,18 @@ The Studio has one setting of its own, `RUSHWORK_MEDIA_ORIGINS`: the addresses t
 | `PASSWORD_SLOTS`                                 | processor cores    | How many passwords are checked at the same time                                                                                                      |
 | `RUSHWORK_PASSWORD_KEY_OLD`                      | none               | The key before the current one, while you change it                                                                                                  |
 
+## Limits for each project
+
+What one project may use at most, so that it cannot slow down the others. You can [set other numbers for one project](/docs/manage/usage#set-limits-for-one-project) in the Studio. A lower number removes nothing.
+
+| Setting                  | Default  | What it limits                                                |
+| ------------------------ | -------- | ------------------------------------------------------------- |
+| `PROJECT_MAX_WEBSITES`   | `20`     | Websites, from 1 to 500                                       |
+| `PROJECT_MAX_KEYS`       | `50`     | Working API keys, from 1 to 500                               |
+| `PROJECT_MAX_STORAGE_GB` | no limit | Files and the smaller copies of pictures                      |
+| `PROJECT_MAX_PER_MINUTE` | `6000`   | Requests of all its keys together, in a minute                |
+| `PROJECT_MAX_JOBS`       | `4`      | Checks, messages and releases at the same time, from 1 to 100 |
+
 ## Passwords between the parts
 
 `scripts/new-env.sh` makes these up, and nobody has to type them. Only the Docker setups read them.

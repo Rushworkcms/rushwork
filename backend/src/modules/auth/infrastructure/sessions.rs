@@ -27,20 +27,42 @@ pub struct Live {
     pub touch: bool,
 }
 
+macro_rules! live {
+    ($by:literal) => {
+        concat!(
+            "select s.id, s.user_id, s.security_version, two_step_on(u.id) as two_step,
+                    ($2 or two_step_required(u.id)) and not two_step_on(u.id) as limited,
+                    s.checked_at > now() - interval '10 minutes' as fresh,
+                    s.last_seen_at < now() - interval '1 minute' as touch
+             from sessions s join users u on u.id = s.user_id
+             where ",
+            $by,
+            " = $1 and s.ended_at is null and s.idle_ends_at > now() and s.ends_at > now()
+               and s.security_version = u.security_version and u.status = 'active'"
+        )
+    };
+}
+
 /// Asked on every request, so an ended session is dead at once.
 /// `everyone` is the setting that asks all people for two-step codes.
 pub async fn find(database: &PgPool, token: &Token, everyone: bool) -> Result<Option<Live>, Error> {
-    let live = sqlx::query_as(
-        "select s.id, s.user_id, s.security_version, two_step_on(u.id) as two_step,
-                ($2 or two_step_required(u.id)) and not two_step_on(u.id) as limited,
-                s.checked_at > now() - interval '10 minutes' as fresh,
-                s.last_seen_at < now() - interval '1 minute' as touch
-         from sessions s join users u on u.id = s.user_id
-         where s.token_hash = $1 and s.ended_at is null and s.idle_ends_at > now() and s.ends_at > now()
-           and s.security_version = u.security_version and u.status = 'active'",
-    );
+    let live = sqlx::query_as(live!("s.token_hash"));
     Ok(live
         .bind(token.hash().as_slice())
+        .bind(everyone)
+        .fetch_optional(database)
+        .await?)
+}
+
+/// For something that a session handed out. The ID alone proves nothing, so the caller has checked a signature.
+pub async fn still(
+    database: &PgPool,
+    session: SessionId,
+    everyone: bool,
+) -> Result<Option<Live>, Error> {
+    let live = sqlx::query_as(live!("s.id"));
+    Ok(live
+        .bind(session)
         .bind(everyone)
         .fetch_optional(database)
         .await?)

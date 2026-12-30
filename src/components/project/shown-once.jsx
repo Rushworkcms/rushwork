@@ -17,7 +17,7 @@ export function ShownOnce({ title, description, groups, saved, onSaved }) {
         </SettingsGroup>
       ))}
       <Section>
-        <div className="px-4 py-5 md:px-8 md:py-6">
+        <div className="px-edge py-5 md:py-6">
           <Button variant="primary" onClick={onSaved}>
             {saved}
           </Button>

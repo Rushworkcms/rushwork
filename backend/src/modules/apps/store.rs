@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -11,7 +13,9 @@ use crate::{
         projects::{
             access::{ProjectDb, known},
             ids::{AppId, ProjectId},
+            permission::Permission,
         },
+        websites::dto::EnvironmentKind,
     },
 };
 
@@ -24,6 +28,7 @@ struct Row {
     name: String,
     description: String,
     permissions: Vec<String>,
+    environments: Vec<EnvironmentKind>,
     finder: String,
     created_by: Option<String>,
     created_at: OffsetDateTime,
@@ -37,6 +42,7 @@ impl From<Row> for Program {
             name: row.name,
             description: row.description,
             permissions: known(&row.permissions),
+            environments: row.environments.into_iter().collect(),
             token_start: format!("{START}{}...", row.finder),
             created_by: row.created_by,
             created_at: row.created_at,
@@ -47,7 +53,9 @@ impl From<Row> for Program {
 
 pub async fn list(db: &mut ProjectDb, id: Option<AppId>) -> Result<Vec<Program>, Error> {
     let rows: Vec<Row> = sqlx::query_as(
-        "select a.id, a.name, a.description, a.permissions, a.finder, u.name as created_by, a.created_at, a.last_used_at
+        "select a.id, a.name, a.description, a.permissions, array(
+                    select e.kind from app_environments x join environments e on e.project_id = x.project_id and e.id = x.environment_id
+                    where x.project_id = a.project_id and x.app_id = a.id) as environments, a.finder, u.name as created_by, a.created_at, a.last_used_at
          from apps a left join users u on u.id = a.created_by
          where a.project_id = $1 and a.removed_at is null and ($2::uuid is null or a.id = $2) order by lower(a.name), a.id",
     )
@@ -129,16 +137,78 @@ pub async fn remove(db: &mut ProjectDb, id: AppId) -> Result<bool, Error> {
     Ok(gone.rows_affected() == 1)
 }
 
-/// `None` when no app of this project has this ID.
-pub async fn permissions(db: &mut ProjectDb, id: UserId) -> Result<Option<Vec<String>>, Error> {
-    let permissions = sqlx::query_scalar(
-        "select permissions from apps where project_id = $1 and id = $2 and removed_at is null",
-    );
-    Ok(permissions
+/// Takes the place of the list before. Returns false when the project has no environment of one of these kinds.
+pub async fn set_environments(
+    db: &mut ProjectDb,
+    id: AppId,
+    kinds: &BTreeSet<EnvironmentKind>,
+) -> Result<bool, Error> {
+    sqlx::query("delete from app_environments where project_id = $1 and app_id = $2")
         .bind(db.project)
         .bind(id)
-        .fetch_optional(&mut **db)
-        .await?)
+        .execute(&mut **db)
+        .await?;
+    let kinds: Vec<_> = kinds.iter().copied().collect();
+    let set = sqlx::query(
+        "insert into app_environments (project_id, app_id, environment_id)
+         select project_id, $2, id from environments where project_id = $1 and kind = any ($3)",
+    )
+    .bind(db.project)
+    .bind(id)
+    .bind(&kinds)
+    .execute(&mut **db)
+    .await?;
+    Ok(set.rows_affected() == kinds.len() as u64)
+}
+
+/// Where an app may publish.
+pub async fn environments(
+    db: &mut ProjectDb,
+    id: Uuid,
+) -> Result<BTreeSet<EnvironmentKind>, Error> {
+    let kinds: Vec<EnvironmentKind> = sqlx::query_scalar(
+        "select e.kind from app_environments x join environments e on e.project_id = x.project_id and e.id = x.environment_id
+         where x.project_id = $1 and x.app_id = $2",
+    )
+    .bind(db.project)
+    .bind(id)
+    .fetch_all(&mut **db)
+    .await?;
+    Ok(kinds.into_iter().collect())
+}
+
+/// Empty when no app of this project has this ID.
+async fn permissions(db: &mut ProjectDb, id: UserId) -> Result<BTreeSet<Permission>, Error> {
+    let permissions: Option<Vec<String>> = sqlx::query_scalar(
+        "select permissions from apps where project_id = $1 and id = $2 and removed_at is null",
+    )
+    .bind(db.project)
+    .bind(id)
+    .fetch_optional(&mut **db)
+    .await?;
+    Ok(known(&permissions.unwrap_or_default()))
+}
+
+/// For work that an app planned. False when no app of this project has this ID.
+pub async fn may_publish(
+    db: &mut ProjectDb,
+    id: UserId,
+    kind: EnvironmentKind,
+) -> Result<bool, Error> {
+    let permissions = permissions(db, id).await?;
+    Ok(permissions.contains(&Permission::ContentPublish)
+        && environments(db, id.0).await?.contains(&kind))
+}
+
+/// For a release that an app started.
+pub async fn may_release_types(
+    db: &mut ProjectDb,
+    id: UserId,
+    kind: EnvironmentKind,
+) -> Result<bool, Error> {
+    let permissions = permissions(db, id).await?;
+    Ok(permissions.contains(&Permission::TypesManage)
+        && environments(db, id.0).await?.contains(&kind))
 }
 
 #[derive(sqlx::FromRow)]

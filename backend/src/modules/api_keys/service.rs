@@ -13,10 +13,10 @@ use crate::{
     workers::outbox::ProjectNews,
 };
 
-/// Tells the owners that a key ends soon, unless it was revoked, replaced or is gone.
+/// Tells the owners that a key ends soon, unless it was revoked, replaced or is gone, or the project is closed.
 pub async fn warn(database: &PgPool, project: ProjectId, key: KeyId) -> Result<(), Error> {
     let mut db = ProjectDb::open(database, project).await?;
-    if projects::read(&mut db).await?.is_none() {
+    if !projects::sends_letters(&mut db).await? {
         return Ok(());
     }
     let ends_at = store::read(&mut db, key).await?.and_then(|key| key.ends_at);

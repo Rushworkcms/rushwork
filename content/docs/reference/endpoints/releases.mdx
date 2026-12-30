@@ -1,0 +1,15 @@
+---
+title: Releases
+description: Compare two environments, check a release, start it, and see how far it is.
+api: Releases
+---
+
+The environment in the address is the target. `from` names the one that things come from.
+
+Ask in this order: compare, check, start. A check answers `200` with a list of `problems`, also when something is in the way. Without problems it answers `seen`, a fingerprint of the summary. Send it back to start the release. If anything in the summary changed meanwhile, the answer is `409` with `changed_meanwhile`, and you check again.
+
+You make the `id` of the release yourself, as a UUID. Sending the same one again answers with the release that exists already, so a program can safely repeat the request when it got no answer.
+
+Starting answers `202`, because the worker runs it. Ask for the release until `state` is `finished` or `failed`. [Releases](/docs/build/releases) explains the rules, and what each environment gets.
+
+The fields and answers below come from the server itself. [How the API works](/docs/reference/api) explains sign-in, tokens and limits, and [Errors](/docs/reference/errors) lists the codes that every endpoint can answer.

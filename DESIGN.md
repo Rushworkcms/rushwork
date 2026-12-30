@@ -467,15 +467,16 @@ Fixed to the left side of the shell. Expanded width 248px, collapsed width 64px.
 
 ### Navigation
 
-Only pages that exist are listed. In a project: Content, Types, Media, Members, Invitations, Roles, and Settings, in that order, as they are built. In a person's own settings: Appearance, Profile, Security, Devices, and Activity. No disabled or empty entries before that.
+Only pages that exist are listed. In a project: Overview, then the groups Content, Delivery, People and Project. Releases stand below Environments, and API below them. One entry can hold several pages as tabs, and stays marked on all of them. The last one holds Settings, Usage and Activity. In a person's own settings: Profile, Security, Devices, and Activity. No disabled or empty entries before that.
 
 ### Bottom section
 
 - Current user avatar, display name, and account menu.
 
-**Account menu.** As wide as the button that opens it. In this order: name and email, Settings, the theme, and Sign out.
+**Account menu.** 224px wide. In this order: Your account, Documentation, the theme, the layout, and Sign out.
 
 - The theme is one row: the word "Theme" on the left, and three icon buttons on the right for System, Dark, and Light. The chosen one has a `selected` fill. It applies at once and the menu stays open.
+- The layout is the same kind of row, with an icon for Centered and one for Wide. Phones do not have it, because there it changes nothing.
 - Each icon has an accessible name and shows it on hover.
 - Up and down treat the theme as one stop. Left and right move between its icons.
 
@@ -527,10 +528,18 @@ Compact and functional, 56px high. It contains:
 **Project picker.** Shows which project the person is in, and switches between their projects. It takes the place of the project's name in the path, so the name is never written twice.
 
 - The button is 32px high and only as wide as the name, up to 192px. It has a 20px avatar, the name, and an up and down arrow. It is 44px high on touch screens.
-- The menu is 224px wide and opens under the button: the projects, a line, and "All projects". The current one has a check.
+- It opens a panel of 256px under the button: a search field, the projects by name, a line, and "All projects". The current one has a check. Archived and suspended ones say so.
+- The search field has the focus. The arrow keys move into the list. The first 50 projects are there at once, and the server is asked only when there are more.
 - It is the same on phones and beside a collapsed sidebar. It never moves into the navigation.
 
-Search sits in the page header of the list it searches. Notifications are added when the product sends them.
+**Environment.** Which environment the lists show. It stands between the project and the page name, on the pages of Websites, API and Webhooks, and on the list of Content. Everywhere else it would mean nothing, so it is not there.
+
+- A menu under a button with the icon and the full name. Production is always written out, and never only a color.
+- The first line of the menu says what the choice does on this page. The options follow, with a check at the chosen one, then a line and "All environments".
+- The choice belongs to one project and one browser. After something is added or moved, it follows to the environment of that thing.
+- The line below a list says "Production only." and links to what the others have, so nothing seems to be missing. The environment has no column of its own there.
+
+Search and filters stand in one row under the page header of the list they belong to. They are part of the address, so a filtered list can be sent to somebody. Notifications are added when the product sends them.
 
 A thin line runs under the header. No blur or transparency.
 
@@ -544,6 +553,19 @@ Recommended desktop padding:
 - Vertical: 24px to 28px.
 
 Use consistent content alignment across pages.
+
+Each person chooses one of two layouts. A cookie keeps the choice, so the page arrives in the right width.
+
+| Layout         | What it does                                                                                            |
+| -------------- | ------------------------------------------------------------------------------------------------------- |
+| Wide (default) | Content uses the full width. From 1400px on, a website, a key or a member opens beside its list, 560px wide |
+| Centered       | Content is at most 1152px wide and stands in the middle. Lines still run to the edges                    |
+
+- Both have the same address and the same components. Below 1400px the details are always a page of their own.
+- The row of the open details has a `subtle` fill, and its button says Close. The name of the page stays the `h1`, and the name of the details is an `h2`.
+- The entry editor, the preview and the versions always use the full width.
+- The space at the sides comes from `px-edge`, `pl-edge` and `pr-edge` only. Never write a padding for the edge of a page by hand.
+- What stands inside the page asks for its own width with container queries (`@3xl:`), because beside a list it has less room than the window.
 
 Do not force every page into the same narrow maximum width.
 
@@ -1182,7 +1204,7 @@ Order: Appearance first, then Profile, Security, Devices, and Activity.
 | Font            | Geist, System, Legible          | `--font-sans`. Legible is Atkinson Hyperlegible Next              |
 | Link underlines | On hover, Always                | `quiet-link`                                                      |
 | Density         | Comfortable, Compact            | `--row-height`, `--row-space`, `--section-space`, `--header-space` |
-| Page width      | Full, Centered                  | `page-gutter`, `table-gutter`. Lines still run to the edges       |
+| Layout          | Wide, Centered                  | `px-edge`. In the account menu, see 6.4                           |
 | Sidebar         | Expanded, Collapsed             | `--sidebar-width`                                                 |
 | Guide marks     | Shown, Hidden                   | The + on crossings                                                |
 | Motion          | System, Reduced, Full           | Everything that moves. New animations need the `motion-off` variant |
@@ -1195,11 +1217,78 @@ Order: Appearance first, then Profile, Security, Devices, and Activity.
 - No match shows one line that repeats the search, with "Clear search".
 - A link to a section clears the search first.
 
+## Settings of a project
+
+Three parts on one page, as tabs with an address each: General, Website, Content.
+
+- General saves each value with its own button, because a name and a description have nothing to do with each other. Website and Content save the whole part at once.
+- The page says where a value goes and from when it counts, beside the button that saves it.
+- If somebody else saved the same part meanwhile, the server refuses, and the page says so. Nothing is overwritten unseen.
+- In an archived project everything can be read, and there is no button to save.
+
+## Steps
+
+Only for something that is created whole and needs several answers, such as a project. At most three.
+
+- All steps are one form. Going back loses nothing, and nothing is created before the last step.
+- A finished step shrinks to one line with its answer and a button "Change".
+- A problem that the server finds opens the step it belongs to.
+
+## Overview of a project
+
+In this order: facts, the warning that no website can read production, Needs attention, Next steps, Recent activity, Set up. Each part is there only when it has something to say and the role may see it.
+
+## One environment
+
+In this order: Content, Content types, Who reads it, Who may change it, Archive. While nothing can be published there because no type is released, that comes first, with the one step that solves it. Numbers stand in the name of a row, and the sentence below says the one thing that needs attention first: a lost DNS record, then one that is still missing, then the main website. Links from here also set the environment of the lists they lead to.
+
+A permission for production stands right below the one it belongs to. Ticking it ticks that one too.
+
+## API
+
+Three parts with an address each, as tabs: Settings, Keys, Explorer. A person sees only the parts that their role may open.
+
+- **Settings** changes nothing itself. Each group says how things are for the chosen environment and leads to the page that changes it.
+- **Limits of a key** stand between what never changes and what ends the key. A problem in a list of lines names the line and repeats it: "Line 2 is no address: 203.0.113.300."
+- In the wide layout, the list of keys drops the column with the requests while the details stand beside it.
+
+**Explorer.** The addresses at the left in 296px, the open one at the right. Where there is less room, a select takes the place of the list.
+
+- In this order: what the address does, Parameters, Answer, The same from your own program, Possible answers. The command shows only after an answer that worked.
+- Nobody types a key here, and no key is ever shown.
+- The answer says its number and its meaning in words. A wrong parameter is named at its field and once more in the answer.
+- Code keeps its lines and scrolls inside its own area. The page never becomes wider or endless.
+- Addresses that change something are not run from here. One link leads to the documentation.
+
+## Usage and limits
+
+**Usage** is one table: what, how much is used, the limit, and a bar for the share. Everybody in the project may see it, and nobody can change anything there.
+
+- A number that is saved only now and then says "About".
+- The bar is 6px high: a `subtle` track with a `control` bar, `warning` once nothing new fits. It has the numbers as its label. Without a limit there is no bar.
+- With less room, the limit moves below the number and the bar goes away.
+- When a project is full, a note above the title names both numbers and says first that everything keeps working, then the two ways out. The same sentence answers a form that adds one thing more.
+
+**Limits of a project** is a page for the server owner, opened from the list of projects. Each field says what is used and what the server allows. An empty field uses the value of the server. After saving, the list says what the project may do now, in a sentence.
+
+## Releases
+
+A list, a page for a new one, and a page for each one.
+
+- **A new one** has two states at one address: choosing, then the summary or the problems. Going back to the choice loses nothing.
+- The difference is a word, New or Changed, and a sentence that names it. Never a color alone.
+- **The summary** says each version and each field in a full sentence, and what stays where it is. The button names the target: "Release to production".
+- **Problems** come in one list, all at once. Each row says what is wrong and holds the one action that solves it: Add, Leave out, or Open entry.
+- If something changed after the summary, a new summary takes its place and says so. The old button never starts it.
+- **While it runs** a thin line shows the progress in `foreground`, with the count in words beside it. The page follows by itself, and says that it can be left.
+- **After a failure** the first sentence says that nothing was changed. Then the reasons, and one button that starts again with the same choice.
+
 ## Accounts, projects and people
 
 The approved canvas "Rushwork auth screens" is the reference. Its rules:
 
 - Every signed-out page uses the split screen from section 6A.
+- A row with more than one action has a menu of three dots, with pages first and questions after a line. A row with one action has a button.
 - Lists are tables. Changing a role, removing a person, and cancelling an invitation are asked in the row itself.
 - Deleting a project asks for its name. The project closes at once, and an owner can restore it for 30 days. "Deleted projects" shows them to owners only.
 - An action that is not possible says why in place of its button.
@@ -1218,11 +1307,9 @@ Every data-driven page must support:
 - Partial data.
 - Permission denied.
 
-Page loads use the weave loader. Parts of a page use the section loader or simple skeletons.
+A page that is loading keeps its shape: the title and the columns are already there, and still `subtle` bars stand where the values will be. One sentence says what is loading. The bars appear after 300ms, so a quick page never shows them. `Loading` in `src/components/layout/loading.jsx` knows the columns of every list, so change them there too.
 
-Skeletons must use solid neutral colors.
-
-Avoid animated gradient skeletons.
+The bars do not move.
 
 Errors should provide a clear explanation and an actionable recovery option.
 
@@ -1293,6 +1380,7 @@ These look like common patterns, but the project owner asked for them, and each 
 - **Dark by default.** Light and System ship with it and get equal attention.
 - **Project picker in the header.** Small, and beside the navigation. Not in the sidebar, and not a large list on phones.
 - **Theme as one row of icons** in the account menu, in place of three rows of text. The settings page keeps its theme cards.
+- **Two layouts, chosen by each person.** Some people want lines that are easy to read, others want to see a list and its details at once.
 - **Devices are not in the account menu.** They are a page in the settings.
 - **Split screen for every signed-out page.** Chosen by the owner from the drawn options.
 - **Deleted projects stay for 30 days.** Chosen by the owner over deleting at once.

@@ -1,6 +1,8 @@
 //! The questions that websites ask. Each exists twice: once on published copies only, and once with drafts.
 //! The delivery role has no right to the tables of the second one.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value};
 use sqlx::types::Json;
 use time::OffsetDateTime;
@@ -14,6 +16,7 @@ use super::{
 use crate::{
     error::Error,
     modules::{
+        content::shape::Schema,
         projects::{
             access::ProjectDb,
             ids::{EntryId, TypeId},
@@ -28,10 +31,16 @@ pub struct Scope {
     environments: Vec<Uuid>,
     drafts: bool,
     preview: Option<EntryId>,
+    /// By the key of the type: the fields that each language has for itself.
+    localized: Json<BTreeMap<String, Vec<String>>>,
 }
 
 impl Scope {
-    pub async fn new(db: &mut ProjectDb, access: &KeyAccess) -> Result<Self, Error> {
+    pub async fn new(
+        db: &mut ProjectDb,
+        access: &KeyAccess,
+        schema: &Schema,
+    ) -> Result<Self, Error> {
         let below = access.environment_kind != EnvironmentKind::Production;
         let environments = sqlx::query_scalar(
             "select id from environments where project_id = $1 and (id = $2 or ($3 and kind = 'production'))",
@@ -44,6 +53,16 @@ impl Scope {
             environments: environments.fetch_all(&mut **db).await?,
             drafts: access.drafts || access.preview.is_some(),
             preview: access.preview,
+            localized: Json(
+                schema
+                    .0
+                    .iter()
+                    .map(|(key, of)| {
+                        let own = of.fields.iter().filter(|field| field.localized);
+                        (key.clone(), own.map(|field| field.key.clone()).collect())
+                    })
+                    .collect(),
+            ),
         })
     }
 }
@@ -90,7 +109,7 @@ macro_rules! drafts {
 }
 
 /// One query over published copies and the same with drafts. `d.document` also holds the values that
-/// the main language ($4) shares with the others.
+/// the main language ($4) shares with the others. $5 names the fields of each type that it does not share.
 macro_rules! both {
     ($select:expr, $rest:expr) => {
         (
@@ -121,9 +140,9 @@ macro_rules! from {
         "from live l
          join content_types t on t.project_id = $1 and t.id = l.type_id
          left join live m on m.entry_id = l.entry_id and m.language = $4 and l.language <> $4
-         cross join lateral (select coalesce(m.document - array(
-             select f.key from content_fields f where f.project_id = $1 and f.type_id = l.type_id and f.localized
-         ), '{}') || l.document as document) d "
+         cross join lateral (select case when m.document is null then l.document else (m.document - array(
+             select jsonb_array_elements_text($5 -> t.key)
+         )) || l.document end as document) d "
     };
 }
 
@@ -138,11 +157,12 @@ macro_rules! rows {
     };
 }
 
+/// Opening a document costs far more than finding it. So a list without a filter opens only those of its page.
 macro_rules! filtered {
     () => {
-        "where l.type_id = $5 and l.language = $6 and d.document @> $7
+        "where l.type_id = $6 and l.language = $7 and ($8 = '{}' or d.document @> $8)
          and not exists (
-             select 1 from unnest($8::text[], $9::jsonb[], $10::jsonb[]) r (key, least, most)
+             select 1 from unnest($9::text[], $10::jsonb[], $11::jsonb[]) r (key, least, most)
              where d.document -> r.key is null or d.document -> r.key < r.least or d.document -> r.key > r.most)"
     };
 }
@@ -158,7 +178,7 @@ pub struct Place<'a> {
 }
 
 /// Returns one page, and how many there are on all pages.
-/// ponytail: filters and sorting read every entry of the type. Add an index table when a project has many thousands.
+/// ponytail: a filter or a sorting opens every entry of the type. Add an index table when a type has many thousands.
 pub async fn list(
     db: &mut ProjectDb,
     place: &Place<'_>,
@@ -166,6 +186,10 @@ pub async fn list(
     listing: &Listing,
     filters: &Filters,
 ) -> Result<(Vec<Row>, i64), Error> {
+    // PostgreSQL would soon keep one plan for all lists. That one opens every entry, whatever was asked for.
+    sqlx::query("set local plan_cache_mode = force_custom_plan")
+        .execute(&mut **db)
+        .await?;
     let keys: Vec<&str> = filters
         .ranges
         .iter()
@@ -182,6 +206,7 @@ pub async fn list(
         .bind(&scope.environments)
         .bind(scope.preview)
         .bind(place.main)
+        .bind(&scope.localized)
         .bind(of)
         .bind(place.language)
         .bind(Json(&filters.equal))
@@ -194,10 +219,10 @@ pub async fn list(
         scope,
         rows!(concat!(
             filtered!(),
-            " order by case when not $12 then d.document -> $11 end asc nulls last,
-                       case when $12 then d.document -> $11 end desc nulls last,
+            " order by case when $12 is not null and not $13 then d.document -> $12 end asc nulls last,
+                       case when $12 is not null and $13 then d.document -> $12 end desc nulls last,
                        l.first_published_at desc, l.entry_id desc
-              limit $13 offset $14"
+              limit $14 offset $15"
         )),
     ));
     let rows = rows
@@ -205,6 +230,7 @@ pub async fn list(
         .bind(&scope.environments)
         .bind(scope.preview)
         .bind(place.main)
+        .bind(&scope.localized)
         .bind(of)
         .bind(place.language)
         .bind(Json(&filters.equal))
@@ -231,7 +257,7 @@ pub async fn one(
     let row = sqlx::query_as(chosen(
         place.scope,
         rows!(
-            "where l.type_id = $5 and l.language = $6 and ($7::uuid is null or l.entry_id = $7) and ($8::text is null or l.slug = $8)
+            "where l.type_id = $6 and l.language = $7 and ($8::uuid is null or l.entry_id = $8) and ($9::text is null or l.slug = $9)
              order by l.published_at desc, l.entry_id desc limit 1"
         ),
     ));
@@ -240,6 +266,7 @@ pub async fn one(
         .bind(&place.scope.environments)
         .bind(place.scope.preview)
         .bind(place.main)
+        .bind(&place.scope.localized)
         .bind(of)
         .bind(place.language)
         .bind(id)
@@ -257,8 +284,8 @@ pub async fn of_ids(
     let rows = sqlx::query_as(chosen(
         place.scope,
         rows!(
-            "where l.entry_id = any($6) and (l.language = $5 or (l.language = $4 and not exists (
-                 select 1 from live o where o.entry_id = l.entry_id and o.language = $5)))"
+            "where l.entry_id = any($7) and (l.language = $6 or (l.language = $4 and not exists (
+                 select 1 from live o where o.entry_id = l.entry_id and o.language = $6)))"
         ),
     ));
     Ok(rows
@@ -266,6 +293,7 @@ pub async fn of_ids(
         .bind(&place.scope.environments)
         .bind(place.scope.preview)
         .bind(place.main)
+        .bind(&place.scope.localized)
         .bind(place.language)
         .bind(ids)
         .fetch_all(&mut **db)
@@ -277,4 +305,24 @@ pub async fn languages(db: &mut ProjectDb) -> Result<Vec<DeliveredLanguage>, Err
         "select code, main from languages where project_id = $1 order by main desc, code",
     );
     Ok(rows.bind(db.project).fetch_all(&mut **db).await?)
+}
+
+/// Whether something that the caller may read shows this file.
+pub async fn uses(db: &mut ProjectDb, scope: &Scope, file: Uuid) -> Result<bool, Error> {
+    let shown = sqlx::query_scalar(if scope.drafts {
+        "select exists (select 1 from published_media where project_id = $1 and media_id = $2 and environment_id = any($3))
+             or exists (select 1 from entry_media m
+                        join entries e on e.project_id = m.project_id and e.id = m.entry_id and e.deleted_at is null
+                        where m.project_id = $1 and m.media_id = $2 and ($4::uuid is null or m.entry_id = $4))"
+    } else {
+        "select $4::uuid is null
+             and exists (select 1 from published_media where project_id = $1 and media_id = $2 and environment_id = any($3))"
+    });
+    Ok(shown
+        .bind(db.project)
+        .bind(file)
+        .bind(&scope.environments)
+        .bind(scope.preview)
+        .fetch_one(&mut **db)
+        .await?)
 }

@@ -11,6 +11,7 @@ id!(FieldId);
 id!(EntryId);
 id!(MediaId);
 id!(PlanId);
+id!(ReleaseId);
 id!(WebhookId);
 id!(MessageId);
 id!(AppId);

@@ -54,20 +54,26 @@ export const readProject = cache(async (project, path = "") => {
   throw new Error("The project could not be read");
 });
 
-export const readProjects = cache((after) =>
-  readMine(`/projects${after ? `?after=${encodeURIComponent(after)}` : ""}`),
-);
+/** `filters` are the names that the server knows. Empty ones are left out. */
+export function readProjects(filters) {
+  const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value));
+  return readMine(`/projects${query.size ? `?${query}` : ""}`);
+}
+
+/** Only what the picker shows: address, name and state. */
+export const readProjectNames = () => readMine("/projects/names");
 
 /** Only for the person who runs the server. For everyone else the page does not exist. */
-export async function readServerProjects(after) {
-  const { status, body } = await readAs(
-    `/api/v1/installation/projects${after ? `?after=${encodeURIComponent(after)}` : ""}`,
-  );
+async function readAsServerOwner(path) {
+  const { status, body } = await readAs(`/api/v1/installation/projects${path}`);
   if (status === 401) redirect("/");
   if (status === 404) notFound();
   if (status !== 200) throw new Error("The projects could not be read");
   return body;
 }
+
+export const readServerProjects = (after) => readAsServerOwner(after ? `?after=${encodeURIComponent(after)}` : "");
+export const readServerLimits = (project) => readAsServerOwner(`/${encodeURIComponent(project)}/limits`);
 
 export const readAccount = () => readMine("/account/profile");
 export const readSecurity = () => readMine("/account/security");

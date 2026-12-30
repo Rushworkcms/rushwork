@@ -44,23 +44,26 @@ Use `code` in your program. `message` is for people and can change. `request_id`
 
 All of them have status `409`, because the request was right but the project is in the way.
 
-| Code                       | Meaning                                                                            |
-| -------------------------- | ---------------------------------------------------------------------------------- |
-| `changed_meanwhile`        | Someone saved a newer version. Read it, then send its number                       |
-| `no_storage`               | This server has no [storage](/docs/run/storage) for files                          |
-| `in_use`                   | Entries, types or fields still use it                                              |
-| `has_entries`              | Something that is possible only without entries. Deleted entries count for 30 days |
-| `entry_deleted`            | Restore the entry first                                                            |
-| `still_live`               | The entry is published. Take it offline first                                      |
-| `main_language_first`      | Publish the main language before the others                                        |
-| `no_preview`, `no_address` | The [preview](/docs/build/preview) is not set up, or the entry has no address      |
-| `review_needed`            | Someone else has to approve this version before it goes to production              |
-| `own_version`              | You wrote this version, so someone else has to approve it                          |
-| `already_exists`           | A type of the kind "single" has its one entry already                              |
-| `main_language`            | The main language cannot be removed                                                |
-| `too_many`                 | The project is at a [limit](/docs/build/content-types#limits)                      |
-| `webhook_off`              | Switch the webhook on first                                                        |
-| `more_than_you`            | The app can do more than your role allows, so you cannot make its token            |
+| Code                       | Meaning                                                                                          |
+| -------------------------- | ------------------------------------------------------------------------------------------------ |
+| `changed_meanwhile`        | Someone saved a newer version. Read it, then send its number. For a release: check it again      |
+| `types_not_released`       | This environment does not have the content type yet. [Release it](/docs/build/releases) first    |
+| `no_storage`               | This server has no [storage](/docs/run/storage) for files                                        |
+| `in_use`                   | Entries, types or fields still use it                                                            |
+| `is_share_picture`         | This picture is the share picture in the settings of the project. Choose another one there first |
+| `has_entries`              | Something that is possible only without entries. Deleted entries count for 30 days               |
+| `entry_deleted`            | Restore the entry first                                                                          |
+| `still_live`               | The entry is published. Take it offline first                                                    |
+| `main_language_first`      | Publish the main language before the others                                                      |
+| `no_preview`, `no_address` | The [preview](/docs/build/preview) is not set up, or the entry has no address                    |
+| `review_needed`            | Someone else has to approve this version before it goes to production                            |
+| `own_version`              | You wrote this version, so someone else has to approve it                                        |
+| `already_exists`           | A type of the kind "single" has its one entry already                                            |
+| `main_language`            | The main language cannot be removed                                                              |
+| `too_many`                 | The project is at a [limit](/docs/build/content-types#limits)                                    |
+| `limit_reached`            | The project is at a [limit of this server](/docs/manage/usage). The message has the numbers      |
+| `webhook_off`              | Switch the webhook on first                                                                      |
+| `more_than_you`            | The app can do more than your role allows, so you cannot make its token                          |
 
 ## Codes of signing in
 
@@ -78,19 +81,20 @@ All of them have status `409`, because the request was right but the project is 
 
 These have status `409` too.
 
-| Code                   | Meaning                                                                           |
-| ---------------------- | --------------------------------------------------------------------------------- |
-| `already_member`       | This address belongs to the project already                                       |
-| `other_address`        | The invitation is for another address than the one of this account                |
-| `last_owner`           | The only owner cannot leave or get another role. Make someone else an owner first |
-| `built_in`             | The role Owner cannot be changed or removed                                       |
-| `role_in_use`          | Someone still has this role. Give them another one first                          |
-| `already_added`        | The project has this website already                                              |
-| `not_verified`         | The website has no DNS record yet that proves the name is yours                   |
-| `still_verified`       | The website is verified, so it needs no new record                                |
-| `ended`                | The time for this DNS record is over. Get a new one                               |
-| `environment_archived` | Reopen the environment first                                                      |
-| `always_there`         | Production and development cannot be archived                                     |
+| Code                   | Meaning                                                                            |
+| ---------------------- | ---------------------------------------------------------------------------------- |
+| `already_member`       | This address belongs to the project already                                        |
+| `other_address`        | The invitation is for another address than the one of this account                 |
+| `last_owner`           | The only owner cannot leave or get another role. Make someone else an owner first  |
+| `built_in`             | The role Owner cannot be changed or removed                                        |
+| `role_in_use`          | Someone still has this role. Give them another one first                           |
+| `already_added`        | The project has this website already                                               |
+| `not_verified`         | The website has no DNS record yet that proves the name is yours                    |
+| `still_verified`       | The website is verified, so it needs no new record                                 |
+| `ended`                | The time for this DNS record is over. Get a new one                                |
+| `environment_archived` | Reopen the environment first                                                       |
+| `key_ended`            | This key has ended or was revoked, so its limits cannot change. Create another one |
+| `always_there`         | Production and development cannot be archived                                      |
 
 ## Projects you cannot see
 
@@ -98,8 +102,9 @@ A project you do not belong to answers `404`, the same as one that never existed
 
 ## Codes of the delivery API
 
-| Status | Code                 | Meaning                                                            |
-| ------ | -------------------- | ------------------------------------------------------------------ |
-| 401    | `key_invalid`        | The key is wrong, has ended or was revoked                         |
-| 403    | `origin_not_allowed` | The website is not verified for the environment of this public key |
-| 403    | `browser_refused`    | A secret key came from a browser. Revoke it                        |
+| Status | Code                  | Meaning                                                                                  |
+| ------ | --------------------- | ---------------------------------------------------------------------------------------- |
+| 401    | `key_invalid`         | The key is wrong, has ended or was revoked                                               |
+| 403    | `origin_not_allowed`  | The website is not verified for the environment of this public key                       |
+| 403    | `browser_refused`     | A secret key came from a browser. Revoke it                                              |
+| 403    | `address_not_allowed` | The key is right, but works only from [other networks](/docs/build/api-keys#limit-a-key) |

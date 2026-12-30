@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
-import { signInAs } from "./helpers.js";
+import { signInAs, test } from "./helpers.js";
 
 // One stand-in server holds one state, so these run one after another in one browser.
 test.describe.configure({ mode: "serial" });

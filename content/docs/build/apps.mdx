@@ -17,7 +17,9 @@ You need a role that includes "Add, change and remove apps".
 
 3. Choose its permissions. You can only give what your own role holds.
 
-4. Copy the token. It is shown once, because Rushwork keeps only a fingerprint of it.
+4. If it may publish, choose where. A new app starts with development only. You can add production only if you may publish there yourself.
+
+5. Copy the token. It is shown once, because Rushwork keeps only a fingerprint of it.
 
 ## Use it
 
@@ -52,6 +54,8 @@ export async function importArticle(title, address) {
 ```
 
 The word after `/projects/` is in the address of the Studio when your project is open. Together with a [webhook](/docs/build/webhooks), an app can also act on changes.
+
+This one publishes to production, so production has to be ticked under **Where it may publish**.
 
 ## What an app can get
 

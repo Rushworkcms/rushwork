@@ -46,7 +46,7 @@ async fn open(app: &App, token: &Token) -> Result<Open, Error> {
         .await?
         .ok_or(Error::LinkInvalid)?;
     let mut db = ProjectDb::open(&app.database, project).await?;
-    let project = projects::read(&mut db).await?.ok_or(Error::LinkInvalid)?;
+    let project = projects::hold(&mut db).await?.ok_or(Error::LinkInvalid)?;
     let waiting = store::waiting(&mut db, token)
         .await?
         .ok_or(Error::LinkInvalid)?;

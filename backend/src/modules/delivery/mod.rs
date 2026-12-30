@@ -2,6 +2,7 @@
 
 pub mod access;
 pub mod dto;
+pub mod explorer;
 pub mod handlers;
 mod query;
 mod render;

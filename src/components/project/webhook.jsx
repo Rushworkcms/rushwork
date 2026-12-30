@@ -13,6 +13,7 @@ import { Question } from "@/components/ui/question";
 import { RowAction } from "@/components/ui/row-actions";
 import { Status } from "@/components/ui/status";
 import { When } from "@/components/ui/when";
+import { confirmAt } from "@/lib/confirm";
 import { leaveNews } from "@/lib/news";
 import { useQuestions } from "@/lib/questions";
 import { eventName } from "@/lib/webhooks";
@@ -59,7 +60,7 @@ function Messages({ base, messages, more, before, mayAct, act, setNews, router, 
 
   return (
     <Section>
-      <div className="flex flex-wrap items-start justify-between gap-4 px-4 pt-5 pb-4 md:px-8 md:pt-6">
+      <div className="flex flex-wrap items-start justify-between gap-4 px-edge pt-5 pb-4 md:pt-6">
         <div>
           <h2 className="text-lg leading-[1.4] font-medium">Messages</h2>
           <p className="text-muted">What was sent in the last 7 days, the newest first.</p>
@@ -120,12 +121,12 @@ function Messages({ base, messages, more, before, mayAct, act, setNews, router, 
           })}
         />
       ) : (
-        <p className="px-4 pb-6 text-muted md:px-8">
+        <p className="px-edge pb-6 text-muted">
           {before ? "There is nothing older than this." : "Nothing was sent yet. Send a test message to try it."}
         </p>
       )}
       {(more || before) && (
-        <nav aria-label="Pages" className="flex flex-wrap gap-3 px-4 py-5 md:px-8">
+        <nav aria-label="Pages" className="flex flex-wrap gap-3 px-edge py-5">
           {before && (
             <Button asChild>
               <Link href={`${base}/webhooks/${id}`}>Newest</Link>
@@ -142,7 +143,7 @@ function Messages({ base, messages, more, before, mayAct, act, setNews, router, 
   );
 }
 
-export function Webhook({ project, base, detail, list, environments, before, first }) {
+export function Webhook({ project, base, detail, list, before, first }) {
   const { asking, news, setNews, ask, close, act, router } = useQuestions(first);
   const [renewed, setRenewed] = useState(null);
   const { id, name, url, environment, events, off } = detail;
@@ -206,15 +207,18 @@ export function Webhook({ project, base, detail, list, environments, before, fir
             className="gap-0"
             words={WORDS}
             prepare={(values) => ({ ...withEvents(values), on: !off })}
+            explain={(error) => {
+              if (error.code === "step_up_required") window.location.assign(confirmAt(path));
+            }}
             onDone={(_, { name }) => {
               setNews(`${name} is saved.`);
               window.scrollTo(0, 0);
               router.refresh();
             }}
           >
-            <WebhookFields webhook={detail} environments={environments} />
+            <WebhookFields webhook={detail} environments={project.environments} />
             <Section>
-              <div className="px-4 py-5 md:px-8 md:py-6">
+              <div className="px-edge py-5 md:py-6">
                 <SubmitButton working="Saving...">Save webhook</SubmitButton>
               </div>
             </Section>

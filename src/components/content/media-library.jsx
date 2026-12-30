@@ -3,7 +3,6 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CaretDownIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
 
 import { MediaPicture } from "@/components/content/media-picture";
 import { NoStorage, UploadButton, UploadList, useUploads } from "@/components/content/uploads";
@@ -12,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { DataTable, NarrowOnly } from "@/components/ui/data-table";
 import { RowLink, RowName } from "@/components/ui/row-actions";
 import { TextLink } from "@/components/ui/text-link";
+import { Filter, SearchField, Toolbar, withFilters } from "@/components/ui/toolbar";
 import { When } from "@/components/ui/when";
 import { cn } from "@/lib/cn";
 import { MEDIA_KINDS, sizeText } from "@/lib/media";
@@ -25,61 +25,19 @@ const COLUMNS = [
   { name: "Actions", quiet: true, width: "w-px" },
 ];
 
-const at = (base, filters) => {
-  const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value));
-  return `${base}/media${query.size ? `?${query}` : ""}`;
-};
+const at = (base, filters) => withFilters(`${base}/media`, filters);
 
 function Filters({ base, filters }) {
-  const router = useRouter();
-  const form = useRef(null);
-  const go = (event) => {
-    event?.preventDefault();
-    const { kinds, q } = Object.fromEntries(new FormData(form.current));
-    router.push(at(base, { kinds, q: q.trim() }));
-  };
   return (
-    <form ref={form} role="search" onSubmit={go} className="flex flex-wrap gap-3 px-4 pb-5 md:px-8">
-      <div className="relative">
-        <select
-          name="kinds"
-          aria-label="Kind"
-          defaultValue={filters.kinds ?? ""}
-          onChange={() => go()}
-          className="h-9 appearance-none rounded-md bg-subtle pr-8 pl-3 font-medium max-md:h-11 max-md:text-lg pointer-coarse:h-11"
-        >
-          <option value="">Every kind</option>
-          {Object.entries(MEDIA_KINDS).map(([kind, [, name]]) => (
-            <option key={kind} value={kind}>
-              {name}
-            </option>
-          ))}
-        </select>
-        <CaretDownIcon
-          size={14}
-          aria-hidden="true"
-          className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-muted"
-        />
-      </div>
-      <div className="relative min-w-0 flex-1 sm:max-w-80">
-        <MagnifyingGlassIcon
-          size={16}
-          aria-hidden="true"
-          className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted"
-        />
-        <input
-          name="q"
-          type="search"
-          aria-label="Search names"
-          placeholder="Search names"
-          defaultValue={filters.q ?? ""}
-          className="h-9 w-full rounded-md border border-transparent bg-subtle pr-3 pl-9 outline-none placeholder:text-muted focus:border-control focus-visible:outline-none max-md:h-11 max-md:text-lg pointer-coarse:h-11"
-        />
-      </div>
-      <Button type="submit" size="compact">
-        Search
-      </Button>
-    </form>
+    <Toolbar at={(values) => at(base, values)}>
+      <Filter
+        label="Kind"
+        name="kinds"
+        value={filters.kinds}
+        options={[["", "Every kind"], ...Object.entries(MEDIA_KINDS).map(([kind, [, name]]) => [kind, name])]}
+      />
+      <SearchField label="Search names" name="q" defaultValue={filters.q ?? ""} />
+    </Toolbar>
   );
 }
 
@@ -90,7 +48,7 @@ function Nothing({ base, filters, mayUpload }) {
   else if (filters.kinds) text = "There is no file of this kind yet.";
   else if (mayUpload) text = "No file is here yet. Drop pictures, videos, sound or documents here, or choose them.";
   return (
-    <p className="flex flex-wrap items-center gap-3 px-4 py-6 text-muted md:px-8">
+    <p className="flex flex-wrap items-center gap-3 px-edge py-6 text-muted">
       {text}
       {(filters.q || filters.kinds) && <TextLink href={at(base, {})}>Show every file</TextLink>}
     </p>
@@ -153,11 +111,11 @@ export function MediaLibrary({ project, base, media, more, most_bytes: mostBytes
         )}
       </PageHeader>
       {allowed && !mostBytes && (
-        <p className="px-4 pb-5 md:px-8">
+        <p className="px-edge pb-5">
           <NoStorage />
         </p>
       )}
-      <UploadList {...uploads} className="border-t px-4 md:px-8" />
+      <UploadList {...uploads} className="border-t px-edge" />
       <Filters key={JSON.stringify(filters)} base={base} filters={filters} />
       <Section>
         {media.length ? (
@@ -204,7 +162,7 @@ export function MediaLibrary({ project, base, media, more, most_bytes: mostBytes
         )}
       </Section>
       {(more || filters.after) && (
-        <nav aria-label="Pages" className="flex flex-wrap gap-3 px-4 py-5 md:px-8">
+        <nav aria-label="Pages" className="flex flex-wrap gap-3 px-edge py-5">
           {filters.after && (
             <Button asChild>
               <Link href={at(base, { ...filters, after: "" })}>Newest</Link>

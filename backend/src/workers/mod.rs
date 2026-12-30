@@ -3,7 +3,7 @@
 pub mod letters;
 pub mod outbox;
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use ipnet::IpNet;
@@ -13,11 +13,15 @@ use lettre::{
 };
 use secrecy::ExposeSecret;
 use sqlx::PgPool;
-use tokio::{sync::watch, time::Instant};
+use tokio::{
+    sync::{Mutex, watch},
+    time::Instant,
+};
 use url::Url;
+use uuid::Uuid;
 
 use crate::{
-    config::{Key, MailSettings},
+    config::{Key, MailSettings, Settings},
     error::Error,
     modules::{
         api_keys,
@@ -27,6 +31,7 @@ use crate::{
         },
         collaboration, content, installation, media, projects,
         projects::access::ProjectDb,
+        usage,
         webhooks::sender::Sender,
         websites,
     },
@@ -52,6 +57,11 @@ pub struct Worker {
     storage: Option<Arc<Storage>>,
     signing_key: Key,
     webhook_networks: Vec<IpNet>,
+    /// How much work of one project may run at the same time, unless it has a limit of its own.
+    share: i32,
+    /// Whose job was taken last in each lane. Only one job is taken at a time, so the next one always knows the last turn,
+    /// and the worker waits for the others with one connection instead of eleven.
+    turns: Mutex<HashMap<Lane, Uuid>>,
 }
 
 enum Failure {
@@ -69,12 +79,9 @@ impl From<Error> for Failure {
 impl Worker {
     pub fn new(
         database: PgPool,
-        public_url: Url,
+        settings: Settings,
         mail: MailSettings,
         dns: Arc<dyn Dns>,
-        storage: Option<Arc<Storage>>,
-        signing_key: Key,
-        webhook_networks: Vec<IpNet>,
     ) -> anyhow::Result<Self> {
         let transport =
             AsyncSmtpTransport::<Tokio1Executor>::from_url(mail.smtp_url.expose_secret())
@@ -84,13 +91,19 @@ impl Worker {
                 .build();
         Ok(Self {
             database,
-            public_url,
+            public_url: settings.public_url,
             from: mail.from,
             transport,
             dns,
-            storage,
-            signing_key,
-            webhook_networks,
+            storage: settings
+                .storage
+                .map(Storage::new)
+                .transpose()?
+                .map(Arc::new),
+            signing_key: settings.signing_key,
+            webhook_networks: settings.webhook_networks,
+            share: settings.limits.jobs,
+            turns: Mutex::default(),
         })
     }
 
@@ -100,11 +113,19 @@ impl Worker {
         let webhooks = || self.follow(Lane::Webhooks, stopped.clone());
         tokio::join!(
             self.follow(Lane::Main, stopped.clone()),
-            // Four at once, so one slow receiver does not hold up the others.
+            // Eight at once, and one project gets half of them at most, unless the owner of the server gave it more.
+            // So neither a slow receiver nor a busy project holds up the others.
             webhooks(),
             webhooks(),
             webhooks(),
             webhooks(),
+            webhooks(),
+            webhooks(),
+            webhooks(),
+            webhooks(),
+            // Only one: a large picture can need half the memory of the worker.
+            self.follow(Lane::Slow, stopped.clone()),
+            self.follow(Lane::Releases, stopped.clone()),
             async {
                 stop.await;
                 stopping.send_replace(true);
@@ -133,11 +154,24 @@ impl Worker {
 
     /// Returns false when nothing was waiting in any lane.
     pub async fn work_once(&self) -> Result<bool, Error> {
-        Ok(self.work(Lane::Main).await? || self.work(Lane::Webhooks).await?)
+        Ok(self.work(Lane::Main).await?
+            || self.work(Lane::Webhooks).await?
+            || self.work(Lane::Slow).await?
+            || self.work(Lane::Releases).await?)
+    }
+
+    async fn take(&self, lane: Lane) -> Result<Option<Job>, Error> {
+        let mut turns = self.turns.lock().await;
+        let last = turns.get(&lane).copied().unwrap_or_default();
+        let job = outbox::take(&self.database, lane, last, self.share).await?;
+        if let Some(job) = &job {
+            turns.insert(lane, job.turn());
+        }
+        Ok(job)
     }
 
     async fn work(&self, lane: Lane) -> Result<bool, Error> {
-        let Some(job) = outbox::take(&self.database, lane).await? else {
+        let Some(job) = self.take(lane).await? else {
             return Ok(false);
         };
         let done = if job.is_mail {
@@ -179,7 +213,7 @@ impl Worker {
             Some(Task::TidyUpload { project, media }) => {
                 media::service::tidy(database, self.storage()?, project, media).await?;
             }
-            Some(Task::EraseFiles { files }) => {
+            Some(Task::EraseFiles { files, .. }) => {
                 media::service::erase_files(self.storage()?, &files).await?;
             }
             Some(Task::CheckWebsite { project, website }) => {
@@ -193,6 +227,9 @@ impl Worker {
             }
             Some(Task::RunPlan { project, plan }) => {
                 content::plans::run(database, project, plan).await?;
+            }
+            Some(Task::RunRelease { project, release }) => {
+                content::releases::run::run(database, project, release, job.tries).await?;
             }
             Some(Task::SendWebhook { project, message }) => {
                 let sender = Sender {
@@ -370,5 +407,5 @@ pub async fn clean(database: &PgPool) -> Result<(), Error> {
     ] {
         sqlx::query(statement).execute(database).await?;
     }
-    Ok(())
+    usage::store::forget_old(database).await
 }

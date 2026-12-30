@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
 import {
   answerApi,
@@ -6,6 +6,7 @@ import {
   expectNothingCutOff,
   openMenuOnPhone,
   signInAs,
+  test,
   watchForProblems,
 } from "./helpers.js";
 

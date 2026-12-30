@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { environmentOptions } from "@/components/project/add-website";
+import { KeyLimitFields } from "@/components/project/key-limits";
 import { ShownOnce } from "@/components/project/shown-once";
 import { BackLink, PageHeader, Section, SettingsGroup } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
@@ -14,6 +15,9 @@ import { Field } from "@/components/ui/field";
 import { Form, FormField, SubmitButton } from "@/components/ui/form";
 import { Day } from "@/components/ui/when";
 import { confirmAt } from "@/lib/confirm";
+import { rememberEnvironment } from "@/lib/environments";
+import { LIMIT_WORDS, limitsOf, wrongLimit } from "@/lib/key-limits";
+import { mayManageKeysOf } from "@/lib/permissions";
 import { thingName } from "@/lib/problems";
 
 const KINDS = [
@@ -82,8 +86,11 @@ export function ShownKey({ created, onSaved }) {
   );
 }
 
-export function NewKey({ base, environments }) {
+/** `chosen` is the environment of the lists, and `most` the requests a minute that the project may get. */
+export function NewKey({ project, base, chosen, most }) {
   const router = useRouter();
+  const open = environmentOptions(project.environments);
+  const options = open.filter(([environment]) => mayManageKeysOf(project, environment));
   const [created, setCreated] = useState(null);
   const [kind, setKind] = useState("secret");
 
@@ -105,14 +112,21 @@ export function NewKey({ base, environments }) {
       <Form
         path={`${base}/keys`}
         className="gap-0"
-        words={thingName("key")}
+        words={{ ...thingName("key"), ...LIMIT_WORDS }}
+        check={wrongLimit(most)}
         tooMany="new keys"
-        prepare={({ drafts, ...values }) => ({ ...values, drafts: values.kind === "secret" && drafts === "yes" })}
+        prepare={({ drafts, ...values }) => ({
+          ...values,
+          ...limitsOf(values),
+          drafts: values.kind === "secret" && drafts === "yes",
+        })}
         explain={(error) => {
           if (error.code === "step_up_required") window.location.assign(confirmAt(`${base}/keys/new`));
         }}
         onDone={(key) => {
           setCreated(key);
+          // So the list shows the new key.
+          rememberEnvironment(base, key.environment);
           window.scrollTo(0, 0);
         }}
       >
@@ -131,7 +145,10 @@ export function NewKey({ base, environments }) {
           <Choice label="Kind of key" name="kind" options={KINDS} onChange={setKind} />
         </SettingsGroup>
         <SettingsGroup title="Reach" description="A key works in one environment and never changes anything.">
-          <Choice label="Environment" name="environment" options={environmentOptions(environments)} />
+          <Choice label="Environment" name="environment" options={options} defaultValue={chosen} />
+          {options.length < open.length && (
+            <p className="text-sm text-muted">Your role does not include keys of production.</p>
+          )}
           {kind === "secret" && (
             <CheckRow
               name="drafts"
@@ -141,6 +158,9 @@ export function NewKey({ base, environments }) {
             />
           )}
         </SettingsGroup>
+        <SettingsGroup title="Limits" description="What a stolen key could still do.">
+          <KeyLimitFields kind={kind} most={most} />
+        </SettingsGroup>
         <SettingsGroup
           title="End date"
           description="A forgotten key stops by itself. We remind the owners 14 days before."
@@ -148,7 +168,7 @@ export function NewKey({ base, environments }) {
           <Choice label="The key works for" name="lifetime" options={LIFETIMES} defaultValue="180_days" />
         </SettingsGroup>
         <Section>
-          <div className="flex flex-wrap gap-3 px-4 py-5 md:px-8 md:py-6">
+          <div className="flex flex-wrap gap-3 px-edge py-5 md:py-6">
             <SubmitButton working="Creating...">Create key</SubmitButton>
             <Button asChild>
               <Link href={`${base}/keys`}>Cancel</Link>

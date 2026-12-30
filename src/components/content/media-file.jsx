@@ -72,7 +72,7 @@ export function MediaFile({ project, base, file, uses, types, languages }) {
       <BackLink href={`${base}/media`}>All media</BackLink>
       <PageHeader title={<span className="wrap-anywhere">{file.name}</span>} />
       <div className="grid border-t lg:grid-cols-[minmax(0,1fr)_300px]">
-        <div className="flex min-w-0 flex-col gap-8 px-4 pt-6 pb-10 md:px-8">
+        <div className="flex min-w-0 flex-col gap-8 px-edge pt-6 pb-10">
           {ready ? (
             <Look file={file} description={file.descriptions[main]} />
           ) : (
@@ -139,7 +139,7 @@ export function MediaFile({ project, base, file, uses, types, languages }) {
         </div>
         <aside
           aria-label="About this file"
-          className="flex min-w-0 flex-col gap-7 border-t px-4 pt-6 pb-10 md:px-8 lg:border-t-0 lg:border-l lg:px-6"
+          className="flex min-w-0 flex-col gap-7 border-t px-edge pt-6 pb-10 lg:border-t-0 lg:border-l lg:px-6"
         >
           <Facts
             narrow
@@ -200,8 +200,10 @@ export function MediaFile({ project, base, file, uses, types, languages }) {
               onYes={() =>
                 act("DELETE", `${base}/media/${file.id}`, {
                   explain: (error) =>
-                    error.code === "in_use" &&
-                    "Entries show it. Take it out of them first. They are listed under Used by.",
+                    (error.code === "is_share_picture" &&
+                      "It is the share picture of your websites. Choose another one in the settings first.") ||
+                    (error.code === "in_use" &&
+                      "Entries show it. Take it out of them first. They are listed under Used by."),
                   done: () => {
                     leaveNews(`${file.name} is deleted.`);
                     router.push(`${base}/media`);

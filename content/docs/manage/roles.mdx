@@ -11,10 +11,13 @@ Every project starts with five: Owner, Admin, Developer, Editor and Viewer. You 
 | --------------------------------------------------- | ----- | ----- | --------- | ------ | ------ |
 | Read content                                        | Yes   | Yes   | Yes       | Yes    | Yes    |
 | Write and change content, upload files              | Yes   | Yes   |           | Yes    |        |
-| Approve reviews, publish, take offline              | Yes   | Yes   |           | Yes    |        |
+| Publish, take offline                               | Yes   | Yes   |           | Yes    |        |
+| The same in production                              | Yes   | Yes   |           | Yes    |        |
+| Approve reviews                                     | Yes   | Yes   |           | Yes    |        |
 | Delete content and files                            | Yes   | Yes   |           |        |        |
 | Change content types and languages                  | Yes   | Yes   | Yes       |        |        |
 | Manage websites, environments, keys, webhooks, apps | Yes   | Yes   | Yes       |        |        |
+| Manage keys of production, move live websites       | Yes   | Yes   | Yes       |        |        |
 | See members                                         | Yes   | Yes   | Yes       | Yes    |        |
 | Invite and remove people, change roles              | Yes   | Yes   |           |        |        |
 | Change settings, read the activity                  | Yes   | Yes   |           |        |        |
@@ -40,6 +43,8 @@ You need a role that includes "Create, change and give roles".
 | Reviewer   | Open the project, read content, approve content in review      | Decides about [reviews](/docs/write/review) and changes nothing |
 | Translator | Open the project, read and change content                      | Fills in other languages, and cannot create entries             |
 
+Production has permissions of its own. "Do the same in production" and "Do the same for keys of production" count only together with the one above them, so ticking one of them ticks that too. Leave them out for people who prepare content or build the website, and somebody else takes the last step.
+
 Always include "Open the project". Without it, nothing else can be reached.
 
 ## Change or remove a role
@@ -47,6 +52,8 @@ Always include "Open the project". Without it, nothing else can be reached.
 A change counts for everybody with this role, from their next click. If you add a permission that needs two-step codes, the project closes for those who have none until they turn them on.
 
 A role can be removed when nobody has it. Give its people another role first.
+
+A project can have 50 roles, with the ones it starts with.
 
 ## Why some things are refused
 

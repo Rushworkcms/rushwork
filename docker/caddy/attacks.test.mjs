@@ -14,7 +14,7 @@ import tls from "node:tls";
 
 const HOST = "cms.example.com";
 const MEDIA = "media.cms.example.com";
-let caddy, folder, http, https, rust, slow, storage, studio;
+let caddy, folder, http, https, rust, slow, storage, studio, upload;
 let log = "";
 
 /** Answers with what arrived, so a test sees what Caddy really passed on. */
@@ -79,11 +79,36 @@ function send(text, { plain = false, servername = HOST, wait = 5000 } = {}) {
 const get = (path, headers = "") => `GET ${path} HTTP/1.1\r\nHost: ${HOST}\r\nConnection: close\r\n${headers}\r\n`;
 const seen = ({ body }) => JSON.parse(body.slice(body.indexOf("{"), body.lastIndexOf("}") + 1));
 
+/** A file on a slow connection: 2 KB in a second, for longer than any page may take. */
+const slowUpload = () =>
+  new Promise((resolve) => {
+    const socket = tls.connect({ port: https, host: "127.0.0.1", servername: MEDIA, rejectUnauthorized: false });
+    let answer = "";
+    socket.on("secureConnect", () => {
+      socket.write(
+        `PUT /rushwork-uploads/slow HTTP/1.1\r\nHost: ${MEDIA}\r\nConnection: close\r\nContent-Length: ${36 * 2048}\r\n\r\n`,
+      );
+      let parts = 0;
+      const timer = setInterval(() => {
+        socket.write("a".repeat(2048));
+        if (++parts === 36) clearInterval(timer);
+      }, 1000);
+      socket.on("close", () => clearInterval(timer));
+    });
+    socket.on("data", (part) => (answer += part));
+    socket.on("error", () => {});
+    socket.on("close", () => resolve(answer));
+  });
+
 /** Takes 30 seconds, so it starts first and runs beside the other tests. */
 const slowClients = () =>
   Promise.all([
     send(`GET / HTTP/1.1\r\nHost: ${HOST}\r\nX-Slow: `, { wait: 15_000 }),
     send(`POST /api/v1/auth/login HTTP/1.1\r\nHost: ${HOST}\r\nContent-Length: 100\r\n\r\nslow`, { wait: 40_000 }),
+    send(`PUT /rushwork-uploads/a HTTP/1.1\r\nHost: ${MEDIA}\r\nContent-Length: 100\r\n\r\nslow`, {
+      servername: MEDIA,
+      wait: 40_000,
+    }),
   ]);
 
 before(async () => {
@@ -119,6 +144,7 @@ before(async () => {
     if (caddy.exitCode !== null) break;
     if ((await send(get("/"), { wait: 1000 })).status === 200) {
       slow = slowClients();
+      upload = slowUpload();
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -301,9 +327,14 @@ test("HTTP/2 works, old TLS and HTTP/3 do not", async () => {
 });
 
 test("slow_client_is_cut_off", async () => {
-  const [headers, body] = await slow;
+  const [headers, body, file] = await slow;
   assert.ok(!headers.error && headers.ms < 12_000, `headers: ${headers.ms} ms`);
   assert.ok(!body.error && body.ms < 34_000, `body: ${body.ms} ms`);
+  assert.ok(!file.error && file.ms < 34_000, `file: ${file.ms} ms`);
+});
+
+test("a large file may take longer than a page", async () => {
+  assert.match(await upload, /^HTTP\/1\.1 200 /);
 });
 
 test("Caddy closes an unused connection before the server does", async () => {

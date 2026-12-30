@@ -5,9 +5,13 @@ description: A project holds the content of one website, with its people, roles 
 
 1. Open **Projects** and choose **Create project**.
 
-2. Type a name. You can also type the hostname of your website now, or add it later.
+2. Type a name, and a description if you like. Choose **Continue**.
 
-3. You are the owner. The project starts with two [environments](/docs/build/environments), production and development, and five [roles](/docs/concepts/projects-and-roles).
+3. Type the hostname of your website, or leave it empty and add it later. Choose **Continue**.
+
+4. Every project has the [environments](/docs/build/environments) production and development. Tick **Staging** if you want to check content there before it goes live. If your website already runs on your computer, type its address, so that the [preview](/docs/build/preview) can show drafts.
+
+5. Choose **Create project**. Nothing exists before this step. You are the owner, and the project has five [roles](/docs/concepts/projects-and-roles).
 
 The address of the project, such as `/projects/north-site-7k2m`, is made from its name and four random characters. It stays the same when you rename the project, so links to it keep working.
 
@@ -19,9 +23,11 @@ The address of the project, such as `/projects/north-site-7k2m`, is made from it
 
 3. Open **Content**, choose **New entry**, fill in both and choose **Save draft**.
 
-4. Choose **Publish**, and **Publish** again.
+4. Production does not know your new type yet. Open **Releases**, choose **New release**, **Check release** and **Release to production**. [Releases](/docs/build/releases) says why this step exists.
 
-5. Open **API keys** and create a secret key for production. Then ask for the article:
+5. Open the entry again. Choose **Publish**, and **Publish** again.
+
+6. Open **API**, then **Keys**, and create a secret key for production. Then ask for the article:
 
    ```bash
    curl http://localhost:3000/delivery/v1/content/article \

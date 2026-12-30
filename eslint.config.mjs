@@ -8,6 +8,7 @@ const message = "DESIGN.md: no shadows, blur or gradients, and only rounded-md."
 const config = [
   { ignores: [".next/", ".agents/", ".claude/", "backend/"] },
   ...next,
+  { files: ["src/**", "e2e/**"], rules: { "no-undef": "error", "react/jsx-no-undef": "error" } },
   {
     files: ["src/**"],
     rules: {

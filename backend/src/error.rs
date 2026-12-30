@@ -10,7 +10,7 @@ use axum::{
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use crate::modules::content::document::Problem;
+use crate::modules::{content::document::Problem, usage::full::Full};
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -70,9 +70,13 @@ pub enum Error {
         "This is a secret key, and it came from a browser. Everyone who opens the page can copy it, so revoke it now."
     )]
     BrowserRefused,
+    #[error("This key does not work from this address. Its networks are set in Rushwork.")]
+    AddressNotAllowed,
     /// A code and a sentence for something that cannot be done as things are now.
     #[error("{1}")]
     Conflict(&'static str, &'static str),
+    #[error("{0}")]
+    LimitReached(Full),
     #[error("This link was already used, or its time ran out.")]
     LinkInvalid,
     /// Holds the seconds to wait.
@@ -111,7 +115,9 @@ impl Error {
             Self::KeyInvalid => (StatusCode::UNAUTHORIZED, "key_invalid"),
             Self::OriginNotAllowed => (StatusCode::FORBIDDEN, "origin_not_allowed"),
             Self::BrowserRefused => (StatusCode::FORBIDDEN, "browser_refused"),
+            Self::AddressNotAllowed => (StatusCode::FORBIDDEN, "address_not_allowed"),
             Self::Conflict(code, _) => (StatusCode::CONFLICT, code),
+            Self::LimitReached(_) => (StatusCode::CONFLICT, "limit_reached"),
             Self::LinkInvalid => (StatusCode::GONE, "link_invalid"),
             Self::TooMany(_) => (StatusCode::TOO_MANY_REQUESTS, "too_many"),
             Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),

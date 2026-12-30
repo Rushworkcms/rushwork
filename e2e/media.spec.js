@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
-import { answerApi, expectNoProblems, expectNothingCutOff, signInAs, watchForProblems } from "./helpers";
+import { answerApi, expectNoProblems, expectNothingCutOff, signInAs, test, watchForProblems } from "./helpers";
 
 const id = (number) => `0199f000-0000-7000-8000-${String(number).padStart(12, "0")}`;
 const SITE = "/projects/example-site-7k2m";

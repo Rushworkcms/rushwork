@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
-import { expectNoProblems, expectNothingCutOff, watchForProblems } from "./helpers";
+import { expectNoProblems, expectNothingCutOff, test, watchForProblems } from "./helpers";
 
 const PAGES = readdirSync("content/docs", { recursive: true })
   .filter((name) => name.endsWith(".mdx"))
@@ -46,9 +46,12 @@ for (let first = 0; first < PAGES.length; first += 8) {
 test("the search finds a page and an endpoint with the keyboard", async ({ page, isMobile }) => {
   await page.goto("/docs");
   const search = page.getByRole("combobox", { name: "Search the documentation" });
-  if (isMobile) await search.focus();
-  else await page.keyboard.press("/");
-  await expect(search).toBeFocused();
+  // The key does nothing until the script of the page has loaded.
+  await expect(async () => {
+    if (isMobile) await search.focus();
+    else await page.keyboard.press("/");
+    await expect(search).toBeFocused({ timeout: 500 });
+  }).toPass();
 
   await search.fill("recovery codes");
   await expect(page.getByRole("option").first()).toHaveAttribute("aria-selected", "true");

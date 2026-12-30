@@ -134,7 +134,7 @@ pub async fn give_role(
 ) -> Result<Json<MemberRow>, Error> {
     access.may_change(Permission::RolesManage).await?;
     access.person.checked()?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let member = store::member(&mut db, user).await?.ok_or(Error::NotFound)?;
     let old = store::role(&mut db, member.role_id)
         .await?
@@ -176,7 +176,11 @@ pub async fn remove(member: Member, Id(user): Id<UserId>) -> Result<StatusCode, 
         access.may_change(Permission::MembersRemove).await?;
         access
     };
-    let mut db = access.db().await?;
+    let mut db = if leaving {
+        access.db().await?
+    } else {
+        access.db_to_change().await?
+    };
     let found = store::member(&mut db, user).await?.ok_or(Error::NotFound)?;
     if !leaving {
         let role = store::role(&mut db, found.role_id)
@@ -283,7 +287,7 @@ const NAME_TAKEN: (&str, &str) = ("name", "taken");
     (status = 201, body = Role),
     (status = 403, body = ErrorBody, description = "`permission_denied`: also when it holds a permission you do not have"),
     (status = 404, body = ErrorBody),
-    (status = 409, body = ErrorBody, description = "`project_archived`"),
+    (status = 409, body = ErrorBody, description = "`too_many`: a project has at most 50. Or `project_archived`"),
     (status = 422, body = ErrorBody, description = "`invalid_fields`")
 ))]
 pub async fn add_role(
@@ -292,7 +296,13 @@ pub async fn add_role(
 ) -> Result<(StatusCode, Json<Role>), Error> {
     access.may_change(Permission::RolesManage).await?;
     let new = check_role(&access, input)?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_count().await?;
+    if store::count_roles(&mut db).await? >= store::MOST_ROLES {
+        return Err(Error::Conflict(
+            "too_many",
+            "A project can have at most 50 roles.",
+        ));
+    }
     if store::role_name_is_taken(&mut db, &new.name, None).await? {
         return Err(Error::InvalidFields(vec![NAME_TAKEN]));
     }
@@ -324,7 +334,7 @@ pub async fn change_role(
 ) -> Result<Json<Role>, Error> {
     access.may_change(Permission::RolesManage).await?;
     access.person.checked()?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let old = store::role(&mut db, id).await?.ok_or(Error::NotFound)?;
     if old.owner {
         return Err(BUILT_IN);
@@ -354,7 +364,7 @@ pub async fn change_role(
 ))]
 pub async fn delete_role(access: ProjectAccess, Id(id): Id<RoleId>) -> Result<StatusCode, Error> {
     access.may_change(Permission::RolesManage).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let role = store::role(&mut db, id).await?.ok_or(Error::NotFound)?;
     if role.owner {
         return Err(BUILT_IN);
@@ -395,7 +405,7 @@ pub async fn list_invitations(access: ProjectAccess) -> Result<Json<Invitations>
 /// Needs `members.invite`.
 #[utoipa::path(post, path = "/api/v1/projects/{project}/invitations", tag = "People", params(("project" = String, Path)), request_body = Invite, responses(
     (status = 201, body = Invitation),
-    (status = 403, body = ErrorBody, description = "`permission_denied`: also when the role has a permission you do not have"),
+    (status = 403, body = ErrorBody, description = "`permission_denied`: also when the role has a permission you do not have. `step_up_required`: the last check is over 10 minutes old"),
     (status = 404, body = ErrorBody),
     (status = 409, body = ErrorBody, description = "`already_member` or `project_archived`"),
     (status = 422, body = ErrorBody, description = "`invalid_fields`"),
@@ -411,9 +421,10 @@ pub async fn invite(
     let Some(email) = form.read("email", Email::parse(&input.email)) else {
         return Err(form.refuse());
     };
+    access.person.checked()?;
     app.limit("invite", &access.user().0.to_string(), 20, HOUR)
         .await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let role = store::role(&mut db, input.role_id)
         .await?
         .ok_or_else(|| Error::InvalidFields(vec![("role_id", "unknown")]))?;
@@ -458,7 +469,7 @@ pub async fn cancel_invitation(
     Id(id): Id<InvitationId>,
 ) -> Result<StatusCode, Error> {
     access.may_change(Permission::MembersInvite).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     if !store::delete_invitation(&mut db, id).await? {
         return Err(Error::NotFound);
     }

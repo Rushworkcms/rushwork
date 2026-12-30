@@ -6,6 +6,12 @@ api: Projects
 
 A project is addressed by its `slug`, such as `north-site-7k2m`. It never changes. If you do not belong to a project, every address in it answers `404`.
 
+The list comes in pages of 50. While there are more, the answer has `next`. Send it back as `after`, with the same `search`, `state` and `sort`. It holds the place in the list and not a page number, so nothing is skipped when a project is added or removed meanwhile.
+
+To change the settings, send the part with the `changed_at` that you read. If somebody else saved it since then, the answer is `409` with `changed_meanwhile`. Read it again and repeat your change.
+
 Archiving, deleting and restoring are for owners only. To delete, send the name of the project, so that nobody deletes the wrong one. [Project settings](/docs/manage/project) explains what each step means.
+
+`usage` counts at the moment you ask, except the requests: they are saved every 30 seconds. Everybody in the project may read it.
 
 The fields and answers below come from the server itself. [How the API works](/docs/reference/api) explains sign-in, tokens and limits, and [Errors](/docs/reference/errors) lists the codes that every endpoint can answer.

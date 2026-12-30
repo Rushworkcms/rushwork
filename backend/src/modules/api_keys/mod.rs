@@ -2,6 +2,7 @@
 
 pub mod dto;
 pub mod handlers;
+pub mod networks;
 pub mod secret;
 pub mod service;
 pub mod store;

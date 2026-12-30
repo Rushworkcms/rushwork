@@ -1,6 +1,5 @@
 "use client";
 
-import { PLACES } from "@/components/content/publish";
 import { entryTitle } from "@/components/content/reference";
 import { PlanMoment, planWords } from "@/components/content/workflow";
 import { News, PageHeader, Section } from "@/components/layout/page";
@@ -8,7 +7,9 @@ import { DataTable, NarrowOnly } from "@/components/ui/data-table";
 import { Question } from "@/components/ui/question";
 import { RowAction, RowName } from "@/components/ui/row-actions";
 import { TextLink } from "@/components/ui/text-link";
+import { PLACES } from "@/lib/environments";
 import { languageName } from "@/lib/languages";
+import { mayPublishTo } from "@/lib/permissions";
 import { useQuestions } from "@/lib/questions";
 
 const COLUMNS = [
@@ -21,7 +22,6 @@ const COLUMNS = [
 
 export function Plans({ project, base, plans }) {
   const { asking, news, ask, close, act } = useQuestions();
-  const mayPublish = project.permissions.includes("content.publish") && project.state === "active";
   return (
     <>
       <News news={news} />
@@ -51,7 +51,7 @@ export function Plans({ project, base, plans }) {
                   words,
                   place,
                   <PlanMoment key="when" plan={plan} />,
-                  mayPublish && (
+                  mayPublishTo(project, plan.environment) && (
                     <RowAction
                       key="cancel"
                       aria-label={`${plan.failed ? "Remove" : "Cancel"} the plan for ${title}`}
@@ -78,7 +78,7 @@ export function Plans({ project, base, plans }) {
             })}
           />
         ) : (
-          <p className="max-w-[664px] px-4 py-6 text-muted md:px-8">
+          <p className="max-w-edge-600 px-edge py-6 text-muted">
             Nothing is planned. Open an entry, choose Publish and then a time.{" "}
             <TextLink href={`${base}/content`}>Go to the content</TextLink>
           </p>

@@ -4,6 +4,8 @@ description: Prove that a website is yours.
 api: Websites
 ---
 
-A website is a hostname with proof. After you add one, the answer holds the DNS record to create. The worker looks for it by itself, and `check` makes it look now. Only verified websites can use a public key in the browser. [Websites](/docs/build/websites) explains the states.
+A website is a hostname with proof. After you add one, the answer holds the DNS record to create. The worker looks for it by itself, and `check` makes it look now. Only verified websites can use a public key in the browser. [Websites](/docs/build/websites) explains the states. A project with as many websites as [it may have](/docs/manage/usage) gets `409 limit_reached`.
+
+`PATCH` changes the name, the environment, and which one is the main website. Fields that you leave out stay as they are. Another environment needs a check of the password that is not older than 10 minutes. If production is one of the two, it also needs `keys.manage_production`.
 
 The fields and answers below come from the server itself. [How the API works](/docs/reference/api) explains sign-in, tokens and limits, and [Errors](/docs/reference/errors) lists the codes that every endpoint can answer.

@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
-import { answerApi, expectNoProblems, expectNothingCutOff, signInAs, watchForProblems } from "./helpers";
+import { answerApi, expectNoProblems, expectNothingCutOff, signInAs, test, watchForProblems } from "./helpers";
 
 const id = (number) => `0199f000-0000-7000-8000-${String(number).padStart(12, "0")}`;
 const SITE = "/projects/example-site-7k2m";
@@ -93,7 +93,7 @@ test("without an approval, only the other environments are offered", async ({ pa
   await page.goto(MINE);
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   const question = page.getByRole("group", { name: "Publish version 1 in English?" });
-  await expect(question.getByRole("option")).toHaveText(["Development", "Staging"]);
+  await expect(question.getByRole("option")).toHaveText(["Staging", "Development"]);
   await expect(question.getByText("Production waits for the review.", { exact: false })).toBeVisible();
   await question.getByLabel("Where").selectOption("Staging");
   await question.getByRole("button", { name: "Publish" }).click();
@@ -228,6 +228,17 @@ test("an old check leads to the password page before a new secret", async ({ pag
   await expect(page).toHaveURL(/\/account\/security\/confirm\?at=.*ask%3Dsecret/);
 });
 
+test("an old check leads to the password page before a new address", async ({ page }) => {
+  await signInAs(page, "late");
+  const path = `${SITE}/webhooks/${id(200)}`;
+  await answerApi(page, { [`PATCH ${path}`]: [403, { code: "step_up_required" }] });
+  await page.goto(path);
+  await page.getByLabel("Address", { exact: true }).fill("https://other.example.com/");
+  await page.getByRole("button", { name: "Save webhook" }).click();
+  await expect(page).toHaveURL(`/account/security/confirm?at=${encodeURIComponent(path)}`);
+  await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
+});
+
 test("an app gets chosen permissions, and its token is shown once", async ({ page }) => {
   await signInAs(page, "owner");
   const token = "rw_app_EXAMPLETOKEN000000000000000000000000";
@@ -239,11 +250,13 @@ test("an app gets chosen permissions, and its token is shown once", async ({ pag
     ],
   });
   await page.goto(`${SITE}/apps/new`);
-  for (const name of [/Approve content in review/, /Invite people/, /Create, replace and revoke API keys/]) {
+  for (const name of [/Approve content in review/, /Invite people/, /Create, limit, replace and revoke API keys/]) {
     await expect(page.getByRole("checkbox", { name })).toHaveCount(0);
   }
   await page.getByLabel("App name").fill("Import");
   await page.getByRole("checkbox", { name: /Write new content/ }).check();
+  await expect(page.getByRole("checkbox", { name: "Development" })).toBeChecked();
+  await page.getByRole("checkbox", { name: /^Production/ }).check();
   await page.getByRole("button", { name: "Add app" }).click();
   await expect(page.getByText("A project can have at most 50 apps.")).toBeVisible();
   await page.getByRole("button", { name: "Add app" }).click();
@@ -258,6 +271,7 @@ test("an app gets chosen permissions, and its token is shown once", async ({ pag
     name: "Import",
     description: "",
     permissions: ["project.read", "content.create"],
+    environments: ["development", "production"],
   });
 });
 

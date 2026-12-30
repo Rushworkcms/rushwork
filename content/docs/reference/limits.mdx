@@ -3,25 +3,26 @@ title: Limits
 description: How much fits, and how often you can ask.
 ---
 
-Limits keep one person or one broken program from slowing down everybody else. They are fixed, except where this page names a setting.
+Limits keep one person or one broken program from slowing down everybody else. They are fixed, except where this page names a setting and in [what a project may use](#what-a-project-may-use).
 
 ## Content
 
-| What                                          | At most           |
-| --------------------------------------------- | ----------------- |
-| Content types and components in a project     | 100               |
-| Fields in a type, retired ones too            | 60                |
-| Options in a choice                           | 100               |
-| Languages in a project                        | 30                |
-| Items in a list or blocks field               | 200               |
-| Components inside each other                  | 5 levels          |
-| Lists and quotes inside each other, rich text | 8 levels          |
-| Text                                          | 1,000 characters  |
-| Long text                                     | 50,000 characters |
-| One entry in one language                     | 512 KB            |
-| Versions of an entry                          | No limit          |
-| Planned ahead                                 | 1 year            |
-| Problems named in one answer                  | 50                |
+| What                                          | At most               |
+| --------------------------------------------- | --------------------- |
+| Content types and components in a project     | 100                   |
+| Fields in a type, retired ones too            | 60                    |
+| Options in a choice                           | 100                   |
+| Languages in a project                        | 30                    |
+| Items in a list or blocks field               | 200                   |
+| Components inside each other                  | 5 levels              |
+| Lists and quotes inside each other, rich text | 8 levels              |
+| Text                                          | 1,000 characters      |
+| Long text                                     | 50,000 characters     |
+| One entry in one language                     | 512 KB                |
+| Versions of an entry                          | No limit              |
+| Planned ahead                                 | 1 year                |
+| Entries in one release                        | 1,000                 |
+| Problems named in one answer                  | 50, for a release 200 |
 
 ## Files
 
@@ -29,25 +30,43 @@ Limits keep one person or one broken program from slowing down everybody else. T
 | ------------------- | ------------------------------------------------------------------------ |
 | One file            | 100 MB, changed with [`MEDIA_MAX_MB`](/docs/run/configuration#for-files) |
 | One picture         | 25 MB and 50 megapixels                                                  |
-| Time to send a file | It must start within 15 minutes                                          |
+| Time to send a file | It must start within 15 minutes and be done within an hour               |
+
+## What a project may use
+
+These depend on your server. The page **Usage** of a project shows them, with what is used now. The person who runs the server can [set others for one project](/docs/manage/usage#set-limits-for-one-project).
+
+| What                                               | At most           | Setting of the server    |
+| -------------------------------------------------- | ----------------- | ------------------------ |
+| Websites                                           | 20                | `PROJECT_MAX_WEBSITES`   |
+| Working API keys                                   | 50                | `PROJECT_MAX_KEYS`       |
+| Storage, with the smaller copies of pictures       | No limit          | `PROJECT_MAX_STORAGE_GB` |
+| Requests of all its keys and its explorer together | 6,000 in a minute | `PROJECT_MAX_PER_MINUTE` |
+| Work at the same time                              | 4                 | `PROJECT_MAX_JOBS`       |
+
+A project that reaches one keeps everything it has. Only new things are refused, with `409 limit_reached`. Work above the limit waits and is not lost.
 
 ## Things in a project
 
-| What                    | At most |
-| ----------------------- | ------- |
-| Webhooks                | 20      |
-| Apps                    | 50      |
-| Passkeys of one account | 10      |
+| What                     | At most        |
+| ------------------------ | -------------- |
+| Roles                    | 50             |
+| Webhooks                 | 20             |
+| Apps                     | 50             |
+| Passkeys of one account  | 10             |
+| Description of a project | 160 characters |
 
 ## Reading, with an API key
 
-| What                      | At most                          |
-| ------------------------- | -------------------------------- |
-| Requests of one key       | 600 in a minute                  |
-| Entries on a page         | 100. Without `per_page`, 20      |
-| Pages                     | 1,000                            |
-| `include`                 | 3 levels and 1,000 other entries |
-| Requests with a wrong key | 60 in a minute from one address  |
+| What                                                             | At most                                                                                               |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Requests of one key                                              | 600 in a minute, or [its own number](/docs/build/api-keys#limit-a-key) up to the limit of its project |
+| Networks of one secret key                                       | 20                                                                                                    |
+| Entries on a page                                                | 100. Without `per_page`, 20                                                                           |
+| Pages                                                            | 1,000                                                                                                 |
+| `include`                                                        | 3 levels and 1,000 other entries                                                                      |
+| Requests with a wrong key, or from a network that is not allowed | 60 in a minute from one address                                                                       |
+| Requests in the explorer                                         | 60 in a minute, for each signed-in device                                                             |
 
 ## Writing
 
@@ -60,6 +79,8 @@ Each person and each app has its own count.
 | Publish and take offline | 120 in a minute |
 | Reviews                  | 60 in a minute  |
 | Plans                    | 60 in a minute  |
+| Checks of a release      | 30 in an hour   |
+| Releases                 | 30 in an hour   |
 | Previews                 | 60 in a minute  |
 | Uploads                  | 500 in an hour  |
 | All requests of one app  | 300 in a minute |
@@ -72,6 +93,7 @@ Each person and each app has its own count.
 | Deleted projects               | 3 in a day, per person      |
 | Invitations                    | 20 in an hour, per person   |
 | New or replaced keys           | 20 in a day, per project    |
+| Passes for the explorer        | 30 in an hour, per person   |
 | New websites and records       | 20 in a day, per project    |
 | New or replaced tokens of apps | 20 in a day, per project    |
 | New webhooks and secrets       | 40 in a day, per project    |
@@ -98,6 +120,7 @@ These count by network address, to stop people who guess. An account has [its ow
 | Link for a new password           | 30 minutes                                                                   |
 | Invitation                        | 7 days                                                                       |
 | Preview                           | 10 minutes, renewed while you look at it                                     |
+| Pass of the explorer              | 10 minutes, or until you sign out                                            |
 | DNS record of a new website       | Rushwork looks for it for 7 days                                             |
 | Deleted entry or project          | 30 days, then erased                                                         |
 | Tries of a webhook or an email    | 14, over about 7 hours                                                       |
@@ -105,6 +128,6 @@ These count by network address, to stop people who guess. An account has [its ow
 
 ## At a limit
 
-A count answers `409 too_many`: remove something first. A rate answers `429 too_many` with the seconds to wait, in the header `Retry-After` and in `retry_after_seconds`.
+A count answers `409 too_many`, or `409 limit_reached` for [what a project may use](#what-a-project-may-use): remove something first. A rate answers `429 too_many` with the seconds to wait, in the header `Retry-After` and in `retry_after_seconds`.
 
 One request may have up to 64 KB, and up to 512 KB where an entry is saved. It must be done within 15 seconds.

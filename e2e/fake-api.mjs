@@ -3,7 +3,7 @@
 // What the browser asks is answered by each test, because the Studio's address has no API behind it here.
 import { createServer } from "node:http";
 
-import { content } from "./fake-content.mjs";
+import { content, differences } from "./fake-content.mjs";
 
 const HEALTH = {
   ready: [200, { redis: "up" }],
@@ -30,6 +30,8 @@ const PEOPLE = {
   changing: { new_email: "new@example.com" },
   missing: { two_step_missing: true },
   late: {},
+  // Their lists take a moment, to see what stands there until then.
+  slow: {},
   member: { installation_owner: false },
   plain: { installation_owner: false },
   plainlate: { installation_owner: false },
@@ -116,6 +118,7 @@ const PERMISSIONS = [
   "environments.manage",
   "keys.read",
   "keys.manage",
+  "keys.manage_production",
   "webhooks.manage",
   "apps.manage",
   "types.manage",
@@ -124,6 +127,7 @@ const PERMISSIONS = [
   "content.update",
   "content.review",
   "content.publish",
+  "content.publish_production",
   "content.delete",
   "media.upload",
   "media.delete",
@@ -131,6 +135,7 @@ const PERMISSIONS = [
 const PROJECT = {
   slug: "example-site-7k2m",
   name: "Example site",
+  description: "News and opening hours of a small shop.",
   state: "active",
   state_since: "2026-10-04T09:30:00Z",
   role: "Owner",
@@ -146,7 +151,8 @@ const PROJECTS = {
   "second-project-a1b2": { name: "Second project", ...VIEWER },
   "third-project-c3d4": { name: "Third project", state: "archived" },
   "fourth-project-e5f6": { name: "Fourth project", state: "suspended" },
-  "new-project-g7h8": { name: "New project", owners: ["Your Name"] },
+  "new-project-g7h8": { name: "New project", description: "", owners: ["Your Name"] },
+  "unread-project-m3n4": { name: "Unread project", description: "A magazine that is still being built." },
   "long-project-i9j0": { name: LONG, owners: [LONG, LONG] },
   "codes-project-k1l2": { name: "Codes project" },
 };
@@ -170,9 +176,12 @@ const MEMBERS = [
   ...member,
   role_id: ROLES.find(({ name }) => name === member.role).id,
   joined_at: "2026-10-04T09:30:00Z",
+  seen_on: member.owner ? new Date().toISOString().slice(0, 10) : null,
 }));
 const WEBSITE = {
   readable: null,
+  name: "",
+  main: false,
   environment: "production",
   state: "waiting",
   wait_ends_at: inDays(6),
@@ -192,7 +201,7 @@ const VERIFIED = {
   answer_checked_at: WEBSITE.checked_at,
 };
 const WEBSITES = [
-  { host: "www.example.com", ...VERIFIED, found: null },
+  { host: "www.example.com", ...VERIFIED, found: null, name: "Shop", main: true },
   { host: "preview.example.com", ...VERIFIED, environment: "development", missing_since: inDays(-2) },
   { host: "xn--bcher-kva.example", readable: "b\u00fccher.example" },
   { host: "taken.example.com", state: "taken", found: null },
@@ -204,7 +213,14 @@ const WEBSITES = [
   ...website,
 }));
 const KEYS = [
-  { name: "Website, server", kind: "secret", drafts: true, last_used_at: inDays(-1), ends_at: inDays(180) },
+  {
+    name: "Website, server",
+    kind: "secret",
+    drafts: true,
+    last_used_at: inDays(-1),
+    ends_at: inDays(180),
+    networks: ["203.0.113.0/24"],
+  },
   { name: "Website, browser", kind: "public", ends_at: null },
   { name: LONG, kind: "secret", environment: "development", ends_at: inDays(10) },
 ].map((key, index) => ({
@@ -212,19 +228,47 @@ const KEYS = [
   environment: "production",
   shown: `rw_${key.kind.slice(0, 3)}_EXAMPLE${index}...`,
   drafts: false,
+  per_minute: 600,
+  networks: [],
   created_by: "Your Name",
   created_at: "2026-10-04T09:30:00Z",
   last_used_at: null,
   ...key,
 }));
-const ENVIRONMENTS = ["production", "development", "staging"].map((kind, index) => ({
-  id: id(60 + index),
+const ENVIRONMENTS = ["production", "staging", "development"].map((kind) => ({
+  id: id({ production: 60, development: 61, staging: 62 }[kind]),
   kind,
   archived_at: null,
-  websites: index ? 1 : 3,
-  keys: 1,
-  preview_origin: index === 2 ? null : "http://localhost:8100",
+  websites: { production: 4, development: 1, staging: 0 }[kind],
+  keys: { production: 2, development: 1, staging: 0 }[kind],
+  published: { production: 128, development: 1, staging: 0 }[kind],
+  published_at: kind === "staging" ? null : "2026-10-05T22:40:00Z",
+  preview_origin: kind === "staging" ? null : "http://localhost:8100",
+  preview_works: kind !== "staging",
+  released: {
+    production: { types: 5, at: "2026-10-05T22:41:00Z", by: "Second Owner", release: id(232), number: 3 },
+    development: null,
+    staging: { types: 4, at: "2026-10-04T09:30:00Z", by: null, release: null, number: null },
+  }[kind],
+  last_release:
+    kind === "production" ? { id: id(230), number: 5, state: "running", started_at: "2026-10-05T22:40:00Z" } : null,
 }));
+const NOTHING_YET = {
+  websites: 0,
+  keys: 0,
+  published: 0,
+  published_at: null,
+  preview_origin: null,
+  preview_works: false,
+  released: null,
+  last_release: null,
+};
+function environmentsOf(slug) {
+  if (slug.startsWith("new"))
+    return ENVIRONMENTS.filter(({ kind }) => kind !== "staging").map((one) => ({ ...one, ...NOTHING_YET }));
+  if (!slug.startsWith("unread")) return ENVIRONMENTS;
+  return ENVIRONMENTS.map((one) => (one.kind === "staging" ? { ...one, archived_at: "2026-10-05T22:40:00Z" } : one));
+}
 
 const EVERY_EVENT = [
   "entry.created",
@@ -268,15 +312,19 @@ const MESSAGES = [
   body: JSON.stringify({ type: message.event, data: { entry: id(120), type: "article", number: 3 } }),
   ...message,
 }));
+const BOTH = ["production", "development"];
 const FOR_APPS = PERMISSIONS.filter(
-  (word) => word === "project.read" || (/^(content|media|types)/.test(word) && word !== "content.review"),
+  (word) =>
+    word === "project.read" ||
+    (/^(content|media|types)/.test(word) && !["content.review", "content.publish_production"].includes(word)),
 );
 const APPS = [
   { name: "Translation service", permissions: ["content.read", "content.update"] },
-  { name: LONG, permissions: FOR_APPS, last_used_at: null, created_by: null },
+  { name: LONG, permissions: FOR_APPS, last_used_at: null, created_by: null, environments: BOTH },
 ].map((app, index) => ({
   id: id(220 + index),
   description: "",
+  environments: ["development"],
   token_start: "rw_app_4Tz9QbLm...",
   created_by: "Your Name",
   created_at: "2026-10-04T09:30:00Z",
@@ -284,8 +332,52 @@ const APPS = [
   ...app,
 }));
 
+const EMPTY_DEFAULTS = {
+  name: "",
+  title_pattern: "{title}",
+  descriptions: {},
+  share_picture: null,
+  search_engines: true,
+};
+const DEFAULTS = {
+  name: "Example site",
+  title_pattern: "{title} | Example site",
+  descriptions: { en: "News, products and opening hours of our shop." },
+  search_engines: false,
+};
+const events = (words) =>
+  words.map((action, index) => ({
+    id: id(90 - index),
+    at: "2026-10-05T22:40:00Z",
+    action,
+    who: action.startsWith("website.") ? null : "Your Name",
+    device: "Firefox on Linux",
+  }));
+
+const GB = 1024 ** 3;
+const NO_LIMITS = { websites: null, keys: null, storage_gb: null, per_minute: null, jobs: null };
+/** The second project is full, the archived one too, and the unread one is above a limit that was lowered. */
+function usageOf(slug) {
+  const full = /^(second|third)/.test(slug);
+  const lowered = slug.startsWith("unread");
+  const empty = slug.startsWith("new");
+  return {
+    storage: { used: empty ? 0 : 1.2 * GB, most: full ? 1.2 * GB : null },
+    websites: { used: empty ? 0 : full ? 20 : 3, most: 20 },
+    keys: { used: empty ? 0 : 3, most: lowered ? 1 : 50 },
+    requests: { busiest_minute: empty ? 0 : 410, last_30_days: empty ? 0 : 184000, most: lowered ? 100 : 6000 },
+    jobs: { used: empty ? 0 : 1, most: 4 },
+  };
+}
+
 function inProject(slug, path) {
-  const project = { ...PROJECT, slug, ...PROJECTS[slug] };
+  const places = environmentsOf(slug).map(({ id, kind, archived_at, preview_works }) => ({
+    id,
+    kind,
+    archived_at,
+    preview_works,
+  }));
+  const project = { ...PROJECT, slug, environments: places, ...PROJECTS[slug] };
   if (!PROJECTS[slug]) return problem(404, "not_found");
   if (project.state === "suspended") return problem(403, "project_suspended");
   if (slug.startsWith("codes")) return problem(403, "two_step_required");
@@ -298,25 +390,44 @@ function inProject(slug, path) {
   if (!part) return [200, project];
   const written = content(path, empty);
   if (written) return written;
-  if (!project.owner && !["overview", "environments"].includes(part)) return problem(403, "permission_denied");
+  if (!project.owner && !["overview", "environments", "usage"].includes(part)) return problem(403, "permission_denied");
   switch (part) {
     case "overview":
-      if (!project.owner) return [200, { environments: 2 }];
+      if (!project.owner) return [200, { environments: BOTH, content: { published_at: inDays(-2) } }];
       return [
         200,
         {
-          environments: 2,
+          environments: BOTH,
+          content: { published_at: empty ? null : "2026-10-05T09:30:00Z" },
+          recent: events(
+            empty ? ["project.created"] : ["website.record_missing", "settings.website_changed", "key.created"],
+          ),
           people: { members: empty ? 1 : 3, waiting_invitations: empty ? 0 : 2, without_two_step: empty ? 0 : 1 },
           websites: {
+            main: empty ? null : { id: id(40), host: "www.example.com" },
             total: empty ? 0 : 5,
             verified: empty ? 0 : 1,
             missing: empty ? [] : [{ id: id(41), host: "preview.example.com", ends_at: inDays(5) }],
           },
           keys: {
             total: empty ? 0 : 3,
+            for_production: empty || slug.startsWith("unread") ? 0 : 2,
             last_used_at: empty ? null : inDays(-1),
             ending: empty ? [] : [{ id: id(52), name: "Local work", ends_at: inDays(10) }],
           },
+        },
+      ];
+    case "usage":
+      return [200, usageOf(slug)];
+    case "settings":
+      return [
+        200,
+        {
+          website: {
+            value: empty ? EMPTY_DEFAULTS : { ...EMPTY_DEFAULTS, ...DEFAULTS },
+            changed_at: empty ? null : "2026-10-05T09:30:00Z",
+          },
+          content: { value: { needs_review: !empty }, changed_at: null },
         },
       ];
     case "members":
@@ -342,8 +453,11 @@ function inProject(slug, path) {
       ];
     case "websites":
       return at ? one(WEBSITES, at) : [200, { websites: empty ? [] : WEBSITES }];
-    case "environments":
-      return [200, { environments: empty ? ENVIRONMENTS.slice(0, 2) : ENVIRONMENTS }];
+    case "environments": {
+      const list = environmentsOf(slug);
+      if (more) return [200, differences(empty, list.find(({ id }) => id === at).kind)];
+      return at ? one(list, at) : [200, { environments: list }];
+    }
     case "keys":
       return at ? one(KEYS, at) : [200, { keys: empty ? [] : KEYS }];
     case "webhooks":
@@ -354,27 +468,34 @@ function inProject(slug, path) {
       return [200, { apps: empty ? [] : APPS, may_have: FOR_APPS }];
     case "activity": {
       const words = ["project.created", "member.invited", "key.revoked_used", "website.verified", "from.the.future"];
-      const events = words.map((action, index) => ({
-        id: id(90 - index),
-        at: "2026-10-05T22:40:00Z",
-        action,
-        who: index === 3 ? null : "Your Name",
-        device: "Firefox on Linux",
-      }));
-      return [200, path.includes("before") ? { events: [], more: false } : { events, more: true }];
+      return [200, path.includes("before") ? { events: [], more: false } : { events: events(words), more: true }];
     }
   }
   return problem(404, "not_found");
 }
 
-function projectList(session) {
-  if (session === "plain") return { projects: [], deleted: [], more: false };
-  const projects = Object.entries(PROJECTS).map(([slug, project]) => {
-    const { name, state, state_since, role, owner } = { ...PROJECT, ...project };
-    return { slug, name, state, state_since, role, owner, members: 3, joined_at: "2026-10-04T09:30:00Z" };
-  });
+function projectList(session, path) {
+  if (session === "plain") return { projects: [], deleted: [], next: null };
+  const { search = "", state, after } = Object.fromEntries(new URLSearchParams(path.split("?")[1]));
+  const projects = Object.entries(PROJECTS)
+    .map(([slug, project], index) => {
+      const { name, state, state_since, role, owner, permissions } = { ...PROJECT, ...project };
+      return {
+        ...{ slug, name, state, state_since, role, owner, permissions, members: 3, joined_at: "2026-10-04T09:30:00Z" },
+        website: owner && index % 2 === 0 ? "www.example.com" : null,
+        environment: index % 2 === 0 ? "production" : "development",
+        last_activity_at: "2026-10-05T22:40:00Z",
+      };
+    })
+    .filter((project) => project.name.toLowerCase().includes(search.toLowerCase()))
+    .filter((project) => !state || project.state === state);
   const gone = { slug: "gone-m3n4", name: "Gone project", deleted_by: "Your Name", erase_at: inDays(28) };
-  return { projects, deleted: [gone], more: false };
+  if (after) return { projects: [], deleted: [], next: null };
+  return {
+    projects,
+    deleted: search || state ? [] : [gone],
+    next: search || state ? null : "example-site-7k2m.Example site",
+  };
 }
 
 const SITE = {
@@ -413,11 +534,29 @@ function answer(request) {
     if (session === "long") return problem(500, "internal");
     return [200, { ...PERSON, new_email: null, password_changed_at: "2026-10-04T09:30:00Z", ...PEOPLE[session] }];
   }
-  if (path.startsWith("/api/v1/projects?") || path === "/api/v1/projects") return [200, projectList(session)];
+  if (path.startsWith("/api/v1/projects?") || path === "/api/v1/projects") return [200, projectList(session, path)];
+  if (path === "/api/v1/projects/names") {
+    const { projects } = projectList(session, path);
+    return [200, { projects: projects.map(({ slug, name, state }) => ({ slug, name, state })), more: false }];
+  }
   if (path.startsWith("/api/v1/installation/projects")) {
     if (!{ ...PERSON, ...PEOPLE[session] }.installation_owner) return problem(404, "not_found");
-    const { projects } = projectList(session);
-    return [200, { projects: projects.map((project) => ({ ...project, owners: ["Your Name"] })), more: false }];
+    const [, limits] = /projects\/([^/]+)\/limits$/.exec(path) ?? [];
+    if (limits) {
+      if (!PROJECTS[limits]) return problem(404, "not_found");
+      return [
+        200,
+        {
+          slug: limits,
+          name: PROJECTS[limits].name ?? PROJECT.name,
+          usage: usageOf(limits),
+          own: limits.startsWith("unread") ? { ...NO_LIMITS, keys: 1, per_minute: 100 } : NO_LIMITS,
+          server: { websites: 20, keys: 50, storage_gb: null, per_minute: 6000, jobs: 4 },
+        },
+      ];
+    }
+    const { projects } = projectList(session, path);
+    return [200, { projects: projects.map((project) => ({ ...project, owners: ["Your Name"] })), next: null }];
   }
   const [, slug, rest] = /^\/api\/v1\/projects\/([^/?]+)(.*)$/.exec(path) ?? [];
   if (slug) return inProject(slug, rest);
@@ -447,6 +586,10 @@ createServer((request, response) => {
     );
   }
   const [status, body] = answer(request);
-  response.writeHead(status, { "content-type": "application/json" });
-  response.end(typeof body === "string" ? body : JSON.stringify(body));
+  const list = /\/projects(\?|$|\/[^/]+\/(websites|environments|releases|keys|webhooks|overview))/.test(request.url);
+  const wait = list && /__Host-cms_session=slow/.test(request.headers.cookie) ? 2500 : 0;
+  setTimeout(() => {
+    response.writeHead(status, { "content-type": "application/json" });
+    response.end(typeof body === "string" ? body : JSON.stringify(body));
+  }, wait);
 }).listen(8100, "127.0.0.1");

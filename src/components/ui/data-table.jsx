@@ -1,13 +1,13 @@
 import { cn } from "@/lib/cn";
 
-const EDGE = "first:pl-4 last:pr-4 md:first:pl-8 md:last:pr-8";
+const EDGE = "first:pl-edge last:pr-edge";
 // Counted from the space of the table, not of the window, because the sidebar can be wide or narrow.
 const WIDE_ONLY = "@max-3xl:hidden";
 
 /**
  * Row lines run from edge to edge. `columns` are `{ name, width, wide }`. Columns with `wide` show only when there is room,
  * so the first cell repeats what matters of them in a `NarrowOnly`.
- * `rows` are `{ id, cells, below }`. `below` opens under its row, for a question about it.
+ * `rows` are `{ id, cells, below, open }`. `below` opens under its row, for a question about it. `open` marks the row whose details stand beside the list.
  */
 export function DataTable({ label, columns, rows }) {
   return (
@@ -26,9 +26,9 @@ export function DataTable({ label, columns, rows }) {
             ))}
           </tr>
         </thead>
-        {rows.map(({ id, cells, below }) => (
+        {rows.map(({ id, cells, below, open }) => (
           <tbody key={id} className="border-b">
-            <tr className="hover:bg-subtle">
+            <tr className={cn("hover:bg-subtle", open && "bg-subtle")}>
               {cells.map((cell, index) => {
                 const Cell = index ? "td" : "th";
                 return (
@@ -44,7 +44,7 @@ export function DataTable({ label, columns, rows }) {
             </tr>
             {below && (
               <tr>
-                <td colSpan={columns.length} className="border-t px-4 py-4 md:px-8">
+                <td colSpan={columns.length} className="border-t px-edge py-4">
                   {below}
                 </td>
               </tr>

@@ -9,7 +9,7 @@ use super::{
     entries,
     handlers::whole,
     plans::{self, New, PlannedAction},
-    publishing::{self, Publication, Wanted},
+    publishing::{self, Publication, Types, Wanted},
     reviews::{self, Decision, Version},
     types,
 };
@@ -85,7 +85,7 @@ pub async fn ask_review(
     let text = note("note", &input.note)?;
     app.limit("review", &access.user().0.to_string(), 60, MINUTE)
         .await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let version = Version {
         entry: id,
         language: &input.language,
@@ -135,7 +135,7 @@ pub async fn decide_review(
     let text = note("answer", &input.answer)?;
     app.limit("review", &access.user().0.to_string(), 60, MINUTE)
         .await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let version = Version {
         entry: id,
         language: &input.language,
@@ -166,7 +166,7 @@ pub async fn decide_review(
 
 /// Publish a version, or take an entry offline, at a time that you choose.
 ///
-/// Needs `content.publish`.
+/// Needs `content.publish`, and for production also `content.publish_production`.
 #[utoipa::path(post, path = "/api/v1/projects/{project}/entries/{entry_id}/plans", tag = "Reviews and plans", params(("project" = String, Path), ("entry_id" = EntryId, Path)), request_body = MakePlan, responses(
     (status = 201, body = Entry),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
@@ -181,7 +181,7 @@ pub async fn make_plan(
     Id(id): Id<EntryId>,
     Json(input): Json<MakePlan>,
 ) -> Result<(StatusCode, Json<Entry>), Error> {
-    access.may_change(Permission::ContentPublish).await?;
+    access.may_publish(input.environment).await?;
     app.limit("plan", &access.user().0.to_string(), 60, MINUTE)
         .await?;
     let now = OffsetDateTime::now_utc();
@@ -198,15 +198,14 @@ pub async fn make_plan(
         (PlannedAction::Publish, number) => number,
         (PlannedAction::Unpublish, _) => None,
     };
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let head = entries::hold(&mut db, id).await?.ok_or(Error::NotFound)?;
     if head.deleted {
         return Err(publishing::deleted());
     }
     let environment = open_environment(&mut db, input.environment).await?;
     if let Some(number) = number {
-        let schema = types::schema(&mut db).await?;
-        let of = schema.0.values().find(|of| of.id == head.type_id);
+        let types = Types::of(&mut db, environment, input.environment).await?;
         let new = Publication {
             environment,
             kind: input.environment,
@@ -215,9 +214,8 @@ pub async fn make_plan(
             wanted: Wanted::Newest(number),
             user: access.user(),
         };
-        let (_, main, _) =
-            publishing::check(&mut db, of.ok_or(Error::Internal)?, &schema, &new).await?;
-        if !main
+        let ready = publishing::check(&mut db, head.type_id, &types, &new).await?;
+        if !ready.main
             && !publishing::has_main(&mut db, environment, id).await?
             && !plans::main_comes_first(&mut db, environment, id, input.at).await?
         {
@@ -264,7 +262,7 @@ pub async fn list_plans(access: ProjectAccess) -> Result<Json<Plans>, Error> {
 
 /// Cancel a plan, or remove one that failed.
 ///
-/// Needs `content.publish`.
+/// Needs `content.publish`, and for production also `content.publish_production`.
 #[utoipa::path(delete, path = "/api/v1/projects/{project}/plans/{plan_id}", tag = "Reviews and plans", params(("project" = String, Path), ("plan_id" = PlanId, Path)), responses(
     (status = 204, description = "Cancelled"),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
@@ -273,7 +271,11 @@ pub async fn list_plans(access: ProjectAccess) -> Result<Json<Plans>, Error> {
 ))]
 pub async fn cancel_plan(access: ProjectAccess, Id(id): Id<PlanId>) -> Result<StatusCode, Error> {
     access.may_change(Permission::ContentPublish).await?;
-    let mut db = access.db().await?;
+    // Asked before the change, because a plan never moves to another environment.
+    if let Some(kind) = plans::environment(&mut access.db().await?, id).await? {
+        access.may_publish(kind).await?;
+    }
+    let mut db = access.db_to_change().await?;
     let entry = plans::cancel(&mut db, id).await?.ok_or(Error::NotFound)?;
     access
         .record(&mut db, Action::PlanCancelled, ("entry", entry.0))

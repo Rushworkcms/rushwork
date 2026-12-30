@@ -18,6 +18,7 @@ use crate::{
             access::ProjectDb,
             ids::{EntryId, MediaId, ProjectId, TypeId},
         },
+        websites::dto::EnvironmentKind,
     },
 };
 
@@ -36,8 +37,13 @@ pub fn cut<T>(mut rows: Vec<T>) -> (Vec<T>, bool) {
     (rows, more)
 }
 
+/// The state is a comparison with what the websites of one environment get: the newest copy, its own or that of production.
+/// The same rule as `published!` in the delivery module.
 macro_rules! rows {
     ($rest:literal) => {
+        rows!("'production'", $rest)
+    };
+    ($environment:literal, $rest:literal) => {
         concat!(
             "select e.id, t.key as type, coalesce(m.title, (select l.title from entry_languages l
                     where l.project_id = e.project_id and l.entry_id = e.id and l.title is not null order by l.language limit 1)) as title,
@@ -54,11 +60,15 @@ macro_rules! rows {
              left join actors u on u.id = e.changed_by
              cross join lateral (select case
                  when not exists (select 1 from published_documents p join environments v on v.project_id = p.project_id and v.id = p.environment_id
-                                  where p.project_id = e.project_id and p.entry_id = e.id and v.kind = 'production') then 'draft'
-                 when exists (select 1 from entry_languages l where l.project_id = e.project_id and l.entry_id = e.id and not exists (
-                                  select 1 from published_documents p join environments v on v.project_id = p.project_id and v.id = p.environment_id
+                                  where p.project_id = e.project_id and p.entry_id = e.id and v.kind in (",
+            $environment,
+            ", 'production')) then 'draft'
+                 when exists (select 1 from entry_languages l where l.project_id = e.project_id and l.entry_id = e.id and l.number is distinct from (
+                                  select case when not p.left_out then p.number end from published_documents p join environments v on v.project_id = p.project_id and v.id = p.environment_id
                                   where p.project_id = l.project_id and p.entry_id = l.entry_id and p.language = l.language
-                                  and p.number = l.number and v.kind = 'production')) then 'changed'
+                                  and v.kind in (",
+            $environment,
+            ", 'production') order by p.published_at desc, p.environment_id desc limit 1)) then 'changed'
                  else 'live' end as state) s
              where e.project_id = $1 ",
             $rest
@@ -85,6 +95,7 @@ pub async fn list(db: &mut ProjectDb, query: &EntriesQuery) -> Result<Vec<EntryR
     let most = if ids.is_some() { 200 } else { page() };
     // ponytail: the title search reads every entry of the types. Add a trigram index when a project has many thousands.
     let rows = sqlx::query_as(rows!(
+        "$10",
         "and ($2::text[] is null or t.key = any($2))
          and ($3::text is null or exists (select 1 from entry_languages l where l.project_id = e.project_id
               and l.entry_id = e.id and strpos(lower(l.title), lower($3)) > 0))
@@ -108,6 +119,7 @@ pub async fn list(db: &mut ProjectDb, query: &EntriesQuery) -> Result<Vec<EntryR
         .bind(most)
         .bind(query.state)
         .bind(query.review_asked)
+        .bind(query.environment.unwrap_or(EnvironmentKind::Production))
         .fetch_all(&mut **db)
         .await?)
 }
@@ -210,7 +222,20 @@ pub struct Head {
 }
 
 /// Holds the entry until the transaction ends, so two saves come one after the other.
+/// Others can still link to it, or two entries that link to each other would block each other.
 pub async fn hold(db: &mut ProjectDb, id: EntryId) -> Result<Option<Head>, Error> {
+    let head = sqlx::query_as(
+        "select type_id, deleted_at is not null as deleted from entries where project_id = $1 and id = $2 for no key update",
+    );
+    Ok(head
+        .bind(db.project)
+        .bind(id)
+        .fetch_optional(&mut **db)
+        .await?)
+}
+
+/// Like `hold`, and nobody links to it meanwhile.
+pub async fn hold_to_delete(db: &mut ProjectDb, id: EntryId) -> Result<Option<Head>, Error> {
     let head = sqlx::query_as(
         "select type_id, deleted_at is not null as deleted from entries where project_id = $1 and id = $2 for update",
     );
@@ -285,11 +310,11 @@ pub async fn versions(
         .await?)
 }
 
-/// The types of those that exist and are not deleted.
+/// The types of those that exist and are not deleted. None of them can be deleted until the transaction ends.
 pub async fn types_of(db: &mut ProjectDb, ids: &[Uuid]) -> Result<BTreeMap<Uuid, String>, Error> {
     let rows: Vec<(Uuid, String)> = sqlx::query_as(
         "select e.id, t.key from entries e join content_types t on t.project_id = e.project_id and t.id = e.type_id
-         where e.project_id = $1 and e.id = any($2) and e.deleted_at is null",
+         where e.project_id = $1 and e.id = any($2) and e.deleted_at is null order by e.id for key share of e",
     )
     .bind(db.project)
     .bind(ids)

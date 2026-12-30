@@ -1,0 +1,46 @@
+---
+title: Usage and limits
+description: What a project uses of the server, what happens at a limit, and who sets it.
+---
+
+Open **Usage** in the project. Everybody in the project may see it.
+
+| What                   | Counts                                                                                                           |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Storage                | Files, the smaller copies of pictures, and uploads that have begun                                               |
+| Websites               | All of them, verified or not                                                                                     |
+| API keys               | Those that work. Ended and revoked ones do not count                                                             |
+| Requests in one minute | The busiest minute of the last 30 days, of all keys, [previews](/docs/build/preview) and the explorer together   |
+| Work at the same time  | What the worker does for this project right now: checking files and websites, messages of webhooks, and releases |
+
+Requests are counted every 30 seconds, so that number is approximate. After 30 days, the server forgets them. It counts how many there were, and not who asked for what.
+
+An upload that nobody finished, or a file that was refused, counts until the server erases it a day later. For pictures from before Rushwork counted storage, the size of the smaller copies is an estimate.
+
+## At a limit
+
+Everything that is there keeps working. Only new things are refused:
+
+| Limit                 | What happens                                                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Storage               | A file that does not fit is refused before it is sent                                                                           |
+| Websites              | You cannot add another one until you remove one                                                                                 |
+| API keys              | You cannot create another one until you revoke one. **Replace key** still works                                                 |
+| Requests a minute     | All keys of the project get `429` with the seconds to wait. The [limit of one key](/docs/build/api-keys#limit-a-key) counts too |
+| Work at the same time | The rest waits for its turn. Nothing is lost, and emails and planned changes are not held back                                  |
+
+To get more, ask the person who runs the server.
+
+## Set limits for one project
+
+Only the person who runs the server can do this.
+
+1. Open **Server projects** and choose **Limits** beside the project. If your last check of password and code is over 10 minutes old, Rushwork asks for both again.
+
+2. Fill in what should be different for this project. An empty field uses the value of the server.
+
+3. Choose **Save limits**. They count at once, and the [activity](/docs/manage/activity) of the project says that they changed.
+
+A limit below what is used deletes nothing. The project only gets nothing new until it is below the limit again.
+
+The values for all projects are [settings of the server](/docs/run/configuration#limits-for-each-project).

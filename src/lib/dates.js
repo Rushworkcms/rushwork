@@ -8,6 +8,12 @@ export function daysAgo(date) {
   return `on ${new Date(date).toLocaleDateString("en-GB", { dateStyle: "long", timeZone: "UTC" })}`;
 }
 
+/** A day without a time, as `2026-12-29`, for the end of a row. */
+export function dayWords(day) {
+  const words = daysAgo(`${day}T00:00:00Z`).replace(/^on /, "");
+  return words[0].toUpperCase() + words.slice(1);
+}
+
 const time = (date) => date.toLocaleTimeString("en-GB", { timeStyle: "short" });
 
 /** In the time zone of the person who reads it. */

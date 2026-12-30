@@ -23,7 +23,6 @@ use rushwork::{
     database,
     outgoing::{Dns, Reply},
     routes,
-    storage::Storage,
     workers::Worker,
 };
 use serde_json::{Value, json};
@@ -227,6 +226,25 @@ impl Test {
     }
 
     pub async fn with(change: &[(&str, &str)]) -> Self {
+        let name = Self::empty_database().await;
+        let owner_url = in_database(&env("DATABASE_MIGRATION_URL"), &name);
+        database::migrate(&owner_url.clone().into()).await.unwrap();
+        Self::on(name, owner_url, change).await
+    }
+
+    /// A database that is only as far as this migration, and the way to the newest state. For testing an update with data.
+    pub async fn before(version: i64) -> (String, String) {
+        let name = Self::empty_database().await;
+        let owner_url = in_database(&env("DATABASE_MIGRATION_URL"), &name);
+        let mut owner = PgConnection::connect(&owner_url).await.unwrap();
+        database::MIGRATIONS
+            .run_to(version - 1, &mut owner)
+            .await
+            .unwrap();
+        (name, owner_url)
+    }
+
+    async fn empty_database() -> String {
         let name = format!("rushwork_test_{}", uuid::Uuid::now_v7().simple());
         let mut admin = PgConnection::connect(&env("DATABASE_ADMIN_URL"))
             .await
@@ -247,9 +265,10 @@ impl Test {
             .execute("alter schema public owner to rushwork_owner; grant usage on schema public to rushwork_app, rushwork_delivery")
             .await
             .unwrap();
+        name
+    }
 
-        let owner_url = in_database(&env("DATABASE_MIGRATION_URL"), &name);
-        database::migrate(&owner_url.clone().into()).await.unwrap();
+    pub async fn on(name: String, owner_url: String, change: &[(&str, &str)]) -> Self {
         let url = in_database(&env("DATABASE_URL"), &name);
         let mail = Arc::new(Mutex::new(Vec::new()));
         let mail_port = mail_server(mail.clone()).await;
@@ -287,17 +306,11 @@ impl Test {
             .await
             .unwrap();
         let dns = Arc::new(Names::default());
-        let storage = Settings::read(&read).unwrap().storage;
-        let storage = storage.map(|storage| Arc::new(Storage::new(storage).unwrap()));
-        let secret = Settings::read(&read).unwrap();
         let worker = Worker::new(
             database.clone(),
-            settings.public_url.clone(),
+            Settings::read(&read).unwrap(),
             MailSettings::read(&read).unwrap(),
             dns.clone(),
-            storage,
-            secret.signing_key,
-            secret.webhook_networks,
         )
         .unwrap();
         Self {
@@ -340,6 +353,18 @@ impl Test {
     pub async fn really(&self, sql: &'static str) -> i64 {
         use sqlx::Row;
         self.as_owner(sql).await[0].get(0)
+    }
+
+    /// Waits until a query waits for a row that another transaction holds. False when that does not happen.
+    pub async fn until_blocked(&self) -> bool {
+        let waiting = "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'";
+        for _ in 0..50 {
+            if self.really(waiting).await > 0 {
+                return true;
+            }
+            wait(30).await;
+        }
+        false
     }
 
     /// Finishes first setup, so that registration can be open.
@@ -431,6 +456,12 @@ impl Test {
             .await
             .unwrap()
     }
+}
+
+/// The same text with another last letter, so it is always a wrong one.
+pub fn mistyped(text: &str) -> String {
+    let last = if text.ends_with('A') { 'B' } else { 'A' };
+    format!("{}{last}", &text[..text.len() - 1])
 }
 
 pub fn token_in(letter: &str) -> String {
@@ -626,6 +657,38 @@ impl Browser {
         let answer = self.post("/projects", json!({ "name": name })).await;
         assert_eq!(answer.status, 201, "{answer:?}");
         answer.body["slug"].as_str().unwrap().to_owned()
+    }
+
+    pub async fn environment(&mut self, base: &str, kind: &str) -> String {
+        let all = self.get(&format!("{base}/environments")).await;
+        let all = all.body["environments"].as_array().unwrap();
+        let found = all.iter().find(|one| one["kind"] == kind).unwrap();
+        found["id"].as_str().unwrap().to_owned()
+    }
+
+    /// Brings every type that is different in development to this environment.
+    pub async fn release_types(&mut self, test: &Test, base: &str, to: &str) {
+        let to = self.environment(base, to).await;
+        let path = format!("{base}/environments/{to}/promotions");
+        let found = self.get(&format!("{path}?from=development")).await;
+        let types: Vec<&Value> = found.body["types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|of| &of["id"])
+            .collect();
+        let chosen = json!({ "from": "development", "types": types });
+        let summary = self.post(&format!("{path}/check"), chosen.clone()).await;
+        assert_eq!(summary.body["problems"], json!([]), "{summary:?}");
+        let mut start = chosen;
+        start["id"] = json!(uuid::Uuid::now_v7());
+        start["seen"] = summary.body["seen"].clone();
+        let started = self.post(&path, start).await;
+        assert_eq!(started.status, 202, "{started:?}");
+        test.send_mail().await;
+        let id = started.body["id"].as_str().unwrap();
+        let release = self.get(&format!("{base}/releases/{id}")).await;
+        assert_eq!(release.body["state"], "finished", "{release:?}");
     }
 
     pub async fn role(&mut self, project: &str, name: &str) -> String {

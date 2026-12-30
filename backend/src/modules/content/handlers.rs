@@ -13,7 +13,7 @@ use super::{
     dto::{
         AddField, AddLanguage, AddType, ChangeField, ChangeType, ContentType, ContentTypes,
         CreateEntry, Document, DocumentQuery, Entries, EntriesQuery, Entry, Languages, Order,
-        SaveDocument, TypeKind, Versions, VersionsQuery,
+        SaveDocument, TypeKind, TypesQuery, Versions, VersionsQuery,
     },
     entries::{self, NewVersion},
     plans, preview, publishing, reviews,
@@ -33,8 +33,10 @@ use crate::{
             access::{Id, ProjectAccess, ProjectDb},
             ids::{EntryId, FieldId, TypeId},
             permission::Permission,
+            settings,
         },
         webhooks::{self, dto::Event, store::Data},
+        websites::handlers::open_environment,
     },
     workers::outbox::{self, Task},
 };
@@ -72,15 +74,26 @@ async fn done(mut db: ProjectDb, id: TypeId) -> Result<Json<ContentType>, Error>
 /// The content types and components of a project, with their fields.
 ///
 /// Everyone in the project can read it.
-#[utoipa::path(get, path = "/api/v1/projects/{project}/types", tag = "Content types", params(("project" = String, Path)), responses(
+#[utoipa::path(get, path = "/api/v1/projects/{project}/types", tag = "Content types", params(("project" = String, Path), TypesQuery), responses(
     (status = 200, body = ContentTypes),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
-    (status = 404, body = ErrorBody)
+    (status = 404, body = ErrorBody),
+    (status = 409, body = ErrorBody, description = "`environment_archived`")
 ))]
-pub async fn list_types(access: ProjectAccess) -> Result<Json<ContentTypes>, Error> {
+pub async fn list_types(
+    access: ProjectAccess,
+    Query(query): Query<TypesQuery>,
+) -> Result<Json<ContentTypes>, Error> {
     may_see_types(&access).await?;
     let mut db = access.db().await?;
-    let mut types: Vec<_> = types::schema(&mut db).await?.0.into_values().collect();
+    let schema = match query.environment {
+        Some(kind) => {
+            let environment = open_environment(&mut db, kind).await?;
+            types::schema_in(&mut db, environment, kind).await?
+        }
+        None => types::schema(&mut db).await?,
+    };
+    let mut types: Vec<_> = schema.0.into_values().collect();
     types.sort_by_cached_key(|found| found.name.to_lowercase());
     Ok(Json(ContentTypes { types }))
 }
@@ -107,7 +120,7 @@ pub async fn add_type(
     let (Some(key), Some(name), Some(description)) = (key, name, description) else {
         return Err(form.refuse());
     };
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     types::lock(&mut db).await?;
     let schema = types::schema(&mut db).await?;
     if schema.get(&key).is_some() {
@@ -119,7 +132,10 @@ pub async fn add_type(
             "A project can have at most 100 types and components.",
         ));
     }
-    let id = types::add(&mut db, input.kind, &key, &name, &description).await?;
+    // Components are part of an entry, so nobody reviews them by themselves.
+    let needs_review =
+        input.kind != TypeKind::Component && settings::content(&mut db).await?.needs_review;
+    let id = types::add(&mut db, input.kind, &key, &name, &description, needs_review).await?;
     access
         .record(&mut db, Action::TypeCreated, ("type", id.0))
         .await?;
@@ -151,7 +167,7 @@ pub async fn change_type(
     let (Some(name), Some(description), Some(path)) = (name, description, path) else {
         return Err(form.refuse());
     };
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     by_id(types::schema(&mut db).await?, id)?;
     types::change(
         &mut db,
@@ -179,7 +195,7 @@ pub async fn change_type(
 ))]
 pub async fn delete_type(access: ProjectAccess, Id(id): Id<TypeId>) -> Result<StatusCode, Error> {
     access.may_change(Permission::TypesManage).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     types::lock(&mut db).await?;
     let schema = types::schema(&mut db).await?;
     let key = schema.0.values().find(|found| found.id == id);
@@ -245,7 +261,7 @@ pub async fn add_field(
     Json(input): Json<AddField>,
 ) -> Result<(StatusCode, Json<ContentType>), Error> {
     access.may_change(Permission::TypesManage).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     types::lock(&mut db).await?;
     let schema = types::schema(&mut db).await?;
     let of = schema.0.values().find(|found| found.id == id);
@@ -319,7 +335,7 @@ pub async fn change_field(
     Json(input): Json<ChangeField>,
 ) -> Result<Json<ContentType>, Error> {
     access.may_change(Permission::TypesManage).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     types::lock(&mut db).await?;
     let schema = types::schema(&mut db).await?;
     let (of, field) = holder(&schema, id)?;
@@ -360,7 +376,7 @@ async fn set_retired(
     retired: bool,
 ) -> Result<Json<ContentType>, Error> {
     access.may_change(Permission::TypesManage).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let schema = types::schema(&mut db).await?;
     let (of, _) = holder(&schema, id)?;
     if types::retire_field(&mut db, id, retired).await? {
@@ -421,7 +437,7 @@ pub async fn order_fields(
     Json(input): Json<Order>,
 ) -> Result<Json<ContentType>, Error> {
     access.may_change(Permission::TypesManage).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     types::lock(&mut db).await?;
     let of = by_id(types::schema(&mut db).await?, id)?;
     let given: BTreeSet<Uuid> = input.fields.iter().map(|field| field.0).collect();
@@ -510,7 +526,7 @@ pub async fn add_language(
     let Some(code) = form.read("code", language_code(&input.code)) else {
         return Err(form.refuse());
     };
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     types::lock(&mut db).await?;
     let known = types::languages(&mut db).await?;
     if known.len() >= types::MOST_LANGUAGES {
@@ -570,7 +586,7 @@ pub async fn remove_language(
     Last(code): Last,
 ) -> Result<Json<Languages>, Error> {
     access.may_change(Permission::TypesManage).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let main = types::is_main(&mut db, &code).await?;
     if main.ok_or(Error::NotFound)? {
         return Err(Error::Conflict(
@@ -757,7 +773,7 @@ pub async fn create(
     access.may_change(Permission::ContentCreate).await?;
     app.limit("entry", &access.user().0.to_string(), 600, HOUR)
         .await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let schema = types::schema(&mut db).await?;
     let of = schema
         .get(&input.r#type)
@@ -840,7 +856,7 @@ pub async fn save_document(
     access.may_change(Permission::ContentUpdate).await?;
     app.limit("save", &access.user().0.to_string(), 60, MINUTE)
         .await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let head = entries::hold(&mut db, id).await?.ok_or(Error::NotFound)?;
     if head.deleted {
         return Err(publishing::deleted());
@@ -916,8 +932,10 @@ pub async fn uses(access: ProjectAccess, Id(id): Id<EntryId>) -> Result<Json<Ent
 ))]
 pub async fn delete(access: ProjectAccess, Id(id): Id<EntryId>) -> Result<Json<Entry>, Error> {
     access.may_change(Permission::ContentDelete).await?;
-    let mut db = access.db().await?;
-    let head = entries::hold(&mut db, id).await?.ok_or(Error::NotFound)?;
+    let mut db = access.db_to_change().await?;
+    let head = entries::hold_to_delete(&mut db, id)
+        .await?
+        .ok_or(Error::NotFound)?;
     if head.deleted {
         return Err(publishing::deleted());
     }
@@ -967,7 +985,7 @@ async fn tell_about(db: &mut ProjectDb, event: Event, entry: &Entry) -> Result<(
 ))]
 pub async fn restore(access: ProjectAccess, Id(id): Id<EntryId>) -> Result<Json<Entry>, Error> {
     access.may_change(Permission::ContentDelete).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let head = entries::hold(&mut db, id).await?.ok_or(Error::NotFound)?;
     if head.deleted {
         let schema = types::schema(&mut db).await?;

@@ -257,6 +257,7 @@ pub struct Waiting {
     /// Only while it still counts.
     pub old_salt: Option<Vec<u8>>,
     pub on: bool,
+    pub environment_archived: bool,
     pub worked_at: Option<OffsetDateTime>,
     pub created_by: Option<UserId>,
 }
@@ -264,8 +265,9 @@ pub struct Waiting {
 pub async fn waiting(db: &mut ProjectDb, id: MessageId) -> Result<Option<Waiting>, Error> {
     let found = sqlx::query_as(
         "select m.webhook_id, m.body, m.created_at, w.url, w.salt, case when w.old_ends_at > now() then w.old_salt end as old_salt,
-                w.off is null as on, w.worked_at, w.created_by
+                w.off is null as on, e.archived_at is not null as environment_archived, w.worked_at, w.created_by
          from webhook_messages m join webhooks w on w.project_id = m.project_id and w.id = m.webhook_id
+         join environments e on e.project_id = w.project_id and e.id = w.environment_id
          where m.project_id = $1 and m.id = $2 and m.state = 'waiting'",
     );
     Ok(found

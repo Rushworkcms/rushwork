@@ -21,6 +21,8 @@ At the end, you have a website at `http://localhost:4000`. A change in the Studi
    | Picture | Media     |                            |
    | Body    | Rich text |                            |
 
+3. Open **Releases**, choose **New release**, **Check release** and **Release to production**. Production then has the type, too. Do this again after each change to the fields. [Releases](/docs/build/releases) says why.
+
 The address becomes the last part of the page address, such as `opening-hours`.
 
 ## 2. Write two articles
@@ -29,7 +31,7 @@ Open **Content**, choose **New entry**, fill in the fields, save and [publish](/
 
 ## 3. Create a key
 
-Open **API keys** and choose **Create key**. Choose the kind **Secret** and the environment **Production**. Copy the key.
+Open **API**, then **Keys**, and choose **Create key**. Choose the kind **Secret** and the environment **Production**. Copy the key.
 
 ## 4. Create the website
 
@@ -141,13 +143,13 @@ Open [http://localhost:4000/articles](http://localhost:4000/articles). Choose an
 
 ## If something does not work
 
-| You see                  | Reason                                                                                                    |
-| ------------------------ | --------------------------------------------------------------------------------------------------------- |
-| "Rushwork answered 401"  | The key is missing or wrong. After a change of `.env.local`, start the website again                      |
-| "Rushwork answered 422"  | The type has no field with a name you used. [Errors](/docs/reference/errors) shows how to read the answer |
-| An empty list            | The articles are drafts, or published to another environment than the one of the key                      |
-| "Page not found"         | The address in the browser is not the one in the entry, or that entry is not published                    |
-| An error about `entries` | There is no type with the API name `article`                                                              |
+| You see                  | Reason                                                                                                             |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| "Rushwork answered 401"  | The key is missing or wrong. After a change of `.env.local`, start the website again                               |
+| "Rushwork answered 422"  | The released type has no field with a name you used. [Errors](/docs/reference/errors) shows how to read the answer |
+| An empty list            | The articles are drafts, or published to another environment than the one of the key                               |
+| "Page not found"         | The address in the browser is not the one in the entry, or that entry is not published                             |
+| An error about `entries` | There is no type with the API name `article`, or it was not [released](/docs/build/releases) to production         |
 
 ## Go on
 

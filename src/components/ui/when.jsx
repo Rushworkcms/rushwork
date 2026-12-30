@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 
-import { moment } from "@/lib/dates";
+import { dayWords, moment } from "@/lib/dates";
 
 const never = () => () => {};
 
@@ -40,3 +40,10 @@ export function Day({ at }) {
     </time>
   );
 }
+
+/** The server knows only the day here, in UTC, so there is no time to show. */
+export const SeenOn = ({ day }) => (
+  <time dateTime={day} suppressHydrationWarning className="whitespace-nowrap">
+    {dayWords(day)}
+  </time>
+);

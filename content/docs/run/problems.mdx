@@ -80,7 +80,7 @@ curl --include https://cms.example.com/delivery/v1/key --header "Authorization: 
 - `401 key_invalid`: the key is wrong, ended or revoked, or the project is archived or closed.
 - `403 origin_not_allowed`: the [website](/docs/build/websites) of this public key is not verified for its environment.
 - `200`, but the list is empty: nothing is published to the environment that the answer names.
-- `429`: more than 600 requests in a minute. Let your website [keep answers for a while](/docs/build/fetch-content#ask-less-often).
+- `429`: too many requests in a minute, from this key or from all keys of the [project](/docs/manage/usage) together. Let your website [keep answers for a while](/docs/build/fetch-content#ask-less-often).
 
 ## A webhook gets nothing
 

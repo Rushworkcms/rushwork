@@ -2,18 +2,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Map, Value, json};
+use serde::Serialize;
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::{
-    dto::DeliveredEntry,
+    dto::{DeliveredEntry, DeliveredFile},
     store::{self, Place, Row},
 };
 use crate::{
     error::Error,
     modules::{
         content::{
-            dto::ContentType,
+            dto::{ContentType, Field},
             shape::{Schema, Shape},
         },
         media,
@@ -36,11 +37,35 @@ pub struct Reader<'a> {
     pub place: &'a Place<'a>,
     pub storage: Option<&'a Storage>,
     pub include: u8,
+    /// Only for the entries that were asked for. Those they point to come whole.
+    pub only: Option<&'a BTreeSet<String>>,
+}
+
+pub fn file(
+    row: media::store::Row,
+    storage: Option<&Storage>,
+    language: &str,
+    main: &str,
+) -> DeliveredFile {
+    let mut file = row.shown(storage);
+    let description = file.descriptions.remove(language);
+    DeliveredFile {
+        description: description.or_else(|| file.descriptions.remove(main)),
+        id: file.id,
+        kind: file.kind,
+        name: file.name,
+        content_type: file.content_type,
+        bytes: file.bytes,
+        url: file.url,
+        width: file.width,
+        height: file.height,
+        sizes: file.sizes,
+    }
 }
 
 struct Known {
     entries: BTreeMap<Uuid, Row>,
-    media: BTreeMap<Uuid, Value>,
+    media: BTreeMap<Uuid, DeliveredFile>,
     shown: usize,
 }
 
@@ -54,11 +79,13 @@ impl Reader<'_> {
         let mut files = BTreeSet::new();
         let mut entries = BTreeMap::new();
         let mut level = rows;
+        // With more levels, one of them can come up again below another, and then it comes whole.
+        let only = self.only.filter(|_| self.include == 0);
         for _ in 0..=self.include {
             let mut wanted = BTreeSet::new();
             for row in &level {
                 if let Some(of) = self.schema.get(&row.r#type) {
-                    self.collect(of, &row.document, &mut wanted, &mut files);
+                    self.collect(of, only, &row.document, &mut wanted, &mut files);
                 }
             }
             entries.extend(level.into_iter().map(|row| (row.id.0, row)));
@@ -73,7 +100,10 @@ impl Reader<'_> {
 
         let files: Vec<Uuid> = files.into_iter().collect();
         let files = media::store::delivered(db, &files).await?;
-        let files = files.into_iter().map(|row| (row.id.0, self.file(row)));
+        let files = files.into_iter().map(|row| {
+            let (language, main) = (self.place.language, self.place.main);
+            (row.id.0, file(row, self.storage, language, main))
+        });
         let mut known = Known {
             entries,
             media: files.collect(),
@@ -81,32 +111,22 @@ impl Reader<'_> {
         };
         let mut done = Vec::with_capacity(top.len());
         for id in top {
-            done.extend(self.entry(&mut known, id, usize::from(self.include) + 1)?);
+            let levels = usize::from(self.include) + 1;
+            done.extend(self.entry(&mut known, id, levels, self.only)?);
         }
         Ok(done)
-    }
-
-    fn file(&self, row: media::store::Row) -> Value {
-        let file = row.shown(self.storage);
-        let words = &file.descriptions;
-        let description = words
-            .get(self.place.language)
-            .or_else(|| words.get(self.place.main));
-        json!({
-            "id": file.id, "kind": file.kind, "name": file.name, "content_type": file.content_type, "bytes": file.bytes,
-            "url": file.url, "width": file.width, "height": file.height, "sizes": file.sizes, "description": description,
-        })
     }
 
     /// The IDs in a document, as deep as its components go.
     fn collect(
         &self,
         of: &ContentType,
+        only: Option<&BTreeSet<String>>,
         document: &Map<String, Value>,
         entries: &mut BTreeSet<Uuid>,
         files: &mut BTreeSet<Uuid>,
     ) {
-        for field in of.fields.iter().filter(|field| field.active()) {
+        for field in chosen(of, only) {
             let Some(value) = document.get(&field.key) else {
                 continue;
             };
@@ -117,7 +137,7 @@ impl Reader<'_> {
                 Shape::Component { .. } | Shape::Blocks { .. } => {
                     for part in each(value).filter_map(Value::as_object) {
                         if let Some(of) = self.component(part) {
-                            self.collect(of, part, entries, files);
+                            self.collect(of, None, part, entries, files);
                         }
                     }
                 }
@@ -136,12 +156,17 @@ impl Reader<'_> {
         known: &mut Known,
         id: Uuid,
         levels: usize,
+        only: Option<&BTreeSet<String>>,
     ) -> Result<Option<DeliveredEntry>, Error> {
         known.shown += 1;
         if known.shown > MOST_SHOWN {
             return Err(too_much());
         }
         let Some(row) = known.entries.get(&id) else {
+            return Ok(None);
+        };
+        // Without its type there is nothing to say how it looks, so websites do not hear of it.
+        let Some(of) = self.schema.get(&row.r#type) else {
             return Ok(None);
         };
         let mut entry = DeliveredEntry {
@@ -155,23 +180,23 @@ impl Reader<'_> {
             content: None,
         };
         if levels > 0 {
-            let of = self.schema.get(&entry.r#type).ok_or(Error::Internal)?;
             let document = row.document.0.clone();
-            entry.content = Some(self.fields(known, of, &document, levels - 1)?);
+            entry.content = Some(self.fields(known, of, only, &document, levels - 1)?);
         }
         Ok(Some(entry))
     }
 
-    /// Only fields that the type still has. A retired one is gone from websites at once.
+    /// Only fields that the type has in this environment.
     fn fields(
         &self,
         known: &mut Known,
         of: &ContentType,
+        only: Option<&BTreeSet<String>>,
         document: &Map<String, Value>,
         levels: usize,
     ) -> Result<Map<String, Value>, Error> {
         let mut done = Map::new();
-        for field in of.fields.iter().filter(|field| field.active()) {
+        for field in chosen(of, only) {
             let Some(value) = document.get(&field.key) else {
                 continue;
             };
@@ -218,11 +243,9 @@ impl Reader<'_> {
         match shape {
             Shape::Reference { .. } => {
                 let Some(id) = id() else { return Ok(None) };
-                let entry = self.entry(known, id, levels)?;
-                let entry = entry.map(serde_json::to_value).transpose();
-                entry.map_err(|_| Error::Internal)
+                value_of(self.entry(known, id, levels, None)?)
             }
-            Shape::Media { .. } => Ok(id().and_then(|id| known.media.get(&id).cloned())),
+            Shape::Media { .. } => value_of(id().and_then(|id| known.media.get(&id))),
             _ => {
                 let Some(part) = value.as_object() else {
                     return Ok(None);
@@ -230,7 +253,7 @@ impl Reader<'_> {
                 let Some(of) = self.component(part) else {
                     return Ok(None);
                 };
-                let mut done = self.fields(known, of, part, levels)?;
+                let mut done = self.fields(known, of, None, part, levels)?;
                 for name in ["_type", "_key"] {
                     if let Some(value) = part.get(name) {
                         done.insert(name.to_owned(), value.clone());
@@ -240,6 +263,21 @@ impl Reader<'_> {
             }
         }
     }
+}
+
+fn value_of(thing: Option<impl Serialize>) -> Result<Option<Value>, Error> {
+    let value = thing.map(serde_json::to_value).transpose();
+    value.map_err(|_| Error::Internal)
+}
+
+/// The fields that this type has here, or those of them that were asked for.
+fn chosen<'a>(
+    of: &'a ContentType,
+    only: Option<&BTreeSet<String>>,
+) -> impl Iterator<Item = &'a Field> {
+    of.fields
+        .iter()
+        .filter(move |field| field.active() && only.is_none_or(|only| only.contains(&field.key)))
 }
 
 /// The values of a list, or the one value itself.

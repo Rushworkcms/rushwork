@@ -37,24 +37,65 @@ The developers of Rushwork did this review themselves in December 2026. Nobody o
 
 ## Sessions
 
-| Requirement    | How it is met                                                   | Test                                             |
-| -------------- | --------------------------------------------------------------- | ------------------------------------------------ |
-| 7.2.1 to 7.2.4 | A random value, looked up on the server and replaced at sign-in | `session_value_changes_at_sign_in`               |
-| 7.3.1, 7.3.2   | Ends after 60 minutes without use and 24 hours in total         | `sessions_end_by_themselves`                     |
-| 7.4.1          | A signed-out session is refused with the next request           | `register_confirm_sign_in_and_out`               |
-| 7.4.2, 7.4.5   | Commands on the server close an account or end its sessions     | `the_server_can_sign_out_and_suspend_an_account` |
-| 7.4.3          | A new password signs out the other devices                      | `changing_the_password_keeps_only_this_device`   |
-| 7.5.1, 7.5.3   | Sensitive changes need a check from the last 10 minutes         | `sensitive_changes_need_a_fresh_check`           |
+| Requirement    | How it is met                                                   | Test                                                                   |
+| -------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| 7.2.1 to 7.2.4 | A random value, looked up on the server and replaced at sign-in | `session_value_changes_at_sign_in`                                     |
+| 7.3.1, 7.3.2   | Ends after 60 minutes without use and 24 hours in total         | `sessions_end_by_themselves`                                           |
+| 7.4.1          | A signed-out session is refused with the next request           | `register_confirm_sign_in_and_out`                                     |
+| 7.4.2, 7.4.5   | Commands on the server close an account or end its sessions     | `the_server_can_sign_out_and_suspend_an_account`                       |
+| 7.4.3          | A new password signs out the other devices                      | `changing_the_password_keeps_only_this_device`                         |
+| 7.5.1, 7.5.3   | Sensitive changes need a check from the last 10 minutes         | `sensitive_changes_need_a_fresh_check`, `inviting_needs_a_fresh_check` |
 
 ## Access
 
-| Requirement  | How it is met                               | Test                                                              |
-| ------------ | ------------------------------------------- | ----------------------------------------------------------------- |
-| 8.2.1        | Each request asks for one permission        | `roles_decide_and_count_from_the_next_request`                    |
-| 8.2.2, 8.4.1 | Two independent locks between projects      | `every_project_route_with_wrong_project`, `each_lock_holds_alone` |
-| 8.2.3        | Unknown fields are refused on every address | `unknown_field_refused_on_every_route`                            |
-| 8.3.1        | The Rust server decides, never the page     | `every_private_route_needs_a_session`                             |
-| 8.3.2        | A changed role counts from the next request | `roles_decide_and_count_from_the_next_request`                    |
+| Requirement  | How it is met                                                                                | Test                                                                                      |
+| ------------ | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| 8.2.1        | Each request asks for one permission                                                         | `roles_decide_and_count_from_the_next_request`                                            |
+| 8.2.2, 8.4.1 | Two independent locks between projects                                                       | `every_project_route_with_wrong_project`, `each_lock_holds_alone`                         |
+| 8.2.3        | Unknown fields are refused on every address                                                  | `unknown_field_refused_on_every_route`                                                    |
+| 8.3.1        | The Rust server decides, never the page                                                      | `every_private_route_needs_a_session`                                                     |
+| 8.3.2        | A changed role counts from the next request                                                  | `roles_decide_and_count_from_the_next_request`                                            |
+| 8.3.2        | A suspended account publishes nothing that it had planned                                    | `a_suspended_account_publishes_nothing_later`                                             |
+| 8.2.1        | Publishing to production, and its keys, ask for a permission of their own                    | `publishing_to_production_needs_its_own_right`, `keys_of_production_need_their_own_right` |
+| 8.3.2        | A release asks for the rights of its author again when it runs                               | `a_release_asks_for_rights_again`                                                         |
+| 8.2.1        | Types and entries of a release ask for a permission each, and production for its own         | `a_release_needs_the_right_for_each_part`                                                 |
+| 7.5.3, 8.4.1 | Moving a website asks for the password again. From then on it reads only its new environment | `a_moved_website_reads_only_its_new_environment`                                          |
+
+## Keys and the explorer
+
+| Requirement  | How it is met                                                                                           | Test                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| 8.2.4, 4.1.3 | A secret key can be limited to networks. The address comes from the connection, or from your own proxy  | `a_key_works_only_from_its_networks`, `a_forged_address_does_not_help`           |
+| 2.4.1        | Each key has its own number of requests a minute. A refused address uses up none of them                | `each_key_has_a_limit_of_its_own`                                                |
+| 16.3.2       | A right key from a wrong network is written down, at most once an hour                                  | `a_key_works_only_from_its_networks`                                             |
+| 8.2.3        | `fields` names only fields that the type has in this environment. Every other word gets the same answer | `fields_never_show_a_hidden_one`                                                 |
+| 8.2.2        | A file answers to its ID only while something that the key may read shows it                            | `a_file_is_found_only_where_something_shows_it`                                  |
+| 9.2.1, 9.2.2 | The pass of the explorer ends after 10 minutes, and no other signed token works in its place            | `a_token_of_one_sort_never_works_as_another`                                     |
+| 8.3.2, 7.4.1 | It asks for the rights of its person at every use, and ends when they sign out                          | `a_pass_of_the_explorer_ends_with_the_right_to_read`                             |
+| 14.3.3       | It is in no address and in no storage of the browser, and works only from the Studio                    | `a_pass_of_the_explorer_works_only_from_the_studio`                              |
+| 14.2.2       | It reads published content only, and no server on the way may keep an answer                            | `a_pass_of_the_explorer_reads_no_draft`, `an_answer_can_be_kept_and_asked_about` |
+
+## At the same moment
+
+| Requirement   | How it is met                                                                                        | Test                                                                        |
+| ------------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| 2.3.4         | Limits are counted while the project is held, so parallel requests cannot pass them                  | `parallel_requests_stay_within_the_limits`                                  |
+| 15.4.2        | A change looks at the project again while it holds it, so nothing is saved after archiving           | `nothing_is_saved_after_archiving`                                          |
+| 15.4.2        | A job is finished only by the worker that holds it                                                   | `a_job_is_finished_only_by_its_worker`                                      |
+| 2.3.3         | A release is one transaction, so all of it counts or nothing                                         | `a_release_is_all_or_nothing`                                               |
+| 2.3.4, 15.4.2 | A release has one ID, and those to one place run one after the other                                 | `a_release_runs_once`, `two_releases_to_one_place_come_one_after_the_other` |
+| 16.2.5        | Keys, tokens, links and addresses of strangers stand in no log, not even at the most talkative level | `no_secret_reaches_the_log`                                                 |
+
+## One project beside the others
+
+| Requirement   | How it is met                                                                               | Test                                                                           |
+| ------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| 2.4.1, 15.2.2 | All keys of a project together have a number of requests a minute                           | `all_keys_of_a_project_count_together`                                         |
+| 15.2.2        | In the worker, projects take turns, and each one runs only a few jobs at the same time      | `one_project_cannot_fill_the_worker`, `a_project_gets_its_share_of_the_worker` |
+| 5.2.4         | A file counts with its announced size before the first byte is sent, and until it is erased | `parallel_uploads_stay_within_the_limit`                                       |
+| 2.3.4, 15.4.2 | Websites, keys and files are counted while the project is held                              | `parallel_requests_stay_within_the_limits_of_a_project`                        |
+| 2.1.3         | At a limit, only new things are refused. What works goes on                                 | `over_the_limit_stops_nothing_old`                                             |
+| 8.2.1, 7.5.3  | Only the person who runs the server sets limits, after a fresh check of the password        | `only_the_server_owner_sets_limits`                                            |
 
 ## Files
 
@@ -77,6 +118,8 @@ These points have no single requirement in ASVS. They are what can go wrong in a
 | A preview shows one draft, for 10 minutes                           | A signed token for one entry, checked against the website and the project each time         | `only_a_key_for_drafts_and_a_fresh_token_show_drafts`                           |
 | Nobody publishes to production alone, when a type asks for a review | Approving belongs to one version. Writers cannot approve their own, not even through an app | `somebody_else_has_to_approve`, `an_app_cannot_help_its_maker_to_approve_alone` |
 | A plan does not outlive a permission                                | Everything is asked again at its time                                                       | `a_plan_asks_everything_again_when_its_time_comes`                              |
+| A change to a type does not break a live website                    | Staging and production keep the types of their last release                                 | `a_retired_field_stays_live_until_released`                                     |
+| A release puts online what was shown, and moves no keys             | It holds exact versions of entries and types, and copies nothing else                       | `exactly_the_version_of_the_summary_goes_live`, `a_release_moves_no_secret`     |
 | Nobody can fake a webhook                                           | Every message is signed with a secret of its own, which is not in the database              | `a_webhook_is_signed_and_holds_no_content`                                      |
 
 ## Webhooks and apps
@@ -86,6 +129,7 @@ These points have no single requirement in ASVS. They are what can go wrong in a
 | 1.3.6        | Webhooks reach only the public internet, also when a name changes its address or an address is written in another way | `a_webhook_reaches_no_private_network`     |
 | 8.2.1, 8.2.2 | The token of an app works in one project, with chosen permissions, and on no address about accounts                   | `an_app_does_what_it_may_and_nothing_else` |
 | 8.3.1        | Nobody gives an app more than they have, or takes over the token of a stronger one                                    | `an_app_never_gets_more_than_its_maker`    |
+| 8.2.1        | An app publishes only to the environments that somebody ticked for it                                                 | `an_app_publishes_only_where_it_may`       |
 
 ## Not met, or met in another way
 

@@ -1,5 +1,6 @@
 //! What is live, and in which environment. Scheduled work and people come through the same functions.
 
+use serde_json::{Map, Value};
 use sqlx::types::Json;
 use uuid::Uuid;
 
@@ -8,6 +9,7 @@ use super::{
     dto::{ContentType, EntryRow, Live},
     entries,
     reviews::{self, Version},
+    shape::Schema,
     types,
 };
 use crate::{
@@ -16,7 +18,7 @@ use crate::{
         auth::domain::ids::UserId,
         projects::{
             access::ProjectDb,
-            ids::{EntryId, EnvironmentId},
+            ids::{EntryId, EnvironmentId, TypeId},
         },
         webhooks::{self, dto::Event, store::Data},
         websites::dto::EnvironmentKind,
@@ -25,7 +27,7 @@ use crate::{
 
 pub async fn live(db: &mut ProjectDb, id: EntryId) -> Result<Vec<Live>, Error> {
     let rows = sqlx::query_as(
-        "select v.kind as environment, p.language, p.number, p.published_at, u.name as published_by
+        "select v.kind as environment, p.language, p.number, p.left_out, p.published_at, u.name as published_by
          from published_documents p
          join environments v on v.project_id = p.project_id and v.id = p.environment_id
          left join actors u on u.id = p.published_by
@@ -100,14 +102,159 @@ pub fn deleted() -> Error {
     Error::Conflict("entry_deleted", "This entry is deleted. Restore it first.")
 }
 
+/// The newest types, and those that websites of one environment get.
+pub struct Types {
+    pub newest: Schema,
+    /// `None` when they are the same.
+    released: Option<Schema>,
+}
+
+impl Types {
+    pub async fn of(
+        db: &mut ProjectDb,
+        environment: EnvironmentId,
+        kind: EnvironmentKind,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            newest: types::schema(db).await?,
+            released: match kind {
+                EnvironmentKind::Development => None,
+                _ => Some(types::schema_in(db, environment, kind).await?),
+            },
+        })
+    }
+
+    /// For development.
+    pub fn same(newest: Schema) -> Self {
+        Self {
+            newest,
+            released: None,
+        }
+    }
+
+    /// For a release that brings its own.
+    pub fn after(newest: Schema, released: Schema) -> Self {
+        Self {
+            newest,
+            released: Some(released),
+        }
+    }
+
+    pub fn released(&self) -> &Schema {
+        self.released.as_ref().unwrap_or(&self.newest)
+    }
+}
+
+pub fn not_released() -> Error {
+    Error::Conflict(
+        "types_not_released",
+        "This content type is not released to that environment yet. Release it first.",
+    )
+}
+
+/// A version in the form that websites of one environment will get.
+pub struct Ready {
+    pub number: i32,
+    pub main: bool,
+    pub checked: Checked,
+    /// Names of fields that are filled in and not released there.
+    pub left_out: Vec<String>,
+}
+
+/// Holds a version against the types of the environment, not against the newest ones.
+pub fn fit(
+    types: &Types,
+    of: TypeId,
+    number: i32,
+    mut values: Map<String, Value>,
+    main: bool,
+) -> Result<Ready, Error> {
+    let newest = types.newest.by_id(of).ok_or(Error::Internal)?;
+    let released = types.released().by_id(of).ok_or_else(not_released)?;
+    let mut left_out = Vec::new();
+    if types.released.is_some() {
+        leave_out(types, (newest, released), &mut values, &mut left_out);
+    }
+    match document::check(types.released(), released, &values, main, Purpose::Publish) {
+        Ok(checked) => Ok(Ready {
+            number,
+            main,
+            checked,
+            left_out,
+        }),
+        Err(mut problems) => {
+            // What is fine for the newest types cannot be put right in the entry, only with a release.
+            let own = document::check(&types.newest, newest, &values, main, Purpose::Publish);
+            let own = own.err().unwrap_or_default();
+            for problem in &mut problems {
+                if !own.contains(problem) {
+                    problem.problem = "not_released";
+                }
+            }
+            Err(Error::InvalidContent(problems))
+        }
+    }
+}
+
+/// Takes away the values whose field the environment does not know, also inside components.
+fn leave_out(
+    types: &Types,
+    (newest, released): (&ContentType, &ContentType),
+    values: &mut Map<String, Value>,
+    left_out: &mut Vec<String>,
+) {
+    values.retain(|key, _| {
+        let known = |of: &ContentType| of.fields.iter().any(|field| field.key == *key);
+        if known(released) || !known(newest) {
+            return true;
+        }
+        let field = newest.fields.iter().find(|field| field.key == *key);
+        // Nobody misses a field that came and went between two releases.
+        if let Some(field) = field.filter(|field| field.active())
+            && !left_out.contains(&field.name)
+        {
+            left_out.push(field.name.clone());
+        }
+        false
+    });
+    for field in &released.fields {
+        let allowed = field.shape.components();
+        let parts = match values.get_mut(&field.key) {
+            Some(Value::Array(parts)) if !allowed.is_empty() => parts.iter_mut().collect(),
+            Some(part) if !allowed.is_empty() => vec![part],
+            _ => Vec::new(),
+        };
+        for part in parts.into_iter().filter_map(Value::as_object_mut) {
+            let name = part.get("_type").and_then(Value::as_str);
+            let name = name.or(allowed.first().copied()).unwrap_or_default();
+            let (newest, released) = (types.newest.get(name), types.released().get(name));
+            if let (Some(newest), Some(released)) = (newest, released) {
+                leave_out(types, (newest, released), part, left_out);
+            }
+        }
+    }
+}
+
+/// Other environments are the place to try something out. The newest type decides, so the rule counts at once.
+pub fn needs_review(of: &ContentType, kind: EnvironmentKind) -> bool {
+    of.needs_review && kind == EnvironmentKind::Production
+}
+
+pub fn review_needed() -> Error {
+    Error::Conflict(
+        "review_needed",
+        "Someone else has to approve this version before it goes to production.",
+    )
+}
+
 /// Everything that can be asked before the time has come. A plan asks it twice: when it is made, and when it runs.
 /// The caller holds the entry, so nobody saves or deletes it meanwhile.
 pub async fn check(
     db: &mut ProjectDb,
-    of: &ContentType,
-    schema: &super::shape::Schema,
+    of: TypeId,
+    types: &Types,
     new: &Publication<'_>,
-) -> Result<(i32, bool, Checked), Error> {
+) -> Result<Ready, Error> {
     let main = types::is_main(db, new.language)
         .await?
         .ok_or_else(|| Error::InvalidFields(vec![("language", "unknown")]))?;
@@ -129,19 +276,11 @@ pub async fn check(
         language: new.language,
         number,
     };
-    // Other environments are the place to try something out.
-    if of.needs_review
-        && new.kind == EnvironmentKind::Production
-        && !reviews::is_approved(db, &version).await?
-    {
-        return Err(Error::Conflict(
-            "review_needed",
-            "Someone else has to approve this version before it goes to production.",
-        ));
+    let newest = types.newest.by_id(of).ok_or(Error::Internal)?;
+    if needs_review(newest, new.kind) && !reviews::is_approved(db, &version).await? {
+        return Err(review_needed());
     }
-    let checked = document::check(schema, of, &values, main, Purpose::Publish)
-        .map_err(Error::InvalidContent)?;
-    Ok((number, main, checked))
+    fit(types, of, number, values, main)
 }
 
 pub fn main_first() -> Error {
@@ -151,26 +290,26 @@ pub fn main_first() -> Error {
     )
 }
 
+/// Returns the names of the fields that stayed behind.
 pub async fn publish(
     db: &mut ProjectDb,
-    of: &ContentType,
-    schema: &super::shape::Schema,
+    of: TypeId,
+    types: &Types,
     new: Publication<'_>,
-) -> Result<(), Error> {
-    let (number, main, checked) = check(db, of, schema, &new).await?;
-    if !main && !has_main(db, new.environment, new.entry).await? {
+) -> Result<Vec<String>, Error> {
+    let ready = check(db, of, types, &new).await?;
+    if !ready.main && !has_main(db, new.environment, new.entry).await? {
         return Err(main_first());
     }
-
-    if let Some((path, slug)) = &checked.slug {
-        entries::hold_slug(db, of.id, new.language, slug).await?;
+    if let Some((path, slug)) = &ready.checked.slug {
+        entries::hold_slug(db, of, new.language, slug).await?;
         let taken: bool = sqlx::query_scalar(
             "select exists (select 1 from published_documents where project_id = $1 and environment_id = $2
              and type_id = $3 and language = $4 and slug = $5 and entry_id <> $6)",
         )
         .bind(db.project)
         .bind(new.environment)
-        .bind(of.id)
+        .bind(of)
         .bind(new.language)
         .bind(slug)
         .bind(new.entry)
@@ -183,6 +322,7 @@ pub async fn publish(
             }]));
         }
     }
+    let of = types.newest.by_id(of).ok_or(Error::Internal)?;
     let before: Option<Option<String>> = sqlx::query_scalar(
         "select slug from published_documents where project_id = $1 and environment_id = $2 and entry_id = $3 and language = $4",
     )
@@ -192,11 +332,27 @@ pub async fn publish(
     .bind(new.language)
     .fetch_optional(&mut **db)
     .await?;
+    write(db, of, &new, &ready, before.flatten().as_deref()).await?;
+    Ok(ready.left_out)
+}
+
+/// The caller has checked everything, and holds the address. `before` is the one it had until now.
+pub(super) async fn write(
+    db: &mut ProjectDb,
+    of: &ContentType,
+    new: &Publication<'_>,
+    ready: &Ready,
+    before: Option<&str>,
+) -> Result<(), Error> {
+    let Ready {
+        number, checked, ..
+    } = ready;
     sqlx::query(
-        "insert into published_documents (project_id, environment_id, entry_id, language, type_id, number, slug, document, published_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        "insert into published_documents (project_id, environment_id, entry_id, language, type_id, number, slug, document, published_by, left_out)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          on conflict (project_id, environment_id, entry_id, language) do update
-         set number = excluded.number, slug = excluded.slug, document = excluded.document, published_at = now(), published_by = excluded.published_by",
+         set number = excluded.number, slug = excluded.slug, document = excluded.document, published_at = now(),
+             published_by = excluded.published_by, left_out = excluded.left_out",
     )
     .bind(db.project)
     .bind(new.environment)
@@ -207,6 +363,7 @@ pub async fn publish(
     .bind(checked.slug.as_ref().map(|(_, slug)| slug))
     .bind(Json(&checked.document))
     .bind(new.user)
+    .bind(!ready.left_out.is_empty())
     .execute(&mut **db)
     .await?;
     sqlx::query(
@@ -231,15 +388,14 @@ pub async fn publish(
     .execute(&mut **db)
     .await?;
     let slug = checked.slug.as_ref().map(|(_, slug)| slug.as_str());
-    let before = before.flatten();
     let data = Data {
         entry: Some(new.entry),
         of: &of.key,
         language: Some(new.language),
-        number: Some(number),
+        number: Some(*number),
         environment: Some(new.kind),
         slug,
-        old_slug: before.as_deref().filter(|before| Some(*before) != slug),
+        old_slug: before.filter(|before| Some(*before) != slug),
         ..Data::default()
     };
     webhooks::store::tell(db, Event::EntryPublished, data).await

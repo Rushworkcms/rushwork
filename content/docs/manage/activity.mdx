@@ -10,7 +10,7 @@ Each line says what happened, who did it, with which kind of device, and when. T
 ## What is in it
 
 - People: invited, joined, left, removed, given another role.
-- Delivery: websites, environments, keys, webhooks and apps that were added, changed or removed.
+- Delivery: websites, environments, keys, webhooks and apps that were added, changed, moved or removed.
 - Content types: every change to a type or a field.
 - Entries: created, published, taken offline, deleted and restored. Saves are not here, because each entry has its own list of [versions](/docs/write/versions).
 - Refused tries: somebody asked for something that their role does not include.
@@ -23,10 +23,11 @@ No text of your content, no keys, no passwords, no email addresses that stranger
 
 ## Three things worth a look
 
-| You see                               | Think about                                                                                           |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Someone tried a revoked API key       | A program still uses the old key, or somebody has a copy. Both end with nothing, but find the program |
-| Refused: the role does not include it | Often a person who needs another role. Many in a row from one person are a reason to ask              |
-| A role changed or a member joined     | Check that you know why                                                                               |
+| You see                                            | Think about                                                                                                                                         |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Someone tried a revoked API key                    | A program still uses the old key, or somebody has a copy. Both end with nothing, but find the program                                               |
+| An API key came from a network that is not allowed | Your server has a new address, or somebody has a copy of the key. If the address is not yours, [revoke the key](/docs/build/api-keys#replace-a-key) |
+| Refused: the role does not include it              | Often a person who needs another role. Many in a row from one person are a reason to ask                                                            |
+| A role changed or a member joined                  | Check that you know why                                                                                                                             |
 
 The list cannot be changed or shortened, not by an owner and not by the server itself.

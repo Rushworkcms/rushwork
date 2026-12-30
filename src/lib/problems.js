@@ -46,6 +46,14 @@ export const thingName = (what, most = 80) => ({
   },
 });
 
+/** The sentence about a project. */
+export const DESCRIPTION = {
+  description: { too_long: ["Use at most 160 characters.", "Use a shorter description"] },
+};
+
+/** Counts as the server does: one for each character, also for an emoji. */
+export const longerThan = (most, text) => [...text.trim()].length > most;
+
 const KIND = { new_email: "email", new_password: "password", website: "host" };
 
 /** `own` are words of one form, in the same shape as FIELDS. They come first. */
@@ -59,6 +67,8 @@ export function fieldProblems(fields = {}, own = {}) {
 
 /** For everything that does not belong to one field. `wait` marks a problem that time solves. */
 export function generalProblem(error, what = "tries") {
+  // Which limit, and how much of it is used. The server has written the numbers into the sentence.
+  if (error.code === "limit_reached") return { text: error.message };
   // The same word stands for "too many tries", which time solves, and for "too many things", which it does not.
   if (error.code === "too_many" && !error.retry_after_seconds) return { text: error.message };
   if (error.code === "too_many") {
@@ -79,6 +89,11 @@ export function generalProblem(error, what = "tries") {
     };
   }
   if (error.code === "project_archived") return { text: "This project is archived, so nothing in it can change." };
+  if (error.code === "changed_meanwhile") {
+    return {
+      text: "Someone else saved this while the page was open. Reload the page to see their change. What you typed is still here.",
+    };
+  }
   if (error.code === "not_found") {
     return { text: "This is no longer there. Someone may have removed it while this page was open. Reload the page." };
   }

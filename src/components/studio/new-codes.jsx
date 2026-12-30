@@ -24,7 +24,7 @@ export function NewCodes({ left }) {
         }
       />
       <Section>
-        <div className="px-4 pt-5 pb-6 md:px-8 md:pt-6 md:pb-7">
+        <div className="px-edge pt-5 pb-6 md:pt-6 md:pb-7">
           <Form
             path="/auth/mfa/recovery-codes/regenerate"
             tooMany="new codes today"

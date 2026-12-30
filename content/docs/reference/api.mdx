@@ -41,7 +41,11 @@ Send the key in a header. Never put it in an address, because addresses end up i
 Authorization: Bearer rw_sec_...
 ```
 
-One key can send 600 requests in a minute.
+One key can send 600 requests in a minute, unless [its limit](/docs/build/api-keys#limit-a-key) is another one. All keys of a project together have [a limit](/docs/manage/usage) too.
+
+## The whole description as a file
+
+`https://cms.example.com/docs/openapi.json` describes every address in the OpenAPI format, so tools can build a client from it. It is made from the code of the server.
 
 ## Limits
 

@@ -1,9 +1,34 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect } from "@playwright/test";
+import { expect, test as base } from "@playwright/test";
 
 export const CENTERED = "http://127.0.0.1:3101";
 export const NEW = "http://127.0.0.1:3102";
 export const DOWN = "http://127.0.0.1:3103";
+
+/**
+ * The streamed parts have taken their place, and the controls answer. Before that, a text can be there twice, and
+ * React can put the old value back into a field.
+ */
+function isReady() {
+  // A page that ends as "not found" leaves an empty one behind.
+  const waiting = document.querySelectorAll('div[hidden][id^="S:"]');
+  if ([...waiting].some((part) => part.textContent)) return false;
+  const controls = document.querySelectorAll("#content :is(input, textarea, select, button)");
+  return [...controls].every((node) => Object.keys(node).some((key) => key.startsWith("__react")));
+}
+
+/** `page.goto` waits until the page is ready, unless a test says itself how long to wait. */
+export const test = base.extend({
+  page: async ({ page }, run) => {
+    const goto = page.goto.bind(page);
+    page.goto = async (path, options) => {
+      const answer = await goto(path, options);
+      if (!options?.waitUntil) await page.waitForFunction(isReady);
+      return answer;
+    };
+    await run(page);
+  },
+});
 
 export function watchForProblems(page) {
   const problems = [];
@@ -12,11 +37,15 @@ export function watchForProblems(page) {
   return problems;
 }
 
-/** `who` is a name from PEOPLE in fake-api.mjs. */
-export async function signInAs(page, who) {
+/** `who` is a name from PEOPLE in fake-api.mjs, and `layout` is "wide" or "centered". */
+export async function signInAs(page, who, layout) {
   await page
     .context()
     .addCookies([{ name: "__Host-cms_session", value: who, url: "https://127.0.0.1", secure: true, httpOnly: true }]);
+  // A cookie of the browser takes the place of the header below, so the layout has to be one too.
+  if (layout) {
+    await page.context().addCookies([{ name: "rushwork_layout", value: layout, url: "http://127.0.0.1:3100" }]);
+  }
   await page.setExtraHTTPHeaders({ cookie: `__Host-cms_session=${who}` });
 }
 
@@ -52,6 +81,8 @@ export async function answerApi(page, answers = {}) {
  * `part` is a selector, for when a menu has taken the place of the page.
  */
 export async function expectNoProblems(page, where, part) {
+  // While a page renews itself, its title can be missing for a moment.
+  await expect(page).toHaveTitle(/\S/);
   const light = (await page.locator("html").getAttribute("data-theme")) === "light";
   const axe = new AxeBuilder({ page });
   if (part) axe.include(part);
@@ -63,9 +94,9 @@ export async function expectNoProblems(page, where, part) {
   ).toEqual([]);
 }
 
-export async function expectNothingCutOff(page, where) {
+export async function expectNothingCutOff(page, where, widths = [320, 390, 640, 768, 1024, 1536]) {
   const size = page.viewportSize();
-  for (const width of [320, 390, 640, 768, 1024, 1536]) {
+  for (const width of widths) {
     await page.setViewportSize({ width, height: 800 });
     // Not innerWidth: on phones it grows together with content that is too wide.
     const extra = (await page.evaluate(() => document.documentElement.scrollWidth)) - width;

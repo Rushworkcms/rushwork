@@ -33,6 +33,10 @@ A component field holds one component, or a list of the same one. A blocks field
 
 Mark a field as **Different in each language** when its value is translated. All others are written once, in the main language. Decide this before the first entry: with entries in place, the setting is fixed.
 
+## When websites see a change
+
+A change counts in development at once. Staging and production keep the types of their last [release](/docs/build/releases). So you can change a type while people keep publishing, and adapt your website before you release it.
+
 ## Change a type that has entries
 
 These changes never touch stored values:
@@ -54,7 +58,7 @@ Under **Details**, a type can have the path that shows its drafts on your websit
 
 ## Retire a field
 
-**Retire** takes a field out of the form. Websites stop getting it at once. The values stay in the entries, and **Bring back** at the end of the list shows them again. The API name stays taken, so an old value never appears under a new meaning.
+**Retire** takes a field out of the form. Development stops delivering it at once, staging and production with the next [release](/docs/build/releases). The values stay in the entries, and **Bring back** at the end of the list shows them again. The API name stays taken, so an old value never appears under a new meaning.
 
 ## Delete a type
 

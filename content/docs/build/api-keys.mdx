@@ -5,7 +5,7 @@ description: Your website sends a key to read content from one environment of on
 
 ## Create a key
 
-1. Open **API keys** in your project and choose **Create key**.
+1. Open **API** in your project, then **Keys**, and choose **Create key**.
 
 2. Choose the kind:
 
@@ -14,7 +14,7 @@ description: Your website sends a key to read content from one environment of on
    | Secret | A program on your server      | Refused                          |
    | Public | Code that runs in the browser | Only from your verified websites |
 
-3. Choose the environment and an end date, and create the key.
+3. Choose the environment, the [limits](#limit-a-key) and an end date, and create the key. A key for production needs "Do the same for keys of production" in your role.
 
 4. Copy it now. Rushwork keeps only a fingerprint of the key, so nobody can show it again.
 
@@ -47,9 +47,35 @@ In Next.js, a name that starts with `NEXT_PUBLIC_` goes to the browser. Never us
 
 When a secret key arrives from a browser, Rushwork refuses it with `browser_refused`. Revoke the key then, because everyone who opened the page could copy it.
 
+## Limit a key
+
+Limits decide what a stolen key could still do. Set them when you create the key or later on its page. They count from the next request.
+
+| Limit             | Values                                                                 | Over the limit                                                                 |
+| ----------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Requests a minute | 1 to the [limit of the project](/docs/manage/usage). A new key has 600 | `429 too_many`, with the seconds to wait                                       |
+| Allowed networks  | Up to 20. Empty means every address                                    | `403 address_not_allowed`, and a line in the [activity](/docs/manage/activity) |
+
+Write one address or network in each line:
+
+```text
+203.0.113.7
+203.0.113.0/24
+2001:db8:1::/48
+```
+
+Only secret keys have networks, because a public key comes from the address of every visitor. Ask your provider which addresses your server sends from, and whether they can change.
+
+<Warning>
+  Behind a proxy, Rushwork sees the address of your visitors only when the proxy is in `TRUSTED_PROXIES`. Without it,
+  every request seems to come from the proxy, and a list of networks refuses all of them or none.
+</Warning>
+
+A refused request does not say which networks are allowed.
+
 ## Replace a key
 
-Choose **Replace key** on the page of the key. You get a new one, and the old one keeps working for an hour, a day or 7 days. Change your website in that time.
+Choose **Replace key** on the page of the key. You get a new one with the same limits, and the old one keeps working for an hour, a day or 7 days. Change your website in that time.
 
 If someone else may have the key, choose **Revoke key**. It stops with the next request.
 

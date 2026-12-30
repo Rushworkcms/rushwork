@@ -52,7 +52,7 @@ export function Roles({ project, base, roles }) {
           })}
         />
       </Section>
-      <p className="px-4 py-4 text-sm text-muted md:px-8">
+      <p className="px-edge py-4 text-sm text-muted">
         The Owner role cannot be changed or removed. Only owners archive, delete and restore a project.
       </p>
     </>

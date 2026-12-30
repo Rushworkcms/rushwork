@@ -142,6 +142,99 @@ const ENTRIES = [
   { title: "My own notice", type: "notice" },
 ].map((entry, index) => ({ ...ENTRY, id: id(120 + index), ...entry }));
 
+const changed = (name, change, more) => ({ name, change, required: false, ...more });
+const [ARTICLE, , , QUOTE, , NOTICE] = TYPES;
+const aboutType = ({ id, key, name, kind }, more) => ({
+  id,
+  key,
+  name,
+  kind,
+  state: "changed",
+  fields: 15,
+  changes: [],
+  ...more,
+});
+const MOVED_TYPES = [
+  aboutType(ARTICLE, { changes: [changed("Teaser", "new"), changed("Old color", "retired")] }),
+  aboutType(NOTICE, { state: "new", fields: 1 }),
+  aboutType(
+    { ...QUOTE, name: LONG },
+    { changes: [changed(LONG, "changed"), changed("Person", "restored"), changed("Source", "gone")] },
+  ),
+];
+const inLanguage = (language, number, before = null) => ({ language, number, before });
+const aboutEntry = (index, state, languages, needs = []) => ({
+  id: ENTRIES[index].id,
+  title: ENTRIES[index].title,
+  type: ENTRIES[index].type,
+  state,
+  languages,
+  published_at: "2026-10-05T22:40:00Z",
+  needs,
+});
+const MOVED_ENTRIES = [
+  aboutEntry(0, "changed", [inLanguage("en", 3, 2), inLanguage("de", 1, 1)], ["article"]),
+  aboutEntry(1, "new", [inLanguage("en", 1)], ["article"]),
+  aboutEntry(2, "new", [inLanguage("en", 1)]),
+  aboutEntry(5, "new", [inLanguage("en", 1)], ["notice"]),
+];
+
+/** What development has and `to` does not. */
+export function differences(empty, to) {
+  if (empty) {
+    const all = TYPES.map((type) => aboutType(type, { state: "new", fields: type.fields.length }));
+    return { types: all, same_types: 0, entries: [], more: false, same_entries: 0, only_there: 0 };
+  }
+  const types = to === "development" ? [] : MOVED_TYPES;
+  return { types, same_types: 3, entries: MOVED_ENTRIES, more: false, same_entries: 124, only_there: 1 };
+}
+
+const FAILED = [
+  { problem: "review_needed", entry: id(125), title: "A notice to approve", language: "en", number: 1, can_add: false },
+  { problem: "permission_denied", can_add: false },
+];
+const RELEASES = [
+  { state: "running", entries: 3, done: 2, finished_at: null },
+  { state: "failed", types: 0, entries: 2, problems: FAILED },
+  { types: 5, entries: 40 },
+  { state: "waiting", types: 1, entries: 0, to: "staging", started_by: null, finished_at: null },
+  { state: "failed", types: 1, entries: 0, problems: [{ problem: "from_the_future", can_add: false }] },
+].map((release, index) => ({
+  id: id(230 + index),
+  number: 5 - index,
+  from: "development",
+  to: "production",
+  state: "finished",
+  types: 1,
+  entries: 3,
+  done: 0,
+  started_by: "Second Owner",
+  started_at: "2026-10-05T22:40:00Z",
+  finished_at: "2026-10-05T22:41:00Z",
+  problems: [],
+  ...release,
+}));
+
+function releases(at, search, empty) {
+  if (!at) {
+    const rows = empty || search.has("before") ? [] : RELEASES;
+    return [200, { releases: rows, more: rows.length > 0 }];
+  }
+  const release = RELEASES.find(({ id }) => id === at);
+  if (!release) return problem(404, "not_found");
+  const moved = MOVED_ENTRIES.map(({ id, title, type, languages: [{ language, number }] }) => ({
+    ...{ id, title, type, language, number },
+  }));
+  return [
+    200,
+    {
+      ...release,
+      moved_types: release.types ? MOVED_TYPES : [],
+      moved_entries: release.entries ? moved : [],
+    },
+  ];
+}
+
 const REVIEW = {
   language: "en",
   number: 1,
@@ -233,6 +326,7 @@ export function content(rest, empty) {
   if (part === "types") return [200, { types: empty ? [] : TYPES }];
   if (part === "plans") return [200, { plans: empty ? [] : PLANS }];
   if (part === "languages") return [200, { languages: empty ? [{ ...LANGUAGES[0], entries: 0 }] : LANGUAGES }];
+  if (part === "releases") return releases(at, searchParams, empty);
   if (part === "media") return media(at, more, searchParams, empty);
   if (part !== "entries") return undefined;
   if (!at) {

@@ -44,6 +44,36 @@ curl "https://cms.example.com/delivery/v1/content/article?sort=-day&per_page=10"
 
 An entry that is not published answers `404`.
 
+## Read only what you need
+
+Add `fields` with the API names of the fields, and commas between them:
+
+```bash
+curl "https://cms.example.com/delivery/v1/content/article?fields=title,address" \
+  --header "Authorization: Bearer $RUSHWORK_KEY"
+```
+
+`content` then holds only these. The rest of the entry, such as `id` and `published_at`, always comes. So do whole entries that others point to.
+
+A name that the type does not have in this environment answers `422`.
+
+## Read one file
+
+Pictures and files come inside the entries that show them. With the ID of one, you can also read it alone:
+
+```bash
+curl https://cms.example.com/delivery/v1/media/0199f3c2-5d1e-7a40-9a51-2f6d1c0b7e11 \
+  --header "Authorization: Bearer $RUSHWORK_KEY"
+```
+
+It answers only for a file that a published entry shows. Everything else is `404`.
+
+## Try it in the Studio
+
+Open **API**, then **Explorer**. Choose an address, fill in the parameters and send the request. You see the answer, its size and the time it took, and the same request as a command for your own program.
+
+You need no key for this. The Studio gets a pass for 10 minutes that reads published content of one environment. The pass works only in the Studio, and ends when you sign out.
+
 ## Filter and sort
 
 | Add to the address        | Meaning                                                                   |
@@ -60,6 +90,31 @@ An entry that is not published answers `404`.
 Several filters must all fit. Ranges and sorting work with text, addresses, numbers, dates, and yes or no.
 
 A word that Rushwork does not know is an error and never ignored. A typing mistake in a filter would otherwise show everything.
+
+A filter or a sort order opens every entry of the type, so it takes longer the more there are. With 300 long articles, one request took about 40 ms on a small server. With 10,000, it took half a second. With `revalidate`, as in [the example for Next.js](#nextjs), your website keeps the answer and asks less often.
+
+## Read the website defaults
+
+The [settings of the project](/docs/manage/project#website-defaults) hold texts for pages that have none of their own:
+
+```bash
+curl https://cms.example.com/delivery/v1/site \
+  --header "Authorization: Bearer $RUSHWORK_KEY"
+```
+
+```json
+{
+  "name": "Example site",
+  "title_pattern": "{title} | Example site",
+  "descriptions": { "en": "News, products and opening hours of our shop." },
+  "share_picture": null,
+  "search_engines": true
+}
+```
+
+- `name` is `null` until somebody saves one.
+- `share_picture` has the same `url`, `width`, `height` and `sizes` as other pictures.
+- `search_engines` is always `false` with a key for staging or development. When it is `false`, give your pages the tag `<meta name="robots" content="noindex">`.
 
 ## Next.js
 
@@ -175,4 +230,4 @@ Use a public key. The address of the page must be a [verified website](/docs/bui
 
 Each answer has an `etag`. Send it back as `if-none-match`, and you get `304` without a body while nothing has changed. Browsers do this by themselves.
 
-A key can ask 600 times in a minute. After that the answer is `429` with `retry_after_seconds`.
+A key can ask 600 times in a minute, unless [its limit](/docs/build/api-keys#limit-a-key) is another one. All keys of a project together have [a limit](/docs/manage/usage) too. After that the answer is `429` with `retry_after_seconds`.

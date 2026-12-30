@@ -9,9 +9,6 @@ export default async function WebhookPage({ params, searchParams }) {
   const reads = {
     detail: ({ webhook }) => `/webhooks/${segment(webhook)}`,
     list: ({ webhook }) => `/webhooks/${segment(webhook)}/messages${after}`,
-    places: "/environments",
   };
-  return projectPage(params, "webhooks", reads, ({ places, ...data }) => (
-    <Webhook {...data} {...places} before={before} first={ask} />
-  ));
+  return projectPage(params, "webhooks", reads, (data) => <Webhook {...data} before={before} first={ask} />);
 }

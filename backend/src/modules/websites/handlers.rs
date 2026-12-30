@@ -2,8 +2,8 @@ use axum::{Json, extract::State, http::StatusCode};
 
 use super::{
     dto::{
-        AddWebsite, ChangeEnvironment, EnvironmentKind, Environments, Website, WebsiteState,
-        Websites,
+        AddWebsite, ChangeEnvironment, ChangeWebsite, Environment, EnvironmentKind, Environments,
+        Website, WebsiteState, Websites,
     },
     host, store,
 };
@@ -14,20 +14,34 @@ use crate::{
     middleware::limiter::{DAY, MINUTE},
     modules::{
         audit::Action,
+        auth::domain::fields,
         projects::{
             access::{Id, ProjectAccess},
             ids::{EnvironmentId, WebsiteId},
             permission::Permission,
         },
+        usage::{self, full::Full},
     },
     workers::outbox::{self, Task},
 };
 
 async fn all_environments(access: &ProjectAccess) -> Result<Json<Environments>, Error> {
-    let mut db = access.db().await?;
     Ok(Json(Environments {
-        environments: store::environments(&mut db).await?,
+        environments: some_environments(access, None).await?,
     }))
+}
+
+async fn some_environments(
+    access: &ProjectAccess,
+    id: Option<EnvironmentId>,
+) -> Result<Vec<Environment>, Error> {
+    let mut found = store::environments(&mut access.db().await?, id).await?;
+    if !access.has(Permission::ContentRead) {
+        for one in &mut found {
+            (one.published, one.published_at) = (None, None);
+        }
+    }
+    Ok(found)
 }
 
 /// The environments of a project.
@@ -40,6 +54,22 @@ async fn all_environments(access: &ProjectAccess) -> Result<Json<Environments>, 
 pub async fn environments(access: ProjectAccess) -> Result<Json<Environments>, Error> {
     access.may(Permission::ProjectRead).await?;
     all_environments(&access).await
+}
+
+/// One environment.
+///
+/// Needs `project.read`.
+#[utoipa::path(get, path = "/api/v1/projects/{project}/environments/{environment_id}", tag = "Environments", params(("project" = String, Path), ("environment_id" = EnvironmentId, Path)), responses(
+    (status = 200, body = Environment),
+    (status = 404, body = ErrorBody)
+))]
+pub async fn environment(
+    access: ProjectAccess,
+    Id(id): Id<EnvironmentId>,
+) -> Result<Json<Environment>, Error> {
+    access.may(Permission::ProjectRead).await?;
+    let found = some_environments(&access, Some(id)).await?.pop();
+    Ok(Json(found.ok_or(Error::NotFound)?))
 }
 
 /// Add staging. Production and development are always there.
@@ -55,7 +85,7 @@ pub async fn add_environment(
     access: ProjectAccess,
 ) -> Result<(StatusCode, Json<Environments>), Error> {
     access.may_change(Permission::EnvironmentsManage).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let id = store::add_environment(&mut db, EnvironmentKind::Staging)
         .await?
         .ok_or(Error::Conflict(
@@ -85,7 +115,7 @@ pub async fn change_environment(
     Json(input): Json<ChangeEnvironment>,
 ) -> Result<Json<Environments>, Error> {
     access.may_change(Permission::EnvironmentsManage).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let kind = store::environment_kind(&mut db, id)
         .await?
         .ok_or(Error::NotFound)?;
@@ -115,7 +145,7 @@ async fn set_archived(
     archived: bool,
 ) -> Result<Json<Environments>, Error> {
     access.may_change(Permission::EnvironmentsManage).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let kind = store::environment_kind(&mut db, id)
         .await?
         .ok_or(Error::NotFound)?;
@@ -202,6 +232,14 @@ pub async fn read(access: ProjectAccess, Id(id): Id<WebsiteId>) -> Result<Json<W
     Ok(Json(website.ok_or(Error::NotFound)?))
 }
 
+/// Empty for none.
+fn website_name(text: &str) -> Result<String, &'static str> {
+    if text.trim().is_empty() {
+        return Ok(String::new());
+    }
+    fields::name(text)
+}
+
 /// Add a website. The answer holds the DNS record that proves the name is yours.
 ///
 /// Needs `websites.manage`.
@@ -209,7 +247,7 @@ pub async fn read(access: ProjectAccess, Id(id): Id<WebsiteId>) -> Result<Json<W
     (status = 201, body = Website),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
     (status = 404, body = ErrorBody),
-    (status = 409, body = ErrorBody, description = "`already_added`, `environment_archived` or `project_archived`"),
+    (status = 409, body = ErrorBody, description = "`limit_reached`, `already_added`, `environment_archived` or `project_archived`"),
     (status = 422, body = ErrorBody, description = "`invalid_fields`"),
     (status = 429, body = ErrorBody, description = "`too_many`")
 ))]
@@ -220,15 +258,24 @@ pub async fn add(
 ) -> Result<(StatusCode, Json<Website>), Error> {
     access.may_change(Permission::WebsitesManage).await?;
     let mut form = Form::default();
-    let Some(host) = form.read("host", host::parse(&input.host)) else {
+    let host = form.read("host", host::parse(&input.host));
+    let name = form.read("name", website_name(&input.name));
+    let (Some(host), Some(name)) = (host, name) else {
         return Err(form.refuse());
     };
     let project = access.project.id;
     app.limit("website", &project.0.to_string(), 20, DAY)
         .await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_count().await?;
     let environment = open_environment(&mut db, input.environment).await?;
-    let id = store::add(&mut db, environment, &host)
+    let most = usage::store::limits(&mut db, &app.settings.limits)
+        .await?
+        .websites;
+    let used = store::count(&mut db).await?;
+    if used >= most.into() {
+        return Err(Error::LimitReached(Full::Websites(used, most)));
+    }
+    let id = store::add(&mut db, environment, &host, &name)
         .await?
         .ok_or(Error::Conflict(
             "already_added",
@@ -263,6 +310,74 @@ pub async fn open_environment(
     Ok(environment.id)
 }
 
+/// Change the name, make it the main website, or move it to another environment. The DNS proof stays valid.
+/// After a move its pages read the new environment from the next request on. Keys do not move with it.
+///
+/// Needs `websites.manage`. A move from or to production also needs `keys.manage` and `keys.manage_production`.
+#[utoipa::path(patch, path = "/api/v1/projects/{project}/websites/{website_id}", tag = "Websites", params(("project" = String, Path), ("website_id" = WebsiteId, Path)), request_body = ChangeWebsite, responses(
+    (status = 200, body = Website),
+    (status = 403, body = ErrorBody, description = "`permission_denied`. Or `step_up_required` for a move: the last check is over 10 minutes old"),
+    (status = 404, body = ErrorBody),
+    (status = 409, body = ErrorBody, description = "`changed_meanwhile`, `environment_archived` or `project_archived`"),
+    (status = 422, body = ErrorBody, description = "`invalid_fields`")
+))]
+pub async fn change(
+    access: ProjectAccess,
+    Id(id): Id<WebsiteId>,
+    Json(input): Json<ChangeWebsite>,
+) -> Result<Json<Website>, Error> {
+    access.may_change(Permission::WebsitesManage).await?;
+    let mut form = Form::default();
+    let name = input.name.as_deref().map(website_name).transpose();
+    let Some(name) = form.read("name", name) else {
+        return Err(form.refuse());
+    };
+    let before = store::read(&mut access.db().await?, id).await?;
+    let before = before.map(|website| website.environment);
+    let target = input
+        .environment
+        .filter(|target| before.is_some_and(|before| before != *target));
+    if let Some(target) = target {
+        // It decides who reads what is live, like a key of production does.
+        if [Some(target), before].contains(&Some(EnvironmentKind::Production)) {
+            access.may_manage_keys(EnvironmentKind::Production).await?;
+        }
+        access.person.checked()?;
+    }
+    // One change at a time, so that two websites cannot both become the main one.
+    let mut db = access.db_to_count().await?;
+    let website = store::read(&mut db, id).await?.ok_or(Error::NotFound)?;
+    if Some(website.environment) != before {
+        // The rights above were asked for another move.
+        return Err(Error::Conflict(
+            "changed_meanwhile",
+            "Somebody else moved this website a moment ago. Look at it again.",
+        ));
+    }
+    let name = name.filter(|name| *name != website.name);
+    let main = input.main.filter(|main| *main != website.main);
+    if let Some(name) = &name {
+        store::rename(&mut db, id, name).await?;
+    }
+    if let Some(main) = main {
+        store::set_main(&mut db, id, main).await?;
+    }
+    if name.is_some() || main.is_some() {
+        access
+            .record(&mut db, Action::WebsiteChanged, ("website", id.0))
+            .await?;
+    }
+    if let Some(target) = target {
+        let environment = open_environment(&mut db, target).await?;
+        store::move_to(&mut db, id, environment).await?;
+        let moved = Action::WebsiteMoved(website.environment, target);
+        access.record(&mut db, moved, ("website", id.0)).await?;
+    }
+    let website = store::read(&mut db, id).await?.ok_or(Error::Internal)?;
+    db.commit().await?;
+    Ok(Json(website))
+}
+
 async fn check_limit(app: &App, id: WebsiteId) -> Result<(), Error> {
     app.limit("website-check", &id.0.to_string(), 10, 10 * MINUTE)
         .await
@@ -284,7 +399,7 @@ pub async fn check(
     Id(id): Id<WebsiteId>,
 ) -> Result<(StatusCode, Json<Website>), Error> {
     access.may_change(Permission::WebsitesManage).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let website = store::read(&mut db, id).await?.ok_or(Error::NotFound)?;
     if website.state == WebsiteState::Ended {
         return Err(Error::Conflict(
@@ -318,7 +433,7 @@ pub async fn check_connection(
     Id(id): Id<WebsiteId>,
 ) -> Result<(StatusCode, Json<Website>), Error> {
     access.may_change(Permission::WebsitesManage).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let website = store::read(&mut db, id).await?.ok_or(Error::NotFound)?;
     if website.state != WebsiteState::Verified {
         return Err(Error::Conflict(
@@ -353,7 +468,7 @@ pub async fn new_record(
 ) -> Result<Json<Website>, Error> {
     access.may_change(Permission::WebsitesManage).await?;
     let project = access.project.id;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let website = store::read(&mut db, id).await?.ok_or(Error::NotFound)?;
     if website.state == WebsiteState::Verified {
         return Err(Error::Conflict(
@@ -385,7 +500,7 @@ pub async fn new_record(
 ))]
 pub async fn remove(access: ProjectAccess, Id(id): Id<WebsiteId>) -> Result<StatusCode, Error> {
     access.may_change(Permission::WebsitesManage).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     if !store::remove(&mut db, id).await? {
         return Err(Error::NotFound);
     }

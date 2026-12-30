@@ -7,7 +7,7 @@ import { Field } from "@/components/ui/field";
 import { Form, FormField, SubmitButton } from "@/components/ui/form";
 import { Question } from "@/components/ui/question";
 import { leaveNews } from "@/lib/news";
-import { PERMISSION_GROUPS } from "@/lib/permissions";
+import { NEEDS, PERMISSION_GROUPS } from "@/lib/permissions";
 import { thingName } from "@/lib/problems";
 import { useQuestions } from "@/lib/questions";
 
@@ -15,6 +15,15 @@ const WORDS = {
   ...thingName("role", 40),
   description: { too_long: ["Use at most 160 characters.", "Use a shorter description"] },
 };
+
+/** A right for production is nothing without the one it belongs to. So it switches that on, and goes off with it. */
+function keepTogether({ target }) {
+  for (const [more, first] of Object.entries(NEEDS)) {
+    const box = (value) => target.form.querySelector(`input[name="permission"][value="${value}"]`);
+    if (target.value === more && target.checked && !box(first).disabled) box(first).checked = true;
+    if (target.value === first && !target.checked && !box(more).disabled) box(more).checked = false;
+  }
+}
 
 /** `role` is empty for a new one. */
 export function Role({ project, base, role }) {
@@ -74,7 +83,7 @@ export function Role({ project, base, role }) {
         )}
         {PERMISSION_GROUPS.map((group) => (
           <SettingsGroup key={group.name} title={group.name} description={group.text}>
-            <fieldset disabled={!mayChange}>
+            <fieldset disabled={!mayChange} onChange={keepTogether}>
               <legend className="sr-only">{group.name}</legend>
               {group.items.map(([key, label]) => (
                 <CheckRow
@@ -97,7 +106,7 @@ export function Role({ project, base, role }) {
         ))}
         {mayChange && (
           <Section>
-            <div className="flex flex-wrap gap-3 px-4 py-5 md:px-8 md:py-6">
+            <div className="flex flex-wrap gap-3 px-edge py-5 md:py-6">
               <SubmitButton working="Saving...">{role ? "Save role" : "Create role"}</SubmitButton>
               <Button onClick={() => router.push(`${base}/roles`)}>Cancel</Button>
             </div>

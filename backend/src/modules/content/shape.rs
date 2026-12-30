@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::dto::{ContentType, Field, TypeKind};
-use crate::modules::media::dto::MediaKind;
+use crate::modules::{media::dto::MediaKind, projects::ids::TypeId};
 
 /// Components can sit inside components, up to here.
 const DEEPEST: usize = 5;
@@ -103,11 +103,16 @@ pub fn key(text: &str) -> Result<String, &'static str> {
 }
 
 /// All types of a project. Every check needs them, because components sit inside each other.
+#[derive(Clone, Default)]
 pub struct Schema(pub BTreeMap<String, ContentType>);
 
 impl Schema {
     pub fn get(&self, key: &str) -> Option<&ContentType> {
         self.0.get(key)
+    }
+
+    pub fn by_id(&self, id: TypeId) -> Option<&ContentType> {
+        self.0.values().find(|found| found.id == id)
     }
 
     fn is(&self, key: &str, component: bool) -> bool {
@@ -262,7 +267,7 @@ impl Field {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::modules::projects::ids::{FieldId, TypeId};
+    use crate::modules::projects::ids::FieldId;
 
     pub fn field(key: &str, shape: Shape) -> Field {
         Field {

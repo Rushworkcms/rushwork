@@ -74,6 +74,12 @@
   --text-2xl: 24px;
   --text-3xl: 28px;
 
+  --animate-late: late 1ms 300ms both;
+  @keyframes late {
+    from {
+      visibility: hidden;
+    }
+  }
   --animate-dot: dot 1.2s infinite;
   @keyframes dot {
     0%,
@@ -86,6 +92,42 @@
     }
   }
 }
+
+/*
+ * The space at both sides of a page. Only text and controls keep it, guide lines run past it.
+ * `page-full` is for screens that need the whole width in both layouts.
+ */
+@utility px-edge {
+  padding-inline: var(--edge);
+}
+@utility pl-edge {
+  padding-left: var(--edge);
+}
+@utility pr-edge {
+  padding-right: var(--edge);
+}
+@utility max-w-edge-* {
+  max-width: calc(--value(integer) * 1px + 2 * var(--edge));
+}
+@utility page-edge {
+  container-type: inline-size;
+  --edge: 16px;
+  @media (width >= 48rem) {
+    --edge: 32px;
+    [data-layout="centered"] & {
+      --edge: max(32px, (100cqi - 1152px) / 2);
+    }
+  }
+}
+@utility page-full {
+  --edge: 16px;
+  @media (width >= 48rem) {
+    --edge: 32px;
+  }
+}
+
+/* The wide layout has room for a list and its details from here. */
+@custom-variant beside (@media (width >= 1400px));
 
 @layer base {
   * {

@@ -15,7 +15,7 @@ export function ShowCodes({ codes }) {
     <div ref={top} tabIndex={-1} className="outline-none">
       <PageHeader title={SAVE_CODES.title} description={SAVE_CODES.text} />
       <Section>
-        <div className="px-4 pt-5 pb-6 md:px-8 md:pt-6 md:pb-7">
+        <div className="px-edge pt-5 pb-6 md:pt-6 md:pb-7">
           <RecoveryCodes codes={codes} wide onSaved={() => router.push("/account/security")} />
         </div>
       </Section>

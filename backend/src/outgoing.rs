@@ -357,4 +357,82 @@ mod tests {
             assert_eq!(result, Some(Unreachable::Forbidden), "{typed}");
         }
     }
+
+    /// Says another address each time, like a name server that belongs to an attacker.
+    struct Turning(std::sync::Mutex<Vec<IpAddr>>);
+    impl Dns for Turning {
+        fn texts<'a>(&'a self, _: &'a str) -> Later<'a, Vec<Option<Reply>>> {
+            Box::pin(async { Vec::new() })
+        }
+        fn addresses<'a>(&'a self, _: &'a str) -> Later<'a, Option<Vec<IpAddr>>> {
+            Box::pin(async { self.0.lock().unwrap().pop().map(|address| vec![address]) })
+        }
+    }
+
+    /// Sends the first text, and then the second one again and again.
+    async fn talker(first: &'static str, then: &'static str) -> u16 {
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    stream.write_all(first.as_bytes()).await?;
+                    loop {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                        stream.write_all(then.as_bytes()).await?;
+                    }
+                    #[expect(unreachable_code, reason = "names the error of this block")]
+                    std::io::Result::Ok(())
+                });
+            }
+        });
+        port
+    }
+
+    const FINE: &str = "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
+
+    #[tokio::test]
+    async fn the_checked_address_is_the_one_that_is_contacted() {
+        let port = talker(FINE, "1\r\na\r\n").await;
+        let here: IpAddr = "127.0.0.1".parse().unwrap();
+        let allowed: IpNet = "127.0.0.1/32".parse().unwrap();
+        // The first question is answered with the last of these.
+        let names = Turning(std::sync::Mutex::new(vec![
+            "10.0.0.5".parse().unwrap(),
+            here,
+        ]));
+        let client = client_for(&names, "www.example.com", port, false, &[allowed], PATIENCE)
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            let answer = client
+                .get(format!("http://www.example.com:{port}/"))
+                .send()
+                .await;
+            assert_eq!(answer.unwrap().status(), 200);
+        }
+        assert_eq!(names.0.lock().unwrap().len(), 1, "asked once");
+    }
+
+    #[tokio::test]
+    async fn an_endless_answer_ends() {
+        let allowed: IpNet = "127.0.0.1/32".parse().unwrap();
+        let names = Names(vec!["127.0.0.1".parse().unwrap()]);
+        let patience = Duration::from_millis(500);
+        let ask = async |port| {
+            let client = client_for(&names, "www.example.com", port, false, &[allowed], patience)
+                .await
+                .unwrap();
+            let asked = client.get(format!("http://www.example.com:{port}/")).send();
+            tokio::time::timeout(Duration::from_secs(5), asked)
+                .await
+                .expect("it waits for longer than its patience")
+        };
+        // The body never ends. Nobody reads it, so the status is there at once.
+        let endless_body = talker(FINE, "1\r\na\r\n").await;
+        assert_eq!(ask(endless_body).await.unwrap().status(), 200);
+        let endless_headers = talker("HTTP/1.1 200 OK\r\nx: ", "a").await;
+        assert!(ask(endless_headers).await.unwrap_err().is_timeout());
+    }
 }

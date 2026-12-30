@@ -1,7 +1,7 @@
 use sqlx::error::ErrorKind;
 
 use super::{
-    dto::{Environment, EnvironmentKind, Found, Website, WebsiteState},
+    dto::{Environment, EnvironmentKind, Found, Place, Website, WebsiteState},
     host,
 };
 use crate::{
@@ -15,12 +15,24 @@ use crate::{
     },
 };
 
-/// Returns production.
-pub async fn add_starting_environments(db: &mut ProjectDb) -> Result<EnvironmentId, Error> {
+/// Returns production. `preview_origin` is for development.
+pub async fn add_starting_environments(
+    db: &mut ProjectDb,
+    staging: bool,
+    preview_origin: Option<&str>,
+) -> Result<EnvironmentId, Error> {
     let production = add_environment(db, EnvironmentKind::Production)
         .await?
         .ok_or(Error::Internal)?;
-    add_environment(db, EnvironmentKind::Development).await?;
+    let development = add_environment(db, EnvironmentKind::Development)
+        .await?
+        .ok_or(Error::Internal)?;
+    if preview_origin.is_some() {
+        set_preview_origin(db, development, preview_origin).await?;
+    }
+    if staging {
+        add_environment(db, EnvironmentKind::Staging).await?;
+    }
     Ok(production)
 }
 
@@ -38,19 +50,71 @@ pub async fn add_environment(
     .bind(kind)
     .execute(&mut **db)
     .await?;
-    Ok((added.rows_affected() == 1).then_some(id))
+    if added.rows_affected() == 0 {
+        return Ok(None);
+    }
+    // Staging shows what production shows, so it needs the same types from the first minute.
+    if kind == EnvironmentKind::Staging {
+        sqlx::query(
+            "insert into environment_types (project_id, environment_id, number, types)
+             select c.project_id, $2, 1, c.types from environment_types c
+             join environments e on e.project_id = c.project_id and e.id = c.environment_id
+             where c.project_id = $1 and e.kind = 'production' order by c.number desc limit 1",
+        )
+        .bind(db.project)
+        .bind(id)
+        .execute(&mut **db)
+        .await?;
+    }
+    Ok(Some(id))
 }
 
-pub async fn environments(db: &mut ProjectDb) -> Result<Vec<Environment>, Error> {
+macro_rules! preview_works {
+    () => {
+        "coalesce(e.preview_origin like 'http://localhost%' or exists (
+             select 1 from websites w where w.project_id = e.project_id and w.environment_id = e.id
+             and w.state = 'verified' and 'https://' || w.host = e.preview_origin), false) as preview_works"
+    };
+}
+
+/// Counts nothing, because every page of a project asks for these.
+pub async fn places(db: &mut ProjectDb) -> Result<Vec<Place>, Error> {
+    let places = sqlx::query_as(concat!(
+        "select e.id, e.kind, e.archived_at, ",
+        preview_works!(),
+        " from environments e where e.project_id = $1
+         order by array_position(array['production', 'staging', 'development'], e.kind)"
+    ));
+    Ok(places.bind(db.project).fetch_all(&mut **db).await?)
+}
+
+/// All of them, or the one with this ID.
+pub async fn environments(
+    db: &mut ProjectDb,
+    id: Option<EnvironmentId>,
+) -> Result<Vec<Environment>, Error> {
     let environments = sqlx::query_as(
-        "select e.id, e.kind, e.archived_at, e.preview_origin,
+        concat!("select e.id, e.kind, e.archived_at, e.preview_origin, ", preview_works!(), ",
                 (select count(*) from websites w where w.project_id = e.project_id and w.environment_id = e.id) as websites,
                 (select count(*) from api_keys k where k.project_id = e.project_id and k.environment_id = e.id
-                 and k.revoked_at is null and (k.ends_at is null or k.ends_at > now())) as keys
-         from environments e where e.project_id = $1
-         order by array_position(array['production', 'staging', 'development'], e.kind)",
+                 and k.revoked_at is null and (k.ends_at is null or k.ends_at > now())) as keys, d.published, d.published_at,
+                (select jsonb_build_object('types', jsonb_array_length(c.types), 'at', c.released_at, 'by', a.name, 'release', c.release_id, 'number', r.number)
+                 from environment_types c left join releases r on r.project_id = c.project_id and r.id = c.release_id
+                 left join actors a on a.id = c.released_by
+                 where c.project_id = e.project_id and c.environment_id = e.id order by c.number desc limit 1) as released,
+                (select jsonb_build_object('id', r.id, 'number', r.number, 'state', r.state, 'started_at', r.started_at)
+                 from releases r where r.project_id = e.project_id and r.to_id = e.id order by r.number desc limit 1) as last_release
+         from environments e cross join lateral (
+             select count(distinct p.entry_id) as published, max(p.published_at) as published_at
+             from published_documents p where p.project_id = e.project_id and p.environment_id = e.id
+         ) d where e.project_id = $1 and ($2::uuid is null or e.id = $2)
+         order by array_position(array['production', 'staging', 'development'], e.kind)"),
     );
-    Ok(environments.bind(db.project).fetch_all(&mut **db).await?)
+    Ok(environments
+        .bind(db.project)
+        .bind(id)
+        .fetch_all(&mut **db)
+        .await?)
 }
 
 pub struct EnvironmentRow {
@@ -167,10 +231,11 @@ pub async fn add(
     db: &mut ProjectDb,
     environment: EnvironmentId,
     host: &str,
+    name: &str,
 ) -> Result<Option<WebsiteId>, Error> {
     let id = WebsiteId::new();
     let added = sqlx::query(
-        "insert into websites (project_id, id, environment_id, host, proof) values ($1, $2, $3, $4, $5)
+        "insert into websites (project_id, id, environment_id, host, proof, name) values ($1, $2, $3, $4, $5, $6)
          on conflict (project_id, host) do nothing",
     )
     .bind(db.project)
@@ -178,6 +243,7 @@ pub async fn add(
     .bind(environment)
     .bind(host)
     .bind(proof()?)
+    .bind(name)
     .execute(&mut **db)
     .await?;
     Ok((added.rows_affected() == 1).then_some(id))
@@ -188,9 +254,15 @@ fn readable(mut website: Website) -> Website {
     website
 }
 
+/// All of them, verified or not.
+pub async fn count(db: &mut ProjectDb) -> Result<i64, Error> {
+    let count = sqlx::query_scalar("select count(*) from websites where project_id = $1");
+    Ok(count.bind(db.project).fetch_one(&mut **db).await?)
+}
+
 pub async fn list(db: &mut ProjectDb) -> Result<Vec<Website>, Error> {
     let websites = sqlx::query_as(
-        "select w.id, w.host, e.kind as environment, w.state, w.wait_ends_at, w.verified_at, w.checked_at, w.found, w.missing_since,
+        "select w.id, w.host, w.name, w.main, e.kind as environment, w.state, w.wait_ends_at, w.verified_at, w.checked_at, w.found, w.missing_since,
                 w.ended_at, w.answers, w.answer_checked_at, '_rushwork-challenge.' || w.host as record_name, w.proof as record_value
          from websites w join environments e on e.project_id = w.project_id and e.id = w.environment_id
          where w.project_id = $1 order by w.host limit 500",
@@ -201,7 +273,7 @@ pub async fn list(db: &mut ProjectDb) -> Result<Vec<Website>, Error> {
 
 pub async fn read(db: &mut ProjectDb, id: WebsiteId) -> Result<Option<Website>, Error> {
     let website = sqlx::query_as(
-        "select w.id, w.host, e.kind as environment, w.state, w.wait_ends_at, w.verified_at, w.checked_at, w.found, w.missing_since,
+        "select w.id, w.host, w.name, w.main, e.kind as environment, w.state, w.wait_ends_at, w.verified_at, w.checked_at, w.found, w.missing_since,
                 w.ended_at, w.answers, w.answer_checked_at, '_rushwork-challenge.' || w.host as record_name, w.proof as record_value
          from websites w join environments e on e.project_id = w.project_id and e.id = w.environment_id
          where w.project_id = $1 and w.id = $2",
@@ -212,6 +284,46 @@ pub async fn read(db: &mut ProjectDb, id: WebsiteId) -> Result<Option<Website>, 
         .fetch_optional(&mut **db)
         .await?;
     Ok(website.map(readable))
+}
+
+pub async fn rename(db: &mut ProjectDb, id: WebsiteId, name: &str) -> Result<(), Error> {
+    sqlx::query("update websites set name = $3 where project_id = $1 and id = $2")
+        .bind(db.project)
+        .bind(id)
+        .bind(name)
+        .execute(&mut **db)
+        .await?;
+    Ok(())
+}
+
+/// The one before gives its place first, because the database allows only one.
+pub async fn set_main(db: &mut ProjectDb, id: WebsiteId, main: bool) -> Result<(), Error> {
+    sqlx::query("update websites set main = false where project_id = $1 and main")
+        .bind(db.project)
+        .execute(&mut **db)
+        .await?;
+    sqlx::query("update websites set main = $3 where project_id = $1 and id = $2")
+        .bind(db.project)
+        .bind(id)
+        .bind(main)
+        .execute(&mut **db)
+        .await?;
+    Ok(())
+}
+
+/// Its proof and its state stay, because the name still belongs to the same people.
+pub async fn move_to(
+    db: &mut ProjectDb,
+    id: WebsiteId,
+    environment: EnvironmentId,
+) -> Result<(), Error> {
+    sqlx::query("update websites set environment_id = $3 where project_id = $1 and id = $2")
+        .bind(db.project)
+        .bind(id)
+        .bind(environment)
+        .execute(&mut **db)
+        .await?;
+    Ok(())
 }
 
 pub async fn remove(db: &mut ProjectDb, id: WebsiteId) -> Result<bool, Error> {

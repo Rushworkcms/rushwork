@@ -64,6 +64,17 @@ impl Current {
         }
     }
 
+    pub const fn is_program(&self) -> bool {
+        self.session.0.is_nil()
+    }
+
+    /// The person who was signed in when we gave something out, if that session still lasts.
+    pub(crate) async fn again(app: &App, session: SessionId) -> Result<Option<Self>, Error> {
+        let everyone = app.settings.two_step_for_everyone;
+        let live = sessions::still(&app.database, session, everyone).await?;
+        Ok(live.map(Self::from).filter(|current| !current.limited))
+    }
+
     /// For every change that decides who can sign in.
     pub fn checked(&self) -> Result<(), Error> {
         self.fresh.then_some(()).ok_or(Error::StepUpRequired)
@@ -75,6 +86,19 @@ impl Current {
             self.checked()
         } else {
             Ok(())
+        }
+    }
+}
+
+impl From<sessions::Live> for Current {
+    fn from(live: sessions::Live) -> Self {
+        Self {
+            session: live.id,
+            user: live.user_id,
+            security_version: live.security_version,
+            two_step: live.two_step,
+            limited: live.limited,
+            fresh: live.fresh,
         }
     }
 }
@@ -105,14 +129,7 @@ impl FromRequestParts<App> for AnySession {
         if live.touch {
             sessions::touch(&app.database, live.id, app.settings.session_idle_minutes).await?;
         }
-        Ok(Self(Current {
-            session: live.id,
-            user: live.user_id,
-            security_version: live.security_version,
-            two_step: live.two_step,
-            limited: live.limited,
-            fresh: live.fresh,
-        }))
+        Ok(Self(live.into()))
     }
 }
 

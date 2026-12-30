@@ -93,6 +93,8 @@ You need a server with Docker and Compose, a hostname like `cms.example.com`, an
    docker compose --env-file backend/.env.production --file docker-compose.production.yml exec server rushwork setup-code
    ```
 
+To download the images of a release instead of building them, see [With finished images](content/docs/run/updates.mdx#with-finished-images).
+
 To update, get the new version of the code and repeat step 3. It also brings the database up to date.
 
 Only Caddy can be reached from outside. The Studio, the server, PostgreSQL, Redis and the file store have no open ports. To try all of this on your own computer first, use the hostname `cms.localhost`. Your browser will warn about its certificate.
@@ -152,6 +154,30 @@ npm run test:caddy
 ```
 
 If you change an API address, write its description again with `cd backend && cargo run -- openapi > ../content/openapi.json`.
+
+GitHub runs all of this for every pull request, and once a week. The workflows are in [`.github/workflows`](.github/workflows). `All tests` is the one result to require before a merge.
+
+## Release a version
+
+1. Write the new version into `package.json` and `backend/Cargo.toml`, and bring both lock files up to date:
+
+   ```bash
+   npm install --package-lock-only && (cd backend && cargo update --workspace)
+   ```
+
+2. Check that all four files agree, then commit them to `main`:
+
+   ```bash
+   ./scripts/check-version.sh v0.2.0
+   ```
+
+3. Push a tag with the same version:
+
+   ```bash
+   git tag v0.2.0 && git push origin v0.2.0
+   ```
+
+GitHub then runs every test, builds the images for Intel, AMD and ARM servers, publishes them and writes the release. If one test fails, nothing is published. A version such as `1.0.0-beta.1` becomes a preview and does not replace `latest`.
 
 ## License
 

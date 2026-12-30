@@ -13,6 +13,7 @@ import { Choice } from "@/components/ui/choice";
 import { Field } from "@/components/ui/field";
 import { Form, FormField, SubmitButton } from "@/components/ui/form";
 import { confirmAt } from "@/lib/confirm";
+import { rememberEnvironment } from "@/lib/environments";
 import { thingName } from "@/lib/problems";
 import { EVENTS, WEBHOOK_WORDS } from "@/lib/webhooks";
 
@@ -23,8 +24,8 @@ const HINTS = {
     "It also hears about production, because development shows the same until something else is published there.",
 };
 
-/** `webhook` is empty for a new one. */
-export function WebhookFields({ webhook, environments }) {
+/** `webhook` is empty for a new one, and then `chosen` is the environment to begin with. */
+export function WebhookFields({ webhook, environments, chosen }) {
   return (
     <>
       <SettingsGroup
@@ -66,7 +67,7 @@ export function WebhookFields({ webhook, environments }) {
           label="Published where"
           name="environment"
           options={environmentOptions(environments, HINTS)}
-          defaultValue={webhook?.environment}
+          defaultValue={webhook?.environment ?? chosen}
         />
       </SettingsGroup>
     </>
@@ -102,7 +103,7 @@ export function ShownSecret({ created: { webhook, secret }, renewed, onSaved }) 
   );
 }
 
-export function NewWebhook({ base, environments }) {
+export function NewWebhook({ base, environments, chosen }) {
   const router = useRouter();
   const [created, setCreated] = useState(null);
   if (created) {
@@ -131,12 +132,13 @@ export function NewWebhook({ base, environments }) {
         }}
         onDone={(created) => {
           setCreated(created);
+          rememberEnvironment(base, created.webhook.environment);
           window.scrollTo(0, 0);
         }}
       >
-        <WebhookFields environments={environments} />
+        <WebhookFields environments={environments} chosen={chosen} />
         <Section>
-          <div className="flex flex-wrap gap-3 px-4 py-5 md:px-8 md:py-6">
+          <div className="flex flex-wrap gap-3 px-edge py-5 md:py-6">
             <SubmitButton working="Adding...">Add webhook</SubmitButton>
             <Button asChild>
               <Link href={`${base}/webhooks`}>Cancel</Link>

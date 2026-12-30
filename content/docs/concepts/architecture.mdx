@@ -15,6 +15,10 @@ description: The parts of an installation and what each one may do.
 
 The server and the worker are the same program with two commands, so you can run more of the one you need.
 
+Jobs wait in four queues: one for emails and planned changes, one for webhooks, one for files and DNS, and one for releases. A slow file or website holds up nobody's email.
+
+In each queue, the projects take turns. A project with a thousand waiting jobs gets one done, then it is the turn of the next project. At most 4 jobs of one project run at the same time, or [the number you set](/docs/manage/usage). Emails and planned changes are not held back by that.
+
 ## The way of a request
 
 1. Caddy checks the size and writes down the address of the visitor.

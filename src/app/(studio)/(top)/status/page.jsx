@@ -51,7 +51,7 @@ export default async function StatusPage() {
             return (
               <li
                 key={part.key}
-                className="flex items-start justify-between gap-x-6 gap-y-2 border-b px-4 py-4 max-md:flex-col md:px-8"
+                className="flex items-start justify-between gap-x-6 gap-y-2 border-b px-edge py-4 max-md:flex-col"
               >
                 <div>
                   <h2 className="font-medium">{part.name}</h2>

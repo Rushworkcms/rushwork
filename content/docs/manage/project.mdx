@@ -1,13 +1,41 @@
 ---
 title: Project settings
-description: Rename a project, archive it, leave it, delete it, or bring it back.
+description: Name, website defaults and content defaults, and how to archive, leave, delete or restore a project.
 ---
 
-Open **General** in the project. Owners see all of it. Others need a role that includes "Change project settings", and can then change the name.
+Open **Settings** in the project. You need a role that includes "Change project settings and read its activity". Archiving and deleting are for owners only.
 
-## Name and address
+| Part    | Holds                                                        |
+| ------- | ------------------------------------------------------------ |
+| General | Name, description, owners, and archive, leave and delete     |
+| Website | Texts and a picture for pages of your website that have none |
+| Content | What new content types start with                            |
 
-Type a new name and choose **Save name**. The address, such as `/projects/north-site-7k2m`, never changes. So bookmarks and programs keep working.
+If somebody else saved the same part while you had it open, yours is refused and nothing is lost. Reload the page and change it again.
+
+## Name, description and address
+
+Type a new name and choose **Save name**. The description tells the people in the project what it is for. Visitors never see either of them. The address, such as `/projects/north-site-7k2m`, never changes. So bookmarks and programs keep working.
+
+## Website defaults
+
+Use these for pages of your website that have no text of their own.
+
+| Field                                | Meaning                                                                                                            |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| Name of the website                  | At most 80 characters                                                                                              |
+| Title of a page                      | Write `{title}` once where the title of the page belongs, such as `{title} \| Example site`. At most 80 characters |
+| Description                          | One for each language, at most 160 characters                                                                      |
+| Share picture                        | A picture from the media of the project, shown when someone shares a page                                          |
+| Search engines may list this website | Counts for production. The other environments always say no                                                        |
+
+A saved change is live at once: your website gets it with its next request. [Fetch content](/docs/build/fetch-content#read-the-website-defaults) shows how. Rushwork does not build your pages, so your website has to use these values.
+
+A picture cannot be deleted while it is the share picture.
+
+## Content defaults
+
+Decide whether new content types [need a review](/docs/write/review). Types that exist already keep what they have, and each type can still choose for itself.
 
 ## Archive
 
@@ -34,6 +62,10 @@ The project closes at once for its members, its websites, its keys and its apps.
 2. Choose **Restore**. Members, content, websites and keys are there as before.
 
 After 30 days, the server erases everything in it, the files too. No command brings that back, only a [backup](/docs/run/backup) of the server.
+
+## What it uses
+
+**Usage** shows storage, websites, keys and requests, with [their limits](/docs/manage/usage).
 
 ## What each state means
 

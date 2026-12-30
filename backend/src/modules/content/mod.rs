@@ -8,6 +8,7 @@ pub mod plans;
 pub mod preview;
 pub mod publish;
 pub mod publishing;
+pub mod releases;
 pub mod reviews;
 pub mod rich_text;
 pub mod shape;

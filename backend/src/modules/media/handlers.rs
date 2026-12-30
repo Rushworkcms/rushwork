@@ -26,7 +26,9 @@ use crate::{
             ids::MediaId,
             permission::Permission,
             service::words,
+            settings,
         },
+        usage::{self, full::Full},
     },
     workers::outbox::{self, Task},
 };
@@ -90,7 +92,7 @@ pub async fn list(
     (status = 201, body = Upload),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
     (status = 404, body = ErrorBody),
-    (status = 409, body = ErrorBody, description = "`no_storage` or `project_archived`"),
+    (status = 409, body = ErrorBody, description = "`limit_reached`, `no_storage` or `project_archived`"),
     (status = 422, body = ErrorBody, description = "`invalid_fields`. `bytes` can be `required` or `too_big`"),
     (status = 429, body = ErrorBody, description = "`too_many`")
 ))]
@@ -134,7 +136,14 @@ pub async fn start(
         bytes,
         user: access.user(),
     };
-    let mut db = access.db().await?;
+    let mut db = access.db_to_count().await?;
+    let limits = usage::store::limits(&mut db, &app.settings.limits).await?;
+    if let Some(most) = limits.bytes {
+        let used = store::bytes(&mut db).await?;
+        if used.saturating_add(bytes) > most {
+            return Err(Error::LimitReached(Full::Storage(used, most)));
+        }
+    }
     store::add(&mut db, new).await?;
     let now = OffsetDateTime::now_utc();
     let project = db.project;
@@ -161,7 +170,7 @@ pub async fn uploaded(
     Id(id): Id<MediaId>,
 ) -> Result<Json<Media>, Error> {
     access.may_change(Permission::MediaUpload).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let mut row = store::hold(&mut db, id).await?.ok_or(Error::NotFound)?;
     if row.state == MediaState::Waiting {
         store::check(&mut db, id).await?;
@@ -252,7 +261,7 @@ pub async fn change(
     Json(input): Json<ChangeMedia>,
 ) -> Result<Json<Media>, Error> {
     access.may_change(Permission::MediaUpload).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     store::hold(&mut db, id).await?.ok_or(Error::NotFound)?;
     let mut form = Form::default();
     let name = form.read("name", name(&input.name));
@@ -267,18 +276,18 @@ pub async fn change(
     Ok(Json(row.shown(app.storage.as_deref())))
 }
 
-/// Delete a file that no entry shows. This cannot be undone.
+/// Delete a file that nothing shows. This cannot be undone.
 ///
 /// Needs `media.delete`.
 #[utoipa::path(delete, path = "/api/v1/projects/{project}/media/{media_id}", tag = "Media", params(("project" = String, Path), ("media_id" = MediaId, Path)), responses(
     (status = 204),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
     (status = 404, body = ErrorBody),
-    (status = 409, body = ErrorBody, description = "`in_use` or `project_archived`")
+    (status = 409, body = ErrorBody, description = "`in_use`, `is_share_picture` or `project_archived`")
 ))]
 pub async fn delete(access: ProjectAccess, Id(id): Id<MediaId>) -> Result<StatusCode, Error> {
     access.may_change(Permission::MediaDelete).await?;
-    let mut db = access.db().await?;
+    let mut db = access.db_to_change().await?;
     let row = store::hold(&mut db, id).await?.ok_or(Error::NotFound)?;
     if !content::entries::uses_of_media(&mut db, id)
         .await?
@@ -287,6 +296,13 @@ pub async fn delete(access: ProjectAccess, Id(id): Id<MediaId>) -> Result<Status
         return Err(Error::Conflict(
             "in_use",
             "Entries show this file. Take it out of them first.",
+        ));
+    }
+    // The picture is held, and saving the settings holds it too, so nobody chooses it from here on.
+    if settings::website(&mut db).await?.share_picture == Some(id) {
+        return Err(Error::Conflict(
+            "is_share_picture",
+            "The website defaults use this picture. Choose another one there first.",
         ));
     }
     store::delete(&mut db, id).await?;

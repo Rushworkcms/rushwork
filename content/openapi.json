@@ -1914,7 +1914,7 @@
           {
             "name": "after",
             "in": "query",
-            "description": "The page address of the last project you have.",
+            "description": "`next` of the page before.",
             "required": false,
             "schema": {
               "type": [
@@ -1936,6 +1936,114 @@
           },
           "404": {
             "description": "You do not run this server",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/installation/projects/{project}/limits": {
+      "get": {
+        "tags": [
+          "Installation"
+        ],
+        "summary": "The limits of one project, and what it uses.",
+        "operationId": "limits",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectLimits"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, or you do not run this server",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Installation"
+        ],
+        "summary": "Choose the limits of one project. They count at once, for new things only: nothing that works stops.",
+        "operationId": "change_limits",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnLimits"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectLimits"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`step_up_required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, or you do not run this server",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields`. A number can be `out_of_range`",
             "content": {
               "application/json": {
                 "schema": {
@@ -2298,9 +2406,49 @@
         "operationId": "list",
         "parameters": [
           {
+            "name": "search",
+            "in": "query",
+            "description": "A part of the name.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectState"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "last_activity",
+                "created",
+                "name"
+              ]
+            }
+          },
+          {
             "name": "after",
             "in": "query",
-            "description": "The page address of the last project you have.",
+            "description": "`next` of the page before. It belongs to one order.",
             "required": false,
             "schema": {
               "type": [
@@ -2312,11 +2460,21 @@
         ],
         "responses": {
           "200": {
-            "description": "By name, 50 at a time",
+            "description": "50 at a time",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Projects"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`bad_request`: an unknown state or order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -2381,6 +2539,51 @@
           },
           "429": {
             "description": "`too_many`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/names": {
+      "get": {
+        "tags": [
+          "Projects"
+        ],
+        "summary": "The names of your projects, for choosing one.",
+        "operationId": "names",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "description": "A part of the name.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "By name, the first 50",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectNames"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_signed_in`",
             "content": {
               "application/json": {
                 "schema": {
@@ -2524,9 +2727,9 @@
         "tags": [
           "Projects"
         ],
-        "summary": "Change the name.",
+        "summary": "Change the name or the description. What is missing stays as it is.",
         "description": "Needs `project.settings.update`.",
-        "operationId": "rename",
+        "operationId": "change",
         "parameters": [
           {
             "name": "project",
@@ -2541,7 +2744,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RenameProject"
+                "$ref": "#/components/schemas/ChangeProject"
               }
             }
           },
@@ -3129,6 +3332,15 @@
             }
           },
           {
+            "name": "environment",
+            "in": "query",
+            "description": "What `state` compares with. Production when it is missing. Staging and development also show what production shows.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/EnvironmentKind"
+            }
+          },
+          {
             "name": "review_asked",
             "in": "query",
             "description": "Only those that wait for a review.",
@@ -3580,7 +3792,7 @@
           "Reviews and plans"
         ],
         "summary": "Publish a version, or take an entry offline, at a time that you choose.",
-        "description": "Needs `content.publish`.",
+        "description": "Needs `content.publish`, and for production also `content.publish_production`.",
         "operationId": "make_plan",
         "parameters": [
           {
@@ -3738,7 +3950,7 @@
             }
           },
           "409": {
-            "description": "`no_preview`: the environment has no website for it, or the type no path. `no_address`: the path needs the address of the entry. `entry_deleted`, `environment_archived` or `project_archived`",
+            "description": "`no_preview`: the environment has no website for it, or the type no path. `no_address`: the path needs the address of the entry. `types_not_released`, `entry_deleted`, `environment_archived` or `project_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -3766,7 +3978,7 @@
           "Publishing"
         ],
         "summary": "Give the newest version of one language to the websites of an environment.",
-        "description": "Needs `content.publish`.",
+        "description": "Needs `content.publish`, and for production also `content.publish_production`.",
         "operationId": "publish",
         "parameters": [
           {
@@ -3826,7 +4038,7 @@
             }
           },
           "409": {
-            "description": "`review_needed`, `changed_meanwhile`, `main_language_first`, `entry_deleted`, `environment_archived` or `project_archived`",
+            "description": "`review_needed`, `changed_meanwhile`, `main_language_first`, `types_not_released`: this environment gets the type with a release. `entry_deleted`, `environment_archived` or `project_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -3836,7 +4048,7 @@
             }
           },
           "422": {
-            "description": "`invalid_content` with a list of `problems`, such as `required`. Or `invalid_fields`",
+            "description": "`invalid_content` with a list of `problems`, such as `required`, or `not_released` for what only a release can put right. Or `invalid_fields`",
             "content": {
               "application/json": {
                 "schema": {
@@ -4128,7 +4340,7 @@
           "Publishing"
         ],
         "summary": "Take an entry off the websites of an environment. The draft stays.",
-        "description": "Needs `content.publish`.",
+        "description": "Needs `content.publish`, and for production also `content.publish_production`.",
         "operationId": "unpublish",
         "parameters": [
           {
@@ -4434,6 +4646,52 @@
       }
     },
     "/api/v1/projects/{project}/environments/{environment_id}": {
+      "get": {
+        "tags": [
+          "Environments"
+        ],
+        "summary": "One environment.",
+        "description": "Needs `project.read`.",
+        "operationId": "environment",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EnvironmentId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Environment"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "tags": [
           "Environments"
@@ -4589,6 +4847,296 @@
         }
       }
     },
+    "/api/v1/projects/{project}/environments/{environment_id}/promotions": {
+      "get": {
+        "tags": [
+          "Releases"
+        ],
+        "summary": "What another environment has that this one does not: types, and published entries.",
+        "description": "Needs `content.read`.",
+        "operationId": "compare",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment_id",
+            "in": "path",
+            "description": "Where a release would go",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EnvironmentId"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The environment that things would come from.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "production",
+                "development",
+                "staging"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Differences"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`environment_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields`: `from` is the same environment, or the project has none like it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Releases"
+        ],
+        "summary": "Start a release. The worker runs it: all of it, or nothing.",
+        "description": "Needs `content.read`. Types need `types.manage` too, and entries `content.publish`. For production, both also need\n`content.publish` and `content.publish_production`. The rights are asked again when it runs.",
+        "operationId": "start",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment_id",
+            "in": "path",
+            "description": "Where the release goes",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EnvironmentId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartRelease"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The release, or the first one with this ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Release"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`changed_meanwhile`: check it again. `environment_archived` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields`: nothing is chosen, too much is chosen, or a type is not known",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`too_many`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/environments/{environment_id}/promotions/check": {
+      "post": {
+        "tags": [
+          "Releases"
+        ],
+        "summary": "Check a release before it starts. Nothing changes. All problems come together.",
+        "description": "Needs `content.read`, and the rights that the release needs.",
+        "operationId": "check",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment_id",
+            "in": "path",
+            "description": "Where the release goes",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EnvironmentId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckRelease"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Summary"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`environment_archived` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields`: nothing is chosen, too much is chosen, or a type is not known",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`too_many`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project}/environments/{environment_id}/reopen": {
       "post": {
         "tags": [
@@ -4646,6 +5194,86 @@
           },
           "409": {
             "description": "`always_there` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/explorer/pass": {
+      "post": {
+        "tags": [
+          "API keys"
+        ],
+        "summary": "Get a pass for the explorer. It reads published content of one environment for 10 minutes, and only from the Studio.",
+        "description": "Needs `content.read`.",
+        "operationId": "pass",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartExplorer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplorerPass"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, also for every app",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`environment_archived` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`too_many`",
             "content": {
               "application/json": {
                 "schema": {
@@ -4968,7 +5596,7 @@
             }
           },
           "403": {
-            "description": "`permission_denied`: also when the role has a permission you do not have",
+            "description": "`permission_denied`: also when the role has a permission you do not have. `step_up_required`: the last check is over 10 minutes old",
             "content": {
               "application/json": {
                 "schema": {
@@ -5135,7 +5763,7 @@
           "API keys"
         ],
         "summary": "Create a key. The answer shows it once.",
-        "description": "Needs `keys.manage`.",
+        "description": "Needs `keys.manage`, and for production also `keys.manage_production`.",
         "operationId": "create",
         "parameters": [
           {
@@ -5187,7 +5815,7 @@
             }
           },
           "409": {
-            "description": "`environment_archived` or `project_archived`",
+            "description": "`limit_reached`, `environment_archived` or `project_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -5276,6 +5904,92 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [
+          "API keys"
+        ],
+        "summary": "Change how often a key may ask, and from where. It counts from the next request.",
+        "description": "Needs `keys.manage`, and for production also `keys.manage_production`.",
+        "operationId": "change",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/KeyId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Key"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`, or `step_up_required`: the last check is over 10 minutes old",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`key_ended`: it ended or was revoked. `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields`: `per_minute` or `networks`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/projects/{project}/keys/{key_id}/replace": {
@@ -5283,8 +5997,8 @@
         "tags": [
           "API keys"
         ],
-        "summary": "Make a new key with the same reach. The old one works a little longer.",
-        "description": "Needs `keys.manage`.",
+        "summary": "Make a new key with the same reach and the same limits. The old one works a little longer.\nThis also works above the limit of keys, so nobody keeps a key that should go.",
+        "description": "Needs `keys.manage`, and for production also `keys.manage_production`.",
         "operationId": "replace",
         "parameters": [
           {
@@ -5335,7 +6049,6 @@
             }
           },
           "404": {
-            "description": "Unknown, ended or revoked",
             "content": {
               "application/json": {
                 "schema": {
@@ -5345,7 +6058,7 @@
             }
           },
           "409": {
-            "description": "`environment_archived` or `project_archived`",
+            "description": "`key_ended`: it ended or was revoked. `environment_archived` or `project_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -5373,7 +6086,7 @@
           "API keys"
         ],
         "summary": "Stop a key for good, with its next request.",
-        "description": "Needs `keys.manage`.",
+        "description": "Needs `keys.manage`, and for production also `keys.manage_production`.",
         "operationId": "revoke",
         "parameters": [
           {
@@ -5784,7 +6497,7 @@
             }
           },
           "409": {
-            "description": "`no_storage` or `project_archived`",
+            "description": "`limit_reached`, `no_storage` or `project_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -5877,7 +6590,7 @@
         "tags": [
           "Media"
         ],
-        "summary": "Delete a file that no entry shows. This cannot be undone.",
+        "summary": "Delete a file that nothing shows. This cannot be undone.",
         "description": "Needs `media.delete`.",
         "operationId": "delete",
         "parameters": [
@@ -5920,7 +6633,7 @@
             }
           },
           "409": {
-            "description": "`in_use` or `project_archived`",
+            "description": "`in_use`, `is_share_picture` or `project_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -6479,7 +7192,7 @@
           "Projects"
         ],
         "summary": "What is set up, and what needs somebody.",
-        "description": "Needs `project.read`. The parts about websites, keys and people are there only if you may see them.",
+        "description": "Needs `project.read`. The parts about content, websites, keys, people and activity are there only if you may see them.",
         "operationId": "overview",
         "parameters": [
           {
@@ -6579,7 +7292,7 @@
           "Reviews and plans"
         ],
         "summary": "Cancel a plan, or remove one that failed.",
-        "description": "Needs `content.publish`.",
+        "description": "Needs `content.publish`, and for production also `content.publish_production`.",
         "operationId": "cancel_plan",
         "parameters": [
           {
@@ -6625,6 +7338,124 @@
           },
           "409": {
             "description": "`project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/releases": {
+      "get": {
+        "tags": [
+          "Releases"
+        ],
+        "summary": "The releases of a project, the newest first, 50 for each page.",
+        "description": "Needs `content.read`.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The number of the last release that you have.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Releases"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/releases/{release_id}": {
+      "get": {
+        "tags": [
+          "Releases"
+        ],
+        "summary": "One release: its state, how far it is, what it moves, and why it failed.",
+        "description": "Needs `content.read`.",
+        "operationId": "read",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "release_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ReleaseId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Release"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -6843,7 +7674,7 @@
             }
           },
           "409": {
-            "description": "`project_archived`",
+            "description": "`too_many`: a project has at most 50. Or `project_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -7013,6 +7844,134 @@
         }
       }
     },
+    "/api/v1/projects/{project}/settings": {
+      "get": {
+        "tags": [
+          "Projects"
+        ],
+        "summary": "What is true for the whole project, in every environment.",
+        "description": "Needs `project.read`. There is never a secret in it.",
+        "operationId": "settings",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Projects"
+        ],
+        "summary": "Change the settings. Websites get new website defaults with their next request.",
+        "description": "Needs `project.settings.update`.",
+        "operationId": "change_settings",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`changed_meanwhile` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields`. `title_pattern` can be `title_missing`, `descriptions` can be `unknown_language`, and `share_picture` can be `not_a_picture`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project}/types": {
       "get": {
         "tags": [
@@ -7028,6 +7987,22 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "description": "The types as websites of this environment get them. Without it, the newest ones, which you can change.",
+            "required": false,
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/EnvironmentKind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           }
         ],
@@ -7052,6 +8027,16 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`environment_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -7455,6 +8440,46 @@
         }
       }
     },
+    "/api/v1/projects/{project}/usage": {
+      "get": {
+        "tags": [
+          "Projects"
+        ],
+        "summary": "What the project uses of this server, and how far it may go.",
+        "description": "Needs `project.read`.",
+        "operationId": "read",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectUsage"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project}/webhook-messages/{message_id}/again": {
       "post": {
         "tags": [
@@ -7828,7 +8853,7 @@
             }
           },
           "403": {
-            "description": "`permission_denied`",
+            "description": "`permission_denied`, or `step_up_required`: only when the address changes",
             "content": {
               "application/json": {
                 "schema": {
@@ -8193,7 +9218,7 @@
             }
           },
           "409": {
-            "description": "`already_added`, `environment_archived` or `project_archived`",
+            "description": "`limit_reached`, `already_added`, `environment_archived` or `project_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -8332,6 +9357,92 @@
           },
           "409": {
             "description": "`project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Websites"
+        ],
+        "summary": "Change the name, make it the main website, or move it to another environment. The DNS proof stays valid.\nAfter a move its pages read the new environment from the next request on. Keys do not move with it.",
+        "description": "Needs `websites.manage`. A move from or to production also needs `keys.manage` and `keys.manage_production`.",
+        "operationId": "change",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "website_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebsiteId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeWebsite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Website"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`. Or `step_up_required` for a move: the last check is over 10 minutes old",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`changed_meanwhile`, `environment_archived` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields`",
             "content": {
               "application/json": {
                 "schema": {
@@ -8713,6 +9824,16 @@
             }
           },
           {
+            "name": "fields",
+            "in": "query",
+            "description": "The keys of the fields you need, with commas between them. Everything comes when it is missing.\nEntries that others point to always come whole.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "title,slug"
+          },
+          {
             "name": "page",
             "in": "query",
             "required": true,
@@ -8749,6 +9870,7 @@
         ],
         "responses": {
           "200": {
+            "description": "The entries, with the number of all of them",
             "content": {
               "application/json": {
                 "schema": {
@@ -8770,8 +9892,18 @@
               }
             }
           },
+          "403": {
+            "description": "`origin_not_allowed`, `browser_refused` or `address_not_allowed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "There is no such type",
+            "description": "There is no such content type",
             "content": {
               "application/json": {
                 "schema": {
@@ -8781,7 +9913,7 @@
             }
           },
           "422": {
-            "description": "`invalid_fields`: `language`, `sort`, `where`, `page`, `per_page`, `include` or `query`",
+            "description": "`invalid_fields`: `language`, `fields`, `sort`, `where`, `page`, `per_page`, `include` or `query`",
             "content": {
               "application/json": {
                 "schema": {
@@ -8856,10 +9988,21 @@
               "maximum": 3,
               "minimum": 0
             }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "description": "The keys of the fields you need, with commas between them. Everything comes when it is missing.\nEntries that others point to always come whole.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "title,slug"
           }
         ],
         "responses": {
           "200": {
+            "description": "The entry, with its content",
             "content": {
               "application/json": {
                 "schema": {
@@ -8881,6 +10024,16 @@
               }
             }
           },
+          "403": {
+            "description": "`origin_not_allowed`, `browser_refused` or `address_not_allowed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "It does not exist, or it is not published in this language",
             "content": {
@@ -8892,7 +10045,7 @@
             }
           },
           "422": {
-            "description": "`invalid_fields`: `language`, `include` or `query`",
+            "description": "`invalid_fields`: `language`, `fields`, `include` or `query`",
             "content": {
               "application/json": {
                 "schema": {
@@ -8928,6 +10081,7 @@
         "operationId": "key",
         "responses": {
           "200": {
+            "description": "The project and the environment of the key",
             "content": {
               "application/json": {
                 "schema": {
@@ -8947,7 +10101,7 @@
             }
           },
           "403": {
-            "description": "`origin_not_allowed`: a public key on a website that is not verified. `browser_refused`: a secret key in a browser",
+            "description": "`origin_not_allowed`: a public key on a website that is not verified. `browser_refused`: a secret key in a browser. `address_not_allowed`: a secret key outside its networks.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8983,6 +10137,7 @@
         "operationId": "languages",
         "responses": {
           "200": {
+            "description": "The languages, the main one first",
             "content": {
               "application/json": {
                 "schema": {
@@ -8991,8 +10146,130 @@
               }
             }
           },
+          "304": {
+            "description": "The same as the answer with the tag in `if-none-match`"
+          },
           "401": {
             "description": "`key_invalid`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`origin_not_allowed`, `browser_refused` or `address_not_allowed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`too_many`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "key": []
+          }
+        ]
+      }
+    },
+    "/delivery/v1/media/{id}": {
+      "get": {
+        "tags": [
+          "Delivery"
+        ],
+        "summary": "Read one file by its ID, if something you may read shows it.",
+        "operationId": "media",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MediaId"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "description": "The main language when it is missing.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "en"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file, with its address and its sizes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveredFile"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The same as the answer with the tag in `if-none-match`"
+          },
+          "401": {
+            "description": "`key_invalid`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`origin_not_allowed`, `browser_refused` or `address_not_allowed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "It does not exist, or nothing published shows it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields`: `language` or `query`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`too_many`",
             "content": {
               "application/json": {
                 "schema": {
@@ -9048,10 +10325,21 @@
               "maximum": 3,
               "minimum": 0
             }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "description": "The keys of the fields you need, with commas between them. Everything comes when it is missing.\nEntries that others point to always come whole.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "title,slug"
           }
         ],
         "responses": {
           "200": {
+            "description": "The entry, with its content",
             "content": {
               "application/json": {
                 "schema": {
@@ -9073,8 +10361,18 @@
               }
             }
           },
+          "403": {
+            "description": "`origin_not_allowed`, `browser_refused` or `address_not_allowed`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "There is no such type, or its entry is not published in this language",
+            "description": "There is no such content type, or its entry is not published in this language",
             "content": {
               "application/json": {
                 "schema": {
@@ -9084,7 +10382,66 @@
             }
           },
           "422": {
-            "description": "`invalid_fields`: `language`, `include` or `query`",
+            "description": "`invalid_fields`: `language`, `fields`, `include` or `query`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`too_many`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "key": []
+          }
+        ]
+      }
+    },
+    "/delivery/v1/site": {
+      "get": {
+        "tags": [
+          "Delivery"
+        ],
+        "summary": "The website defaults of the project: texts for pages that have none of their own.",
+        "operationId": "site",
+        "responses": {
+          "200": {
+            "description": "The texts, the share picture, and whether search engines may list the website",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveredSite"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The same as the answer with the tag in `if-none-match`"
+          },
+          "401": {
+            "description": "`key_invalid`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`origin_not_allowed`, `browser_refused` or `address_not_allowed`",
             "content": {
               "application/json": {
                 "schema": {
@@ -9355,6 +10712,10 @@
             "type": "string",
             "description": "Only the hostname.",
             "example": "www.example.com"
+          },
+          "name": {
+            "type": "string",
+            "description": "For your own lists, such as `Shop`."
           }
         },
         "additionalProperties": false
@@ -9442,6 +10803,34 @@
         },
         "additionalProperties": false
       },
+      "ChangeKey": {
+        "type": "object",
+        "description": "Both together. They count from the next request.",
+        "required": [
+          "per_minute",
+          "networks"
+        ],
+        "properties": {
+          "networks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "At most 20 addresses or networks. Empty means every address. Only for secret keys.",
+            "example": [
+              "203.0.113.0/24"
+            ]
+          },
+          "per_minute": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Up to the limit of the project.",
+            "example": 600,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "ChangeMedia": {
         "type": "object",
         "required": [
@@ -9494,6 +10883,52 @@
         },
         "additionalProperties": false
       },
+      "ChangeProject": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "At most 160 characters. Empty removes it."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChangeSettings": {
+        "type": "object",
+        "description": "A group that is missing stays as it is.",
+        "properties": {
+          "content": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Change_ContentDefaults"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "website": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Change_WebsiteDefaults"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "ChangeSignInPage": {
         "type": "object",
         "required": [
@@ -9541,6 +10976,160 @@
         },
         "additionalProperties": false
       },
+      "ChangeWebsite": {
+        "type": "object",
+        "properties": {
+          "environment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EnvironmentKind",
+                "description": "The environment that its pages read from now on. The DNS proof stays valid."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "main": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`true` takes the place of the main website before it."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty takes the name away. What is missing here stays as it is."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Change_ContentDefaults": {
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The `changed_at` that you read, or nothing if there was none. Somebody else's change is never overwritten unseen."
+          },
+          "value": {
+            "type": "object",
+            "description": "What new content starts with.",
+            "required": [
+              "needs_review"
+            ],
+            "properties": {
+              "needs_review": {
+                "type": "boolean",
+                "description": "Whether new content types need an approval before production."
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "Change_WebsiteDefaults": {
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The `changed_at` that you read, or nothing if there was none. Somebody else's change is never overwritten unseen."
+          },
+          "value": {
+            "type": "object",
+            "description": "Used where a page of a website has no text of its own.",
+            "required": [
+              "name",
+              "title_pattern",
+              "search_engines"
+            ],
+            "properties": {
+              "descriptions": {
+                "type": "object",
+                "description": "By language, at most 160 characters each.",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "name": {
+                "type": "string",
+                "description": "Empty until someone saves one. The name of the project is never shown to visitors.",
+                "example": "Example site"
+              },
+              "search_engines": {
+                "type": "boolean",
+                "description": "Whether search engines may list production. The other environments always say no."
+              },
+              "share_picture": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/MediaId",
+                    "description": "Shown when someone shares a page that has no picture."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "title_pattern": {
+                "type": "string",
+                "description": "Has `{title}` in it once, for the title of the page.",
+                "example": "{title} | Example site"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChangedField": {
+        "type": "object",
+        "required": [
+          "name",
+          "change",
+          "required"
+        ],
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/FieldChange"
+          },
+          "filled_in": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Only in a summary, for a field that websites stop getting: how many published entries have a value for it."
+          },
+          "name": {
+            "type": "string",
+            "example": "Summary"
+          },
+          "required": {
+            "type": "boolean"
+          }
+        }
+      },
       "CheckAgain": {
         "type": "object",
         "required": [
@@ -9557,6 +11146,32 @@
           "password": {
             "type": "string",
             "format": "password"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CheckRelease": {
+        "type": "object",
+        "required": [
+          "from"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntryId"
+            },
+            "description": "At most 1000. Each goes in every language that is published there."
+          },
+          "from": {
+            "$ref": "#/components/schemas/EnvironmentKind"
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypeId"
+            },
+            "description": "IDs of content types and components."
           }
         },
         "additionalProperties": false
@@ -9644,6 +11259,19 @@
         "type": "string",
         "format": "uuid"
       },
+      "ContentOverview": {
+        "type": "object",
+        "properties": {
+          "published_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When production last changed."
+          }
+        }
+      },
       "ContentType": {
         "type": "object",
         "required": [
@@ -9653,8 +11281,7 @@
           "name",
           "description",
           "needs_review",
-          "fields",
-          "entries"
+          "fields"
         ],
         "properties": {
           "description": {
@@ -9715,6 +11342,25 @@
           }
         }
       },
+      "Count": {
+        "type": "object",
+        "required": [
+          "used",
+          "most"
+        ],
+        "properties": {
+          "most": {
+            "type": "integer",
+            "format": "int32",
+            "example": 20
+          },
+          "used": {
+            "type": "integer",
+            "format": "int64",
+            "example": 3
+          }
+        }
+      },
       "CreateEntry": {
         "type": "object",
         "required": [
@@ -9760,6 +11406,26 @@
           "name": {
             "type": "string",
             "example": "Website, server"
+          },
+          "networks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "At most 20 addresses or networks from which it works. Empty means every address. Only for secret keys.",
+            "example": [
+              "203.0.113.0/24"
+            ]
+          },
+          "per_minute": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many requests it may send in a minute, up to the limit of the project. Without it, 600.",
+            "example": 600,
+            "minimum": 1
           }
         },
         "additionalProperties": false
@@ -9770,9 +11436,25 @@
           "name"
         ],
         "properties": {
+          "description": {
+            "type": "string",
+            "description": "For the people who work on it, at most 160 characters."
+          },
           "name": {
             "type": "string",
             "example": "Example site"
+          },
+          "preview_origin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The website that shows drafts, for development. Only `http://localhost` with a port, because no other name is proven yet.",
+            "example": "http://localhost:4000"
+          },
+          "staging": {
+            "type": "boolean",
+            "description": "Production and development are always there."
           },
           "website": {
             "type": [
@@ -9955,6 +11637,81 @@
           }
         }
       },
+      "DeliveredFile": {
+        "type": "object",
+        "description": "A file as websites get it, inside an entry or by its ID.",
+        "required": [
+          "id",
+          "name",
+          "bytes",
+          "sizes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "content_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "image/jpeg"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it shows, in the language you asked for or in the main one."
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "id": {
+            "$ref": "#/components/schemas/MediaId"
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MediaKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string",
+            "example": "Harbour at night.jpg"
+          },
+          "sizes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Size"
+            },
+            "description": "From small to large. Empty when the picture is small or moves."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Everyone who knows this address can read the file. Its content never changes."
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "DeliveredLanguage": {
         "type": "object",
         "required": [
@@ -9982,6 +11739,54 @@
             "items": {
               "$ref": "#/components/schemas/DeliveredLanguage"
             }
+          }
+        }
+      },
+      "DeliveredSite": {
+        "type": "object",
+        "description": "Texts for pages that have none of their own.",
+        "required": [
+          "title_pattern",
+          "descriptions",
+          "search_engines"
+        ],
+        "properties": {
+          "descriptions": {
+            "type": "object",
+            "description": "By language.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Missing until somebody saved one in the settings of the project.",
+            "example": "Example site"
+          },
+          "search_engines": {
+            "type": "boolean",
+            "description": "Whether search engines may list your website. Always false outside production. Rushwork only tells you, your website has to follow it."
+          },
+          "share_picture": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SharePicture"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title_pattern": {
+            "type": "string",
+            "description": "Put the title of the page in the place of `{title}`.",
+            "example": "{title} | Example site"
           }
         }
       },
@@ -10018,6 +11823,56 @@
           "signed_in_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "Difference": {
+        "type": "string",
+        "enum": [
+          "new",
+          "changed"
+        ]
+      },
+      "Differences": {
+        "type": "object",
+        "required": [
+          "types",
+          "same_types",
+          "entries",
+          "more",
+          "same_entries",
+          "only_there"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntryDifference"
+            },
+            "description": "Those that were published last, at most 1000."
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "only_there": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many are published only in the environment that would get the release. They stay."
+          },
+          "same_entries": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "same_types": {
+            "type": "integer",
+            "description": "How many types are the same in both.",
+            "minimum": 0
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypeDifference"
+            }
           }
         }
       },
@@ -10138,6 +11993,53 @@
           }
         ]
       },
+      "EntryDifference": {
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "state",
+          "languages",
+          "published_at",
+          "needs"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EntryId"
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MovedLanguage"
+            }
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keys of the types in this answer that it uses."
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Where it comes from."
+          },
+          "state": {
+            "$ref": "#/components/schemas/Difference"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "description": "The key of its content type."
+          }
+        }
+      },
       "EntryId": {
         "type": "string",
         "format": "uuid"
@@ -10249,7 +12151,7 @@
       },
       "EntryState": {
         "type": "string",
-        "description": "Compared with production, in all languages together.",
+        "description": "In all languages together. Compared with production, or with the environment that a list was asked for.",
         "enum": [
           "draft",
           "changed",
@@ -10261,6 +12163,7 @@
         "required": [
           "id",
           "kind",
+          "preview_works",
           "websites",
           "keys"
         ],
@@ -10283,6 +12186,17 @@
           "kind": {
             "$ref": "#/components/schemas/EnvironmentKind"
           },
+          "last_release": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastRelease",
+                "description": "The last release that went there, whatever became of it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "preview_origin": {
             "type": [
               "string",
@@ -10290,6 +12204,36 @@
             ],
             "description": "The website that shows drafts in the Studio.",
             "example": "https://www.example.com"
+          },
+          "preview_works": {
+            "type": "boolean",
+            "description": "False when that website is no longer a verified one of this environment, for example because it moved."
+          },
+          "published": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Entries that somebody published here, in any language.\nMissing without `content.read`, like the next one."
+          },
+          "published_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "released": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReleasedTypes",
+                "description": "The content types that its websites get. Missing before the first release, and for development, which always uses the newest."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "websites": {
             "type": "integer",
@@ -10406,6 +12350,24 @@
           "review.decided"
         ]
       },
+      "ExplorerPass": {
+        "type": "object",
+        "description": "Works like a key that reads published content, but only from the Studio and only as long as you are signed in.",
+        "required": [
+          "pass",
+          "ends_at"
+        ],
+        "properties": {
+          "ends_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pass": {
+            "type": "string",
+            "example": "rw_exp_..."
+          }
+        }
+      },
       "Field": {
         "type": "object",
         "required": [
@@ -10455,6 +12417,16 @@
             "$ref": "#/components/schemas/Shape"
           }
         }
+      },
+      "FieldChange": {
+        "type": "string",
+        "enum": [
+          "new",
+          "restored",
+          "retired",
+          "gone",
+          "changed"
+        ]
       },
       "FieldId": {
         "type": "string",
@@ -10597,6 +12569,8 @@
           "environment",
           "shown",
           "drafts",
+          "per_minute",
+          "networks",
           "created_at"
         ],
         "properties": {
@@ -10638,6 +12612,21 @@
           },
           "name": {
             "type": "string"
+          },
+          "networks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Where it works from. Empty means every address.",
+            "example": [
+              "203.0.113.0/24"
+            ]
+          },
+          "per_minute": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many requests it may send in a minute."
           },
           "shown": {
             "type": "string",
@@ -10692,6 +12681,7 @@
         "type": "object",
         "required": [
           "total",
+          "for_production",
           "ending"
         ],
         "properties": {
@@ -10702,6 +12692,11 @@
             },
             "description": "Within 14 days."
           },
+          "for_production": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those that work in production."
+          },
           "last_used_at": {
             "type": [
               "string",
@@ -10711,7 +12706,8 @@
           },
           "total": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "Those that work."
           }
         }
       },
@@ -10759,6 +12755,32 @@
           }
         }
       },
+      "LastRelease": {
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "state",
+          "started_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ReleaseId"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "description": "`waiting`, `running`, `finished` or `failed`."
+          }
+        }
+      },
       "Layout": {
         "type": "string",
         "enum": [
@@ -10796,6 +12818,7 @@
           "environment",
           "language",
           "number",
+          "left_out",
           "published_at"
         ],
         "properties": {
@@ -10805,6 +12828,10 @@
           "language": {
             "type": "string",
             "example": "en"
+          },
+          "left_out": {
+            "type": "boolean",
+            "description": "A field of it was not released there. Publish it again after the release, and websites get that field too."
           },
           "number": {
             "type": "integer",
@@ -10821,6 +12848,22 @@
               "null"
             ],
             "description": "Empty when a schedule did it."
+          }
+        }
+      },
+      "MainWebsite": {
+        "type": "object",
+        "required": [
+          "id",
+          "host"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "example": "www.example.com"
+          },
+          "id": {
+            "$ref": "#/components/schemas/WebsiteId"
           }
         }
       },
@@ -11043,6 +13086,15 @@
           "role_id": {
             "$ref": "#/components/schemas/RoleId"
           },
+          "seen_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day they last opened this project, in UTC. It says nothing about other projects.",
+            "example": "2026-12-29"
+          },
           "two_step": {
             "type": "boolean"
           }
@@ -11177,6 +13229,68 @@
           }
         }
       },
+      "MovedEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "language",
+          "number"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EntryId"
+          },
+          "language": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": "string"
+          }
+        }
+      },
+      "MovedLanguage": {
+        "type": "object",
+        "required": [
+          "language",
+          "number"
+        ],
+        "properties": {
+          "approved_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only in a summary, and only when the type needs a review."
+          },
+          "before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version that websites get until then."
+          },
+          "language": {
+            "type": "string",
+            "example": "en"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "NewApp": {
         "type": "object",
         "description": "Shown once. Asking again makes a new secret.",
@@ -11292,9 +13406,22 @@
           "environments"
         ],
         "properties": {
+          "content": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ContentOverview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "environments": {
-            "type": "integer",
-            "format": "int64"
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentKind"
+            },
+            "description": "Those that are open, the highest first."
           },
           "keys": {
             "oneOf": [
@@ -11316,6 +13443,16 @@
               }
             ]
           },
+          "recent": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ProjectEvent"
+            },
+            "description": "The last 5 events."
+          },
           "websites": {
             "oneOf": [
               {
@@ -11327,6 +13464,68 @@
             ]
           }
         }
+      },
+      "OwnLimits": {
+        "type": "object",
+        "description": "All five together. `null` uses the value of the server.",
+        "required": [
+          "websites",
+          "keys",
+          "storage_gb",
+          "per_minute",
+          "jobs"
+        ],
+        "properties": {
+          "jobs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Checks, messages and releases at the same time.",
+            "maximum": 100,
+            "minimum": 1
+          },
+          "keys": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "maximum": 500,
+            "minimum": 1
+          },
+          "per_minute": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Requests of all keys together, in a minute.",
+            "maximum": 1000000,
+            "minimum": 1
+          },
+          "storage_gb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "1 GB is 1024 MB.",
+            "maximum": 1000000,
+            "minimum": 1
+          },
+          "websites": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "maximum": 500,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
       },
       "PageToOpen": {
         "type": "object",
@@ -11419,6 +13618,7 @@
           "environments.manage",
           "keys.read",
           "keys.manage",
+          "keys.manage_production",
           "webhooks.manage",
           "apps.manage",
           "types.manage",
@@ -11427,6 +13627,7 @@
           "content.update",
           "content.review",
           "content.publish",
+          "content.publish_production",
           "content.delete",
           "media.upload",
           "media.delete"
@@ -11483,6 +13684,34 @@
           "two_step_missing": {
             "type": "boolean",
             "description": "This person must turn on two-step codes first. Until then every other address answers `two_step_required`."
+          }
+        }
+      },
+      "Place": {
+        "type": "object",
+        "description": "An environment without its numbers. Every page of a project reads these.",
+        "required": [
+          "id",
+          "kind",
+          "preview_works"
+        ],
+        "properties": {
+          "archived_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "$ref": "#/components/schemas/EnvironmentId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EnvironmentKind"
+          },
+          "preview_works": {
+            "type": "boolean",
+            "description": "Whether a website of this environment can show drafts in the Studio."
           }
         }
       },
@@ -11628,6 +13857,7 @@
           "name",
           "description",
           "permissions",
+          "environments",
           "token_start",
           "created_at"
         ],
@@ -11645,6 +13875,14 @@
           },
           "description": {
             "type": "string"
+          },
+          "environments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentKind"
+            },
+            "description": "Where it may publish, if it has `content.publish`.",
+            "uniqueItems": true
           },
           "id": {
             "$ref": "#/components/schemas/AppId"
@@ -11722,14 +13960,26 @@
         "required": [
           "slug",
           "name",
+          "description",
           "state",
           "state_since",
           "role",
           "owner",
           "permissions",
-          "owners"
+          "owners",
+          "environments"
         ],
         "properties": {
+          "description": {
+            "type": "string"
+          },
+          "environments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Place"
+            },
+            "description": "The archived ones too."
+          },
           "name": {
             "type": "string"
           },
@@ -11756,7 +14006,7 @@
             "type": "string"
           },
           "state": {
-            "type": "string",
+            "$ref": "#/components/schemas/ProjectState",
             "description": "`active` or `archived`"
           },
           "state_since": {
@@ -11800,6 +14050,77 @@
           }
         }
       },
+      "ProjectLimits": {
+        "type": "object",
+        "required": [
+          "slug",
+          "name",
+          "usage",
+          "own",
+          "server"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Example site"
+          },
+          "own": {
+            "$ref": "#/components/schemas/OwnLimits",
+            "description": "What you chose for this project."
+          },
+          "server": {
+            "$ref": "#/components/schemas/OwnLimits",
+            "description": "What counts where nothing is chosen."
+          },
+          "slug": {
+            "type": "string",
+            "example": "example-site-k7m2"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/ProjectUsage"
+          }
+        }
+      },
+      "ProjectName": {
+        "type": "object",
+        "required": [
+          "slug",
+          "name",
+          "state"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string",
+            "description": "The page address. It never changes.",
+            "example": "example-site-7k2m"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProjectState"
+          }
+        }
+      },
+      "ProjectNames": {
+        "type": "object",
+        "required": [
+          "projects",
+          "more"
+        ],
+        "properties": {
+          "more": {
+            "type": "boolean",
+            "description": "There are more than these."
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectName"
+            }
+          }
+        }
+      },
       "ProjectRow": {
         "type": "object",
         "required": [
@@ -11809,13 +14130,25 @@
           "state_since",
           "role",
           "owner",
+          "permissions",
           "members",
+          "environment",
+          "last_activity_at",
           "joined_at"
         ],
         "properties": {
+          "environment": {
+            "$ref": "#/components/schemas/EnvironmentKind",
+            "description": "The highest one that a working key can read. Development until there is one."
+          },
           "joined_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "last_activity_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The newest event in its log."
           },
           "members": {
             "type": "integer",
@@ -11827,6 +14160,13 @@
           "owner": {
             "type": "boolean"
           },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            },
+            "description": "What you may do there. The server decides again each time."
+          },
           "role": {
             "type": "string"
           },
@@ -11836,12 +14176,57 @@
             "example": "example-site-7k2m"
           },
           "state": {
-            "type": "string",
-            "description": "`active`, `archived` or `suspended`"
+            "$ref": "#/components/schemas/ProjectState"
           },
           "state_since": {
             "type": "string",
             "format": "date-time"
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first one in production. Missing when there is none, or when your role does not include websites.",
+            "example": "www.example.com"
+          }
+        }
+      },
+      "ProjectState": {
+        "type": "string",
+        "enum": [
+          "active",
+          "archived",
+          "suspended"
+        ]
+      },
+      "ProjectUsage": {
+        "type": "object",
+        "required": [
+          "websites",
+          "keys",
+          "storage",
+          "requests",
+          "jobs"
+        ],
+        "properties": {
+          "jobs": {
+            "$ref": "#/components/schemas/Count",
+            "description": "Checks, messages and releases that run at this moment."
+          },
+          "keys": {
+            "$ref": "#/components/schemas/Count",
+            "description": "Those that work."
+          },
+          "requests": {
+            "$ref": "#/components/schemas/Requests"
+          },
+          "storage": {
+            "$ref": "#/components/schemas/Storage"
+          },
+          "websites": {
+            "$ref": "#/components/schemas/Count",
+            "description": "Verified or not."
           }
         }
       },
@@ -11849,7 +14234,6 @@
         "type": "object",
         "required": [
           "projects",
-          "more",
           "deleted"
         ],
         "properties": {
@@ -11858,11 +14242,14 @@
             "items": {
               "$ref": "#/components/schemas/DeletedProject"
             },
-            "description": "Only those you own, and only while they can be restored."
+            "description": "Only those you own, and only while they can be restored. Empty for a search, and on every page but the first."
           },
-          "more": {
-            "type": "boolean",
-            "description": "More projects follow. Ask again with `after`."
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "More projects follow. Ask again with this as `after`."
           },
           "projects": {
             "type": "array",
@@ -11908,11 +14295,22 @@
         "type": "object",
         "required": [
           "entry",
-          "missing"
+          "missing",
+          "left_out"
         ],
         "properties": {
           "entry": {
             "$ref": "#/components/schemas/Entry"
+          },
+          "left_out": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of fields that are filled in and not released to this environment. Websites get it without them.",
+            "example": [
+              "Summary"
+            ]
           },
           "missing": {
             "type": "array",
@@ -11981,17 +14379,265 @@
         },
         "additionalProperties": false
       },
-      "RenameProject": {
+      "Release": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ReleaseRow"
+          },
+          {
+            "type": "object",
+            "required": [
+              "problems",
+              "moved_types",
+              "moved_entries"
+            ],
+            "properties": {
+              "moved_entries": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MovedEntry"
+                },
+                "description": "In exactly these versions. Without those that were erased since."
+              },
+              "moved_types": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TypeDifference"
+                }
+              },
+              "problems": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReleaseProblem"
+                },
+                "description": "Why it failed."
+              }
+            }
+          }
+        ]
+      },
+      "ReleaseId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "ReleaseProblem": {
         "type": "object",
+        "description": "One reason why a release cannot run.",
         "required": [
-          "name"
+          "problem"
         ],
         "properties": {
-          "name": {
-            "type": "string"
+          "can_add": {
+            "type": "boolean",
+            "description": "Whether adding what is missing to the release would solve it."
+          },
+          "entry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EntryId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "other": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EntryId",
+                "description": "The entry that it links to, or that has the address."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "other_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "other_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key of the component that is missing."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The place in the document."
+          },
+          "problem": {
+            "type": "string",
+            "description": "A fixed word, such as `review_needed`, `link_missing`, `taken_live` or `types_not_released`.",
+            "example": "link_missing"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Added when it is read, and never saved with the release."
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key of a type."
           }
-        },
-        "additionalProperties": false
+        }
+      },
+      "ReleaseRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "from",
+          "to",
+          "state",
+          "types",
+          "entries",
+          "done",
+          "started_at"
+        ],
+        "properties": {
+          "done": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many entries are checked so far."
+          },
+          "entries": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "from": {
+            "$ref": "#/components/schemas/EnvironmentKind"
+          },
+          "id": {
+            "$ref": "#/components/schemas/ReleaseId"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Counts up in each project."
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReleaseState"
+          },
+          "to": {
+            "$ref": "#/components/schemas/EnvironmentKind"
+          },
+          "types": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "ReleaseState": {
+        "type": "string",
+        "enum": [
+          "waiting",
+          "running",
+          "finished",
+          "failed"
+        ]
+      },
+      "ReleasedTypes": {
+        "type": "object",
+        "required": [
+          "types",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The number of that release."
+          },
+          "release": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReleaseId",
+                "description": "Missing for the types that an environment had before there were releases."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "types": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many types and components."
+          }
+        }
+      },
+      "Releases": {
+        "type": "object",
+        "required": [
+          "releases",
+          "more"
+        ],
+        "properties": {
+          "more": {
+            "type": "boolean"
+          },
+          "releases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseRow"
+            }
+          }
+        }
       },
       "ReplaceKey": {
         "type": "object",
@@ -12004,6 +14650,34 @@
           }
         },
         "additionalProperties": false
+      },
+      "Requests": {
+        "type": "object",
+        "required": [
+          "busiest_minute",
+          "last_30_days",
+          "most"
+        ],
+        "properties": {
+          "busiest_minute": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The busiest minute of the last 30 days. Approximate: it is saved every 30 seconds.",
+            "example": 410
+          },
+          "last_30_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "All of them in the last 30 days. Approximate too.",
+            "example": 184000
+          },
+          "most": {
+            "type": "integer",
+            "format": "int32",
+            "description": "For all keys together, in a minute.",
+            "example": 6000
+          }
+        }
       },
       "Review": {
         "type": "object",
@@ -12166,6 +14840,17 @@
           "description": {
             "type": "string"
           },
+          "environments": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentKind"
+            },
+            "description": "Where it may publish. Missing for a new app means development only, and later that nothing changes.",
+            "uniqueItems": true
+          },
           "name": {
             "type": "string",
             "example": "Translation service"
@@ -12238,6 +14923,101 @@
           }
         },
         "additionalProperties": false
+      },
+      "Saved_ContentDefaults": {
+        "type": "object",
+        "description": "One group, and when it was saved.",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Missing while nobody has saved it. Then `value` is what counts until somebody does."
+          },
+          "value": {
+            "type": "object",
+            "description": "What new content starts with.",
+            "required": [
+              "needs_review"
+            ],
+            "properties": {
+              "needs_review": {
+                "type": "boolean",
+                "description": "Whether new content types need an approval before production."
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "Saved_WebsiteDefaults": {
+        "type": "object",
+        "description": "One group, and when it was saved.",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Missing while nobody has saved it. Then `value` is what counts until somebody does."
+          },
+          "value": {
+            "type": "object",
+            "description": "Used where a page of a website has no text of its own.",
+            "required": [
+              "name",
+              "title_pattern",
+              "search_engines"
+            ],
+            "properties": {
+              "descriptions": {
+                "type": "object",
+                "description": "By language, at most 160 characters each.",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "type": "string"
+                }
+              },
+              "name": {
+                "type": "string",
+                "description": "Empty until someone saves one. The name of the project is never shown to visitors.",
+                "example": "Example site"
+              },
+              "search_engines": {
+                "type": "boolean",
+                "description": "Whether search engines may list production. The other environments always say no."
+              },
+              "share_picture": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/MediaId",
+                    "description": "Shown when someone shares a page that has no picture."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "title_pattern": {
+                "type": "string",
+                "description": "Has `{title}` in it once, for the title of the page.",
+                "example": "{title} | Example site"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
       },
       "Security": {
         "type": "object",
@@ -12323,8 +15103,7 @@
             "type": "string"
           },
           "state": {
-            "type": "string",
-            "description": "`active`, `archived` or `suspended`"
+            "$ref": "#/components/schemas/ProjectState"
           },
           "state_since": {
             "type": "string",
@@ -12335,13 +15114,15 @@
       "ServerProjects": {
         "type": "object",
         "required": [
-          "projects",
-          "more"
+          "projects"
         ],
         "properties": {
-          "more": {
-            "type": "boolean",
-            "description": "More projects follow. Ask again with `after`."
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "More projects follow. Ask again with this as `after`."
           },
           "projects": {
             "type": "array",
@@ -12354,6 +15135,21 @@
       "SessionId": {
         "type": "string",
         "format": "uuid"
+      },
+      "Settings": {
+        "type": "object",
+        "required": [
+          "website",
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "$ref": "#/components/schemas/Saved_ContentDefaults"
+          },
+          "website": {
+            "$ref": "#/components/schemas/Saved_WebsiteDefaults"
+          }
+        }
       },
       "Setup": {
         "type": "object",
@@ -12669,6 +15465,53 @@
           }
         ]
       },
+      "SharePicture": {
+        "type": "object",
+        "description": "A picture for links to a page.",
+        "required": [
+          "sizes",
+          "descriptions"
+        ],
+        "properties": {
+          "descriptions": {
+            "type": "object",
+            "description": "What it shows, by language.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "sizes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Size"
+            },
+            "description": "From small to large. Empty when the picture is small or moves."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "SignIn": {
         "type": "object",
         "required": [
@@ -12759,6 +15602,18 @@
           }
         }
       },
+      "StartExplorer": {
+        "type": "object",
+        "required": [
+          "environment"
+        ],
+        "properties": {
+          "environment": {
+            "$ref": "#/components/schemas/EnvironmentKind"
+          }
+        },
+        "additionalProperties": false
+      },
       "StartPreview": {
         "type": "object",
         "required": [
@@ -12772,6 +15627,42 @@
           "language": {
             "type": "string",
             "example": "en"
+          }
+        },
+        "additionalProperties": false
+      },
+      "StartRelease": {
+        "type": "object",
+        "required": [
+          "id",
+          "from",
+          "seen"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntryId"
+            },
+            "description": "The same as for the summary."
+          },
+          "from": {
+            "$ref": "#/components/schemas/EnvironmentKind"
+          },
+          "id": {
+            "$ref": "#/components/schemas/ReleaseId",
+            "description": "Made by you. Sending the same one again starts nothing new."
+          },
+          "seen": {
+            "type": "string",
+            "description": "From the summary that you agreed to."
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypeId"
+            },
+            "description": "The same as for the summary."
           }
         },
         "additionalProperties": false
@@ -12795,6 +15686,70 @@
           }
         },
         "additionalProperties": false
+      },
+      "Storage": {
+        "type": "object",
+        "required": [
+          "used"
+        ],
+        "properties": {
+          "most": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "In bytes. Missing when there is no limit."
+          },
+          "used": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files, the smaller copies of pictures, and uploads that have begun, in bytes.",
+            "example": 1288490189
+          }
+        }
+      },
+      "Summary": {
+        "type": "object",
+        "required": [
+          "problems",
+          "types",
+          "entries",
+          "only_there"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntryDifference"
+            }
+          },
+          "only_there": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many are published only in the environment that gets the release. They stay."
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseProblem"
+            },
+            "description": "Empty when the release can start. All of them at once, but at most 200."
+          },
+          "seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Send it when you start the release. Missing while there are problems."
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypeDifference"
+            }
+          }
+        }
       },
       "TokenAndPassword": {
         "type": "object",
@@ -12858,6 +15813,49 @@
           "required": {
             "type": "boolean",
             "description": "Then they cannot be turned off."
+          }
+        }
+      },
+      "TypeDifference": {
+        "type": "object",
+        "required": [
+          "id",
+          "key",
+          "name",
+          "kind",
+          "state",
+          "fields",
+          "changes"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangedField"
+            },
+            "description": "Empty for a new type."
+          },
+          "fields": {
+            "type": "integer",
+            "description": "Without retired ones.",
+            "minimum": 0
+          },
+          "id": {
+            "$ref": "#/components/schemas/TypeId"
+          },
+          "key": {
+            "type": "string",
+            "example": "article"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TypeKind"
+          },
+          "name": {
+            "type": "string",
+            "example": "Article"
+          },
+          "state": {
+            "$ref": "#/components/schemas/Difference"
           }
         }
       },
@@ -13061,6 +16059,8 @@
         "required": [
           "id",
           "host",
+          "name",
+          "main",
           "environment",
           "state",
           "wait_ends_at",
@@ -13117,6 +16117,10 @@
           "id": {
             "$ref": "#/components/schemas/WebsiteId"
           },
+          "main": {
+            "type": "boolean",
+            "description": "The one that the list of projects shows. At most one in a project."
+          },
           "missing_since": {
             "type": [
               "string",
@@ -13124,6 +16128,10 @@
             ],
             "format": "date-time",
             "description": "Verified, but the record is gone. Access ends 7 days later."
+          },
+          "name": {
+            "type": "string",
+            "description": "For the lists of the people in the project. Often empty."
           },
           "readable": {
             "type": [
@@ -13192,6 +16200,17 @@
           "missing"
         ],
         "properties": {
+          "main": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MainWebsite",
+                "description": "The first one in production."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "missing": {
             "type": "array",
             "items": {

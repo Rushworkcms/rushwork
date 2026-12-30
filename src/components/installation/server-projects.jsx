@@ -7,7 +7,7 @@ import { News, PageHeader, Section } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { DataTable, NarrowOnly } from "@/components/ui/data-table";
 import { Question } from "@/components/ui/question";
-import { RowAction, RowName } from "@/components/ui/row-actions";
+import { RowAction, RowLink, RowName } from "@/components/ui/row-actions";
 import { useQuestions } from "@/lib/questions";
 
 const COLUMNS = [
@@ -18,7 +18,7 @@ const COLUMNS = [
   { name: "Actions", quiet: true, width: "w-px" },
 ];
 
-export function ServerProjects({ projects, more, later, first }) {
+export function ServerProjects({ projects, next, later, first }) {
   const { asking, news, ask, close, act } = useQuestions(first);
   return (
     <>
@@ -47,15 +47,26 @@ export function ServerProjects({ projects, more, later, first }) {
                     {owners.join(", ")}
                   </span>,
                   members,
-                  <RowAction
-                    key="action"
-                    variant={open ? "secondary" : "danger"}
-                    aria-label={open ? `Open again: ${name}` : `Suspend ${name}`}
-                    aria-expanded={asking === slug}
-                    onClick={(event) => ask(slug, event)}
-                  >
-                    {open ? "Open again" : "Suspend"}
-                  </RowAction>,
+                  <span key="actions" className="flex justify-end gap-2 @max-3xl:flex-col">
+                    {!open && (
+                      <RowLink
+                        className="@max-3xl:w-full"
+                        href={`/installation/projects/${slug}/limits`}
+                        label={`Limits of ${name}`}
+                      >
+                        Limits
+                      </RowLink>
+                    )}
+                    <RowAction
+                      className="@max-3xl:w-full"
+                      variant={open ? "secondary" : "danger"}
+                      aria-label={open ? `Open again: ${name}` : `Suspend ${name}`}
+                      aria-expanded={asking === slug}
+                      onClick={(event) => ask(slug, event)}
+                    >
+                      {open ? "Open again" : "Suspend"}
+                    </RowAction>
+                  </span>,
                 ],
                 below: asking === slug && (
                   <Question
@@ -84,21 +95,21 @@ export function ServerProjects({ projects, more, later, first }) {
             })}
           />
         ) : (
-          <p className="px-4 py-6 text-muted md:px-8">
+          <p className="px-edge py-6 text-muted">
             {later ? "There are no more projects." : "Nobody has created a project on this server yet."}
           </p>
         )}
       </Section>
-      {(more || later) && (
-        <nav aria-label="Pages" className="flex flex-wrap gap-3 px-4 py-5 md:px-8">
+      {(next || later) && (
+        <nav aria-label="Pages" className="flex flex-wrap gap-3 px-edge py-5">
           {later && (
             <Button asChild>
               <Link href="/installation/projects">First page</Link>
             </Button>
           )}
-          {more && (
+          {next && (
             <Button asChild>
-              <Link href={`/installation/projects?after=${projects.at(-1).slug}`}>Next page</Link>
+              <Link href={`/installation/projects?after=${encodeURIComponent(next)}`}>Next page</Link>
             </Button>
           )}
         </nav>

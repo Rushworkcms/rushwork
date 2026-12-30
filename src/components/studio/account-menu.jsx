@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { SignOutIcon } from "@phosphor-icons/react";
+import { AlignCenterHorizontalIcon, ArrowsOutLineHorizontalIcon, SignOutIcon } from "@phosphor-icons/react";
 import { useTheme } from "next-themes";
 import { DropdownMenu } from "radix-ui";
 
@@ -36,8 +36,36 @@ function SignOutWords({ state }) {
 const ROW =
   "flex min-h-10 w-full items-center justify-between gap-2 rounded-md px-2 text-left max-md:min-h-11 pointer-coarse:min-h-11";
 
+const LAYOUTS = [
+  ["centered", "Centered layout", AlignCenterHorizontalIcon],
+  ["wide", "Wide layout", ArrowsOutLineHorizontalIcon],
+];
+
+/** One row of the menu. `options` are `[value, name, icon]`. It stays open, so the effect can be seen before it closes. */
+function IconRow({ label, value, options, onChange }) {
+  return (
+    <div className="flex items-center justify-between py-0.5 pr-1 pl-2">
+      <span aria-hidden="true">{label}</span>
+      <DropdownMenu.RadioGroup aria-label={label} value={value} onValueChange={onChange} className="flex gap-0.5">
+        {options.map(([option, name, Icon]) => (
+          <DropdownMenu.RadioItem
+            key={option}
+            value={option}
+            aria-label={name}
+            title={name}
+            onSelect={(event) => event.preventDefault()}
+            className="grid size-8 place-items-center rounded-md text-muted outline-none focus-visible:outline-2 data-highlighted:text-foreground data-[state=checked]:bg-selected data-[state=checked]:text-foreground pointer-coarse:size-11"
+          >
+            <Icon size={16} aria-hidden="true" />
+          </DropdownMenu.RadioItem>
+        ))}
+      </DropdownMenu.RadioGroup>
+    </div>
+  );
+}
+
 /** At the bottom of the sidebar. It opens upwards and stays inside the sidebar, so screen readers know where it belongs. */
-export function AccountMenu({ person, narrow }) {
+export function AccountMenu({ person, narrow, layout, onLayout }) {
   const [state, signOut] = useSignOut();
   const { theme, setTheme } = useTheme();
   return (
@@ -72,24 +100,13 @@ export function AccountMenu({ person, narrow }) {
             Documentation
           </Link>
         </DropdownMenu.Item>
-        <div className="flex items-center justify-between py-0.5 pr-1 pl-2">
-          <span aria-hidden="true">Theme</span>
-          <DropdownMenu.RadioGroup aria-label="Theme" value={theme} onValueChange={setTheme} className="flex gap-0.5">
-            {THEMES.map(([value, name, Icon]) => (
-              <DropdownMenu.RadioItem
-                key={value}
-                value={value}
-                aria-label={`${name} theme`}
-                title={name}
-                // Stays open, so the effect can be seen before the menu closes.
-                onSelect={(event) => event.preventDefault()}
-                className="grid size-8 place-items-center rounded-md text-muted outline-none focus-visible:outline-2 data-highlighted:text-foreground data-[state=checked]:bg-selected data-[state=checked]:text-foreground pointer-coarse:size-11"
-              >
-                <Icon size={16} aria-hidden="true" />
-              </DropdownMenu.RadioItem>
-            ))}
-          </DropdownMenu.RadioGroup>
-        </div>
+        <IconRow
+          label="Theme"
+          value={theme}
+          options={THEMES.map(([value, name, Icon]) => [value, `${name} theme`, Icon])}
+          onChange={setTheme}
+        />
+        <IconRow label="Layout" value={layout} options={LAYOUTS} onChange={onLayout} />
         <DropdownMenu.Separator className="-mx-1 my-1 h-px bg-line" />
         <DropdownMenu.Item
           onSelect={(event) => {

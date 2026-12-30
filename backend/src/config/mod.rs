@@ -9,9 +9,14 @@ use lettre::message::Mailbox;
 use secrecy::{ExposeSecret, SecretBox, SecretString};
 use url::{Host, Url};
 
-use crate::{modules::auth::domain::provider::Provider, storage::StorageSettings};
+use crate::{
+    modules::{auth::domain::provider::Provider, usage::dto::Own},
+    storage::StorageSettings,
+};
 
 pub type Key = SecretBox<[u8; 32]>;
+
+pub const GB: i64 = 1024 * 1024 * 1024;
 
 #[derive(Debug)]
 pub struct Settings {
@@ -45,6 +50,47 @@ pub struct Settings {
     pub providers: Vec<ProviderSettings>,
     /// Without it there are no uploads.
     pub storage: Option<StorageSettings>,
+    pub limits: Limits,
+}
+
+/// How far one project may go, unless the owner of the server chose something else for it.
+#[derive(Clone, Debug)]
+pub struct Limits {
+    pub websites: i32,
+    /// Working ones.
+    pub keys: i32,
+    /// `None` for no limit.
+    pub bytes: Option<i64>,
+    /// Requests of all keys together.
+    pub per_minute: i32,
+    /// Work of the worker at the same time.
+    pub jobs: i32,
+}
+
+impl Limits {
+    fn read(get: &dyn Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
+        let gigabytes = "PROJECT_MAX_STORAGE_GB";
+        Ok(Self {
+            websites: number(get, "PROJECT_MAX_WEBSITES", 20, 1, 500)?,
+            keys: number(get, "PROJECT_MAX_KEYS", 50, 1, 500)?,
+            bytes: optional(get, gigabytes)
+                .map(|_| number(get, gigabytes, 1, 1, 1_000_000))
+                .transpose()?
+                .map(|gb: i64| gb * GB),
+            per_minute: number(get, "PROJECT_MAX_PER_MINUTE", 6000, 1, 1_000_000)?,
+            jobs: number(get, "PROJECT_MAX_JOBS", 4, 1, 100)?,
+        })
+    }
+
+    pub fn shown(&self) -> Own {
+        Own {
+            websites: Some(self.websites),
+            keys: Some(self.keys),
+            storage_gb: self.bytes.and_then(|bytes| i32::try_from(bytes / GB).ok()),
+            per_minute: Some(self.per_minute),
+            jobs: Some(self.jobs),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -107,6 +153,7 @@ impl Settings {
             password_slots: number(get, "PASSWORD_SLOTS", cores(), 1, 256)?,
             providers: providers(get)?,
             storage: storage(get)?,
+            limits: Limits::read(get)?,
         };
         ensure!(
             settings.storage.as_ref().is_none_or(|storage| {

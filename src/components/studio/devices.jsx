@@ -110,7 +110,7 @@ export function Devices({ devices }) {
       <Saved>{news && <Note tone="success">{news}</Note>}</Saved>
       <PageHeader title="Devices" description="Where your account is signed in now." />
       <Section>
-        <div className="flex flex-col gap-4 px-4 py-5 md:px-8 md:py-6">
+        <div className="flex flex-col gap-4 px-edge py-5 md:py-6">
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
             <div className="max-w-[560px]">
               <h2 className="font-medium">

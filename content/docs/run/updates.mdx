@@ -44,6 +44,32 @@ The second command builds the new version while the old one still runs. Then it 
 
 People who are signed in stay signed in. Requests that are open when the server stops get up to 20 seconds to finish. Emails, webhooks and plans that were waiting go on afterwards.
 
+## With finished images
+
+Every release on GitHub comes with finished images for Intel, AMD and ARM servers. With them, your server does not have to build anything, which saves many minutes and a lot of memory.
+
+1. Go to the code of that release, because the images and the files beside them belong together:
+
+   ```bash
+   git fetch --tags
+   git checkout v0.2.0
+   ```
+
+2. Copy the two lines from the page of the release into `backend/.env.production`. They look like this:
+
+   ```bash
+   RUSHWORK_IMAGES=ghcr.io/example/rushwork
+   RUSHWORK_VERSION=0.2.0
+   ```
+
+3. Download the images and start them:
+
+   ```bash
+   npm run production:images
+   ```
+
+For every later update, repeat these steps with the new version. Use this command instead of `npm run production` everywhere on these pages, or your server builds the images again.
+
 ## Check
 
 1. Every part is `Up`, except `migrate` and `prepare-storage`, which are done:

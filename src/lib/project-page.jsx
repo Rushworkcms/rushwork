@@ -68,5 +68,15 @@ export async function projectPage(params, part, reads, render) {
   return render({ project: project.data, base: `/projects/${project.data.slug}`, ...data });
 }
 
+/** A page of the settings, for those who may change them. */
+export const settingsPage = (params, reads, render) =>
+  projectPage(params, "the settings", reads, (data) =>
+    data.project.owner || data.project.permissions.includes("project.settings.update") ? (
+      render(data)
+    ) : (
+      <Refused reason="permission_denied" part="the settings" />
+    ),
+  );
+
 /** For an ID in the address, so it can never become another path of the API. */
 export const segment = (id) => encodeURIComponent(id);

@@ -10,6 +10,7 @@ import { Question } from "@/components/ui/question";
 import { RowAction } from "@/components/ui/row-actions";
 import { Select } from "@/components/ui/select";
 import { Day } from "@/components/ui/when";
+import { confirmAt } from "@/lib/confirm";
 import { useQuestions } from "@/lib/questions";
 
 const COLUMNS = [
@@ -36,19 +37,26 @@ export function Invitations({ project, base, invitations, roles }) {
       />
       {!archived && (
         <Section>
-          <div className="px-4 py-5 md:px-8 md:py-6">
+          <div className="px-edge py-5 md:py-6">
             <Form
               // A new form after each invitation, so the next address starts empty.
               key={sent}
               path={`${base}/invitations`}
               tooMany="invitations"
               words={{ role_id: { unknown: ["This role was removed. Reload the page.", "Choose another role"] } }}
-              explain={(error) =>
-                error.code === "already_member"
-                  ? { name: "email", text: "This person is already in the project.", short: "Enter another address" }
-                  : error.code === "permission_denied" &&
-                    "You cannot give this role, because it holds more than your own."
-              }
+              explain={(error) => {
+                if (error.code === "step_up_required") return window.location.assign(confirmAt(`${base}/invitations`));
+                if (error.code === "already_member") {
+                  return {
+                    name: "email",
+                    text: "This person is already in the project.",
+                    short: "Enter another address",
+                  };
+                }
+                if (error.code === "permission_denied") {
+                  return "You cannot give this role, because it holds more than your own.";
+                }
+              }}
               onDone={(_, { email }) => {
                 setNews(`We are sending an invitation to ${email}. It works for 7 days.`);
                 setSent(sent + 1);
@@ -124,7 +132,7 @@ export function Invitations({ project, base, invitations, roles }) {
             }))}
           />
         ) : (
-          <p className="px-4 py-6 text-muted md:px-8">
+          <p className="px-edge py-6 text-muted">
             Nobody is waiting. New invitations show up here until someone accepts them.
           </p>
         )}

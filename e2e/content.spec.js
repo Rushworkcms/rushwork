@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
-import { answerApi, expectNoProblems, expectNothingCutOff, signInAs, watchForProblems } from "./helpers";
+import { answerApi, expectNoProblems, expectNothingCutOff, signInAs, test, watchForProblems } from "./helpers";
 
 const id = (number) => `0199f000-0000-7000-8000-${String(number).padStart(12, "0")}`;
 const SITE = "/projects/example-site-7k2m";
@@ -441,16 +441,29 @@ test("the website for previews is set for each environment", async ({ page }) =>
       [200, {}],
     ],
   });
-  await page.goto(`${SITE}/environments`);
-  const website = page.getByLabel("Website for staging, optional");
-  const save = page.locator("form").filter({ has: website }).getByRole("button", { name: "Save website" });
+  await page.goto(`${SITE}/environments/${id(62)}`);
+  await page.getByRole("button", { name: "Choose a website" }).click();
+  const website = page.getByLabel("Website for previews of staging, optional");
+  await expect(website).toBeFocused();
+  const save = page.getByRole("button", { name: "Save website" });
   await website.fill("staging.example.com");
   await save.click();
   await expect(page.getByText(/This is no verified website/)).toBeVisible();
   await website.fill("https://staging.example.com");
   await save.click();
-  await expect(page.getByText("Previews for staging use https://staging.example.com.")).toBeVisible();
+  await expect(page.getByText("Previews of staging use https://staging.example.com.")).toBeVisible();
   expect(writes(sent)[1]).toEqual({ preview_origin: "https://staging.example.com" });
+});
+
+test("the states of the list compare with the chosen environment", async ({ page }) => {
+  await signInAs(page, "owner");
+  await page.goto(`${SITE}/content`);
+  await expect(page.getByText("The states compare with production.")).toBeVisible();
+  await page.getByRole("button", { name: /^Environment:/ }).click();
+  await page.getByRole("menuitemradio", { name: "Development" }).click();
+  await expect(page.getByText(/The states compare with development/)).toBeVisible();
+  await page.goto(STORY);
+  await expect(page.getByRole("button", { name: /^Environment:/ })).toHaveCount(0);
 });
 
 test("entries are filtered in the address", async ({ page }) => {

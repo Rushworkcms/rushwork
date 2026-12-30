@@ -76,6 +76,16 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
+# Signing in to PostgreSQL also hashes a password. Slower, and tests that open many connections run into the time limit.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.hmac]
+opt-level = 3
+
+[profile.dev.package.sqlx-postgres]
+opt-level = 3
+
 # The same for pictures.
 [profile.dev.package.image]
 opt-level = 3

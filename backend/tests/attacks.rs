@@ -848,14 +848,31 @@ async fn the_delivery_role_reads_only_what_delivery_needs() {
             "api_keys",
             "content_fields",
             "content_types",
+            "environment_types",
             "environments",
             "languages",
             "media",
+            "project_limits",
+            "project_settings",
             "projects",
             "published_documents",
+            "published_media",
             "websites"
         ]
     );
+    // Of the settings, only the group that websites get.
+    let mut db = test.app.delivery.begin().await.unwrap();
+    test.as_owner("with made as (insert into projects (id, slug, name) values (gen_random_uuid(), 'a', 'a') returning id)
+                   insert into project_settings (project_id, section, value) select id, section, '{}' from made, unnest(array['website', 'content']) section").await;
+    sqlx::query("select set_config('rushwork.project', (select id::text from projects), true)")
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    let groups: Vec<String> = sqlx::query_scalar("select section from project_settings")
+        .fetch_all(&mut *db)
+        .await
+        .unwrap();
+    assert_eq!(groups, ["website"]);
 }
 
 /// Runs the flows, then looks for every secret in everything that was stored.
@@ -1050,13 +1067,17 @@ async fn another_worker_takes_over_and_two_never_share_a_job() {
     for _ in 0..20 {
         outbox::add(&mut db, outbox::Mail::Nothing).await.unwrap();
     }
-    let takers = (0..30).map(|_| {
+    drop(db);
+    // As many as there are connections, so none of them waits for another one's.
+    let takers = (0..10).map(|_| {
         let database = test.database.clone();
         tokio::spawn(async move {
-            outbox::take(&database, outbox::Lane::Main)
-                .await
-                .unwrap()
-                .map(|job| job.id)
+            let mut jobs = Vec::new();
+            for _ in 0..3 {
+                let job = outbox::take(&database, outbox::Lane::Main, Uuid::nil(), 4).await;
+                jobs.extend(job.unwrap().map(|job| job.id));
+            }
+            jobs
         })
     });
     let mut taken = Vec::new();
@@ -1080,7 +1101,7 @@ async fn another_worker_takes_over_and_two_never_share_a_job() {
         .await
         .unwrap();
     assert!(
-        outbox::take(&test.database, outbox::Lane::Main)
+        outbox::take(&test.database, outbox::Lane::Main, Uuid::nil(), 4)
             .await
             .unwrap()
             .is_some(),
@@ -1127,4 +1148,34 @@ async fn cleaning_removes_only_what_is_old() {
     wait(5).await;
     rushwork::workers::clean(&test.database).await.unwrap();
     assert_eq!(test.count(rows).await, 0);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_job_is_finished_only_by_its_worker() {
+    use rushwork::workers::outbox;
+    let test = Test::new().await;
+    let mut db = test.database.acquire().await.unwrap();
+    outbox::add(&mut db, outbox::Mail::Nothing).await.unwrap();
+    let take = async || {
+        let job = outbox::take(&test.database, outbox::Lane::Main, Uuid::nil(), 4).await;
+        job.unwrap().expect("a job")
+    };
+    let slow = take().await;
+    test.as_owner("update outbox_jobs set leased_until = now() - interval '1 second'")
+        .await;
+    let other = take().await;
+
+    // The first worker took too long. Whatever it says now changes nothing.
+    let held = "select count(*) from outbox_jobs where done_at is null and failed_at is null and leased_until > now() and run_at <= now()";
+    outbox::try_later(&test.database, &slow).await.unwrap();
+    assert_eq!(test.count(held).await, 1);
+    outbox::give_up(&test.database, &slow).await.unwrap();
+    assert_eq!(test.count(held).await, 1);
+    outbox::finish(&test.database, &slow).await.unwrap();
+    assert_eq!(test.count(held).await, 1);
+
+    outbox::finish(&test.database, &other).await.unwrap();
+    let done = "select count(*) from outbox_jobs where done_at is not null";
+    assert_eq!(test.count(done).await, 1);
 }

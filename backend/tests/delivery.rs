@@ -81,6 +81,7 @@ impl Site {
         ] {
             site.field(&article, key, shape, localized).await;
         }
+        site.release_types().await;
         site.key = site.new_key("secret", "production", false).await;
         site
     }
@@ -96,6 +97,13 @@ impl Site {
 
     async fn get(&mut self, path: &str) -> Answer {
         self.owner.get(&format!("{}{path}", self.base)).await
+    }
+
+    async fn release_types(&mut self) {
+        let base = self.base.clone();
+        self.owner
+            .release_types(&self.test, &base, "production")
+            .await;
     }
 
     async fn add_type(&mut self, kind: &str, key: &str) -> String {
@@ -502,6 +510,7 @@ async fn others_come_as_deep_as_asked_and_circles_end() {
         .clone();
     site.post(&format!("/fields/{}/retire", text(&field)), json!({}))
         .await;
+    site.release_types().await;
     let retired = site.read(&format!("/content/article/{two}")).await;
     assert!(retired.body["content"].get("headline").is_none());
 }
@@ -760,6 +769,7 @@ async fn the_only_entry_of_a_type_needs_no_name() {
     let settings = site.add_type("single", "settings").await;
     site.field(&settings, "headline", json!({ "kind": "text" }), true)
         .await;
+    site.release_types().await;
     expect(&site.read("/single/settings").await, 404, "not_found");
     let answer = site
         .post(
@@ -771,4 +781,178 @@ async fn the_only_entry_of_a_type_needs_no_name() {
     site.publish(&entry, "en", 1).await;
     let answer = site.read("/single/settings").await;
     assert_eq!(answer.body["content"], json!({ "headline": "Welcome" }));
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn fields_never_show_a_hidden_one() {
+    let mut site = Site::new().await;
+    let far = site
+        .article(json!({ "headline": "Far", "address": "far", "price": 3 }))
+        .await;
+    site.publish(&far, "en", 1).await;
+    let near = site
+        .article(json!({ "headline": "Near", "address": "near", "price": 2, "related": [far],
+                         "sections": [{ "_type": "quote", "_key": "a1", "text": "Said", "about": far }] }))
+        .await;
+    site.publish(&near, "en", 1).await;
+    // They point to each other, so each comes up inside the other.
+    let back = json!({ "headline": "Far", "address": "far", "price": 3, "related": [near] });
+    site.save(&far, "en", 1, back).await;
+    site.publish(&far, "en", 2).await;
+
+    let answer = site.read("/content/article/near?fields=headline").await;
+    assert_eq!(answer.status, 200, "{answer:?}");
+    assert_eq!(answer.body["content"], json!({ "headline": "Near" }));
+    assert_eq!(answer.body["slug"], "near");
+    assert_eq!(answer.body["languages"], json!(["en"]));
+    let answer = site
+        .read("/content/article?fields=price,%20headline&sort=price&where.price.from=1")
+        .await;
+    let entries = answer.body["entries"].as_array().unwrap();
+    let contents: Vec<_> = entries.iter().map(|entry| &entry["content"]).collect();
+    assert_eq!(
+        contents,
+        [
+            &json!({ "headline": "Near", "price": 2 }),
+            &json!({ "headline": "Far", "price": 3 })
+        ]
+    );
+    // An empty field is missing, as always, and a component comes whole.
+    let answer = site.read("/content/article/near?fields=day,sections").await;
+    let content = answer.body["content"].as_object().unwrap();
+    assert_eq!(content.keys().collect::<Vec<_>>(), ["sections"]);
+    assert_eq!(content["sections"][0]["text"], "Said");
+    assert_eq!(content["sections"][0]["about"]["slug"], "far");
+
+    // Others come whole, also when the entry itself comes up again below them.
+    let answer = site
+        .read("/content/article/near?fields=related&include=2")
+        .await;
+    let content = &answer.body["content"];
+    assert!(content.get("headline").is_none());
+    assert_eq!(content["related"][0]["content"]["headline"], "Far");
+    let again = &content["related"][0]["content"]["related"][0]["content"];
+    assert_eq!(
+        (&again["headline"], &again["price"]),
+        (&json!("Near"), &json!(2))
+    );
+    assert_eq!(again["sections"][0]["about"]["slug"], "far");
+
+    // One that production does not know yet, one of a component, a retired one, and nothing at all.
+    let types = site.get("/types").await;
+    let types = types.body["types"].as_array().unwrap().clone();
+    let article = types.iter().find(|of| of["key"] == "article").unwrap();
+    let id = text(&article["id"]);
+    site.field(&id, "margin", json!({ "kind": "number" }), false)
+        .await;
+    let price = article["fields"].as_array().unwrap();
+    let price = price.iter().find(|field| field["key"] == "price").unwrap();
+    let path = format!("/fields/{}/retire", text(&price["id"]));
+    assert_eq!(site.post(&path, json!({})).await.status, 200);
+    let refused = async |site: &mut Site, key: &str, fields: &str| {
+        for path in ["/content/article", "/content/article/near"] {
+            let path = format!("{path}?fields={fields}");
+            let answer = site.ask(key, &path, &[]).await;
+            expect(&answer, 422, "invalid_fields");
+            let problem = &answer.body["error"]["fields"];
+            assert_eq!(problem, &json!({ "fields": "unknown_field" }));
+            assert!(!answer.text.contains("margin"), "{answer:?}");
+        }
+    };
+    let live = site.key.clone();
+    let development = site.new_key("secret", "development", false).await;
+    for fields in ["margin", "headline,margin", "text", "", "headline,", "id"] {
+        refused(&mut site, &live, fields).await;
+    }
+    // Retired is only in development so far.
+    let answer = site.read("/content/article/near?fields=price").await;
+    assert_eq!(answer.body["content"], json!({ "price": 2 }));
+    refused(&mut site, &development, "price").await;
+    let path = "/content/article/near?fields=margin";
+    let answer = site.ask(&development, path, &[]).await;
+    assert_eq!(answer.body["content"], json!({}), "{answer:?}");
+    // The list of an environment says the same as its answers.
+    let known = async |site: &mut Site, query: &str| {
+        let answer = site.get(&format!("/types{query}")).await;
+        let types = answer.body["types"].as_array().unwrap().clone();
+        let article = types.into_iter().find(|of| of["key"] == "article").unwrap();
+        let of = |key: &str| {
+            let mut fields = article["fields"].as_array().unwrap().iter();
+            let field = fields.find(|field| field["key"] == key)?;
+            Some(field["retired_at"].is_null())
+        };
+        (of("price"), of("margin"))
+    };
+    let production = "?environment=production";
+    assert_eq!(known(&mut site, production).await, (Some(true), None));
+    for newest in ["", "?environment=development"] {
+        assert_eq!(known(&mut site, newest).await, (Some(false), Some(true)));
+    }
+    site.release_types().await;
+    refused(&mut site, &live, "price").await;
+    assert_eq!(known(&mut site, production).await.1, Some(true));
+    let twice = site
+        .read("/content/article?fields=headline&fields=address")
+        .await;
+    expect(&twice, 422, "invalid_fields");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_pass_of_the_explorer_reads_no_draft() {
+    let mut site = Site::new().await;
+    let entry = site
+        .article(json!({ "headline": "Shown", "address": "shown" }))
+        .await;
+    site.publish(&entry, "en", 1).await;
+    let changed = json!({ "headline": "Secret plan", "address": "shown" });
+    site.save(&entry, "en", 1, changed).await;
+    let draft = site
+        .article(json!({ "headline": "Secret draft", "address": "draft" }))
+        .await;
+    let tried = site
+        .article(json!({ "headline": "Tried out", "address": "tried" }))
+        .await;
+    let answer = site.publish_to("development", &tried, "en", 1).await;
+    assert_eq!(answer.status, 200, "{answer:?}");
+
+    let pass = async |site: &mut Site, environment: &str| {
+        let body = json!({ "environment": environment });
+        let answer = site.post("/explorer/pass", body).await;
+        assert_eq!(answer.status, 201, "{answer:?}");
+        let ends_at = text(&answer.body["ends_at"]);
+        let format = &time::format_description::well_known::Rfc3339;
+        let left = time::OffsetDateTime::parse(&ends_at, format).unwrap()
+            - time::OffsetDateTime::now_utc();
+        assert!((590..=600).contains(&left.whole_seconds()), "{left}");
+        text(&answer.body["pass"])
+    };
+    let live = pass(&mut site, "production").await;
+    let development = pass(&mut site, "development").await;
+    assert_eq!(site.headlines(&live, "").await, ["Shown"]);
+    let both = site.headlines(&development, "sort=headline").await;
+    assert_eq!(both, ["Shown", "Tried out"]);
+    for (pass, name) in [
+        (&live, "draft"),
+        (&live, "tried"),
+        (&live, draft.as_str()),
+        (&live, tried.as_str()),
+        (&development, "draft"),
+        (&development, draft.as_str()),
+    ] {
+        let path = format!("/content/article/{name}");
+        expect(&site.ask(pass, &path, &[]).await, 404, "not_found");
+    }
+    let one = site.ask(&live, "/content/article/shown", &[]).await;
+    assert_eq!(one.body["content"]["headline"], "Shown");
+    assert!(!one.text.contains("Secret"));
+    let archived = site.post("/environments", json!({})).await;
+    let all = archived.body["environments"].as_array().unwrap();
+    let staging = all.iter().find(|one| one["kind"] == "staging").unwrap();
+    let path = format!("/environments/{}/archive", text(&staging["id"]));
+    assert!(site.post(&path, json!({})).await.status.is_success());
+    let body = json!({ "environment": "staging" });
+    let answer = site.post("/explorer/pass", body).await;
+    expect(&answer, 409, "environment_archived");
 }

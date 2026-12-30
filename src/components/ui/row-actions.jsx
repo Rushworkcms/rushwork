@@ -9,16 +9,28 @@ export const RowAction = (props) => (
   </span>
 );
 
-export const RowLink = ({ href, label, children }) => (
-  <RowAction asChild>
+export const RowLink = ({ href, label, className, children }) => (
+  <RowAction asChild className={className}>
     <Link href={href} aria-label={label}>
       {children}
     </Link>
   </RowAction>
 );
 
+/** Opens the details of a row. While they stand beside the list, it closes them. */
+export const RowOpen = ({ list, id, name, open }) => (
+  <RowLink
+    href={open ? list : `${list}/${id}`}
+    label={`${open ? "Close" : "Open"} ${name}`}
+    // The open row has the color that a button normally has.
+    className={open ? "bg-selected" : undefined}
+  >
+    {open ? "Close" : "Open"}
+  </RowLink>
+);
+
 /** The name of a row, which also leads to its page. */
-export function RowName({ href, initial, name, under, mono, children }) {
+export function RowName({ href, open, initial, name, under, mono, children }) {
   const text = "block font-medium wrap-anywhere";
   return (
     <div className="flex items-center gap-3">
@@ -32,7 +44,11 @@ export function RowName({ href, initial, name, under, mono, children }) {
       )}
       <div className="min-w-0">
         {href ? (
-          <Link href={href} className={`${text} rounded-md hover:underline hover:underline-offset-[3px]`}>
+          <Link
+            href={href}
+            aria-current={open ? "page" : undefined}
+            className={`${text} rounded-md hover:underline hover:underline-offset-[3px]`}
+          >
             {name}
           </Link>
         ) : (

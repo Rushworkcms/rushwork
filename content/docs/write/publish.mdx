@@ -13,7 +13,15 @@ Saving never changes your website. Publishing copies the version you saved to it
 
 To choose a time, read [Publish later](/docs/write/plan). If the type needs a [review](/docs/write/review), someone else has to approve the version before it can go to production.
 
-You need a role that includes "Publish and unpublish content". Without it you can still save drafts.
+You need a role that includes "Publish and unpublish content", and for production also "Do the same in production". Without them you can still save drafts.
+
+## If the type is not released yet
+
+Production and staging know the content types of their last [release](/docs/build/releases). If the type of an entry is missing there, publishing stops and leads you to the release. If only a field is missing, the entry goes online without it, and the Studio names the field.
+
+## Many entries at once
+
+A [release](/docs/build/releases) moves up to 1,000 entries to production together, such as everything for a campaign. Either all of them go online, or none.
 
 ## What the states mean
 
@@ -23,7 +31,7 @@ You need a role that includes "Publish and unpublish content". Without it you ca
 | Live, with changes | An older version. Someone saved a newer one after publishing it |
 | Live               | The newest version                                              |
 
-The list under **Content** can show one state only. The entry itself says under **On websites** which version each environment shows, since when, and who published it.
+The states compare with production, or with the [environment](/docs/build/environments#choose-what-the-lists-show) that you choose in the header. The list under **Content** can show one state only. The entry itself says under **On websites** which version each environment shows, since when, and who published it.
 
 ## Languages
 

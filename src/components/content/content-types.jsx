@@ -35,7 +35,7 @@ export function ContentTypes({ project, base, types }) {
       <News news={news} />
       <PageHeader
         title="Content types"
-        description="A type says which fields its entries have. Components are parts that types share."
+        description="A type says which fields its entries have. Components are parts that types share. Changes reach staging and production only with a release."
       >
         {types.length > 0 && create}
       </PageHeader>
@@ -66,7 +66,7 @@ export function ContentTypes({ project, base, types }) {
             })}
           />
         ) : (
-          <div className="flex max-w-[664px] flex-col items-start gap-5 px-4 py-6 md:px-8">
+          <div className="flex max-w-edge-600 flex-col items-start gap-5 px-edge py-6">
             <p className="text-muted">
               No type yet. Start with what your website shows most, such as an article, and give it a title, an address
               and a text.
@@ -143,7 +143,7 @@ export function NewType({ base }) {
           </div>
         </SettingsGroup>
         <Section>
-          <div className="flex flex-wrap gap-3 px-4 py-5 md:px-8 md:py-6">
+          <div className="flex flex-wrap gap-3 px-edge py-5 md:py-6">
             <SubmitButton working="Creating...">Create type</SubmitButton>
             <Button onClick={() => router.push(`${base}/types`)}>Cancel</Button>
           </div>

@@ -5,6 +5,10 @@ mod common;
 
 use std::io::Cursor;
 
+use axum::{
+    body::Body,
+    http::{Request, header},
+};
 use common::{Answer, Browser, Shelf, Test};
 use serde_json::{Value, json};
 
@@ -92,6 +96,15 @@ impl Site {
         assert!(answer.body["url"].is_null());
         self.test.send_mail().await;
         self.get(&format!("/media/{id}")).await.body
+    }
+
+    /// What a website gets at `/delivery/v1/site`.
+    async fn site_of(&mut self, key: &str, tag: &str) -> Answer {
+        let request = Request::get("/delivery/v1/site")
+            .header(header::HOST, "cms.example.com")
+            .header(header::AUTHORIZATION, format!("Bearer {key}"))
+            .header(header::IF_NONE_MATCH, tag);
+        self.owner.send(request.body(Body::empty()).unwrap()).await
     }
 
     async fn names(&mut self, query: &str) -> Vec<String> {
@@ -288,6 +301,78 @@ async fn a_file_in_use_stays() {
 
 #[tokio::test]
 #[ignore = "needs PostgreSQL"]
+async fn a_share_picture_stays_and_reaches_websites() {
+    let mut site = Site::new().await;
+    let picture = site.upload("a.jpg", &photo(20, 10)).await;
+    let paper = site.upload("b.pdf", b"%PDF-1.7 b").await;
+    let path = format!("/media/{}", picture["id"].as_str().unwrap());
+    let words = json!({ "name": "a.jpg", "descriptions": { "en": "A harbour" } });
+    assert_eq!(site.write("PATCH", &path, words).await.status, 200);
+    let settings = |picture: &Value, at: &Value| {
+        json!({ "website": { "changed_at": at, "value": {
+            "name": "Shop", "title_pattern": "{title} | Shop", "descriptions": { "en": "News." },
+            "share_picture": picture, "search_engines": true,
+        } } })
+    };
+    let nothing = Value::Null;
+    let wrong = settings(&paper["id"], &nothing);
+    let answer = site.write("PATCH", "/settings", wrong).await;
+    assert_eq!(
+        answer.body["error"]["fields"]["share_picture"],
+        "not_a_picture"
+    );
+    let right = settings(&picture["id"], &nothing);
+    let saved = site.write("PATCH", "/settings", right).await;
+    assert_eq!(saved.status, 200, "{saved:?}");
+    let refused = site.write("DELETE", &path, json!({})).await;
+    expect(&refused, 409, "is_share_picture");
+
+    // The same answer with every key, but only production may be listed.
+    let mut keys = Vec::new();
+    for (environment, listed) in [("production", true), ("development", false)] {
+        let body = json!({ "name": "Website", "kind": "secret", "environment": environment, "drafts": false, "lifetime": "180_days" });
+        let key = site.post("/keys", body).await.body["key"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let answer = site.site_of(&key, "").await;
+        assert_eq!(
+            answer.body,
+            json!({
+                "name": "Shop", "title_pattern": "{title} | Shop", "descriptions": { "en": "News." }, "search_engines": listed,
+                "share_picture": { "url": picture["url"], "width": 20, "height": 10, "sizes": [], "descriptions": { "en": "A harbour" } },
+            })
+        );
+        let tag = answer.headers["etag"].to_str().unwrap().to_owned();
+        assert_eq!(site.site_of(&key, &tag).await.status, 304);
+        keys.push(key);
+    }
+    expect(&site.site_of("rw_nothing", "").await, 401, "key_invalid");
+
+    // Somebody chooses the picture while somebody else deletes it. One of them wins, and the other hears it.
+    let empty = settings(&nothing, &saved.body["website"]["changed_at"]);
+    let emptied = site.write("PATCH", "/settings", empty).await;
+    let at = &emptied.body["website"]["changed_at"];
+    let (mut one, mut two) = (site.owner.clone(), site.owner.clone());
+    let (place, file) = (
+        format!("{}/settings", site.base),
+        format!("{}{path}", site.base),
+    );
+    let (chosen, deleted) = tokio::join!(
+        one.write("PATCH", &place, settings(&picture["id"], at)),
+        two.write("DELETE", &file, json!({})),
+    );
+    let both = (chosen.status.as_u16(), deleted.status.as_u16());
+    assert!([(200, 409), (422, 204)].contains(&both), "{both:?}");
+    let answer = site.site_of(&keys[0], "").await;
+    assert_eq!(
+        answer.body["share_picture"].is_null(),
+        deleted.status == 204
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
 async fn names_and_descriptions_change_and_the_address_stays() {
     let mut site = Site::new().await;
     let file = site.upload("a.jpg", &photo(20, 20)).await;
@@ -361,4 +446,159 @@ async fn without_a_storage_nothing_can_be_uploaded() {
         .post(&path, json!({ "name": "a.jpg", "bytes": 5 }))
         .await;
     expect(&answer, 409, "no_storage");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_slow_file_holds_up_no_email() {
+    // A storage that takes every connection and never answers.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            open.push(stream);
+        }
+    });
+    let test = Test::with(&[
+        ("STORAGE_URL", &url),
+        ("STORAGE_KEY_ID", "marked-id"),
+        ("STORAGE_SECRET_KEY", "marked-storage-secret"),
+        ("MEDIA_URL", "https://media.example.com/files"),
+    ])
+    .await;
+    let mut owner = test.set_up().await;
+    owner.add_phone().await;
+    test.member("member@example.com").await;
+    test.send_mail().await;
+    let project = owner.project("Example site").await;
+    let path = format!("/projects/{project}/media");
+    let started = owner
+        .post(&path, json!({ "name": "a.jpg", "bytes": 100 }))
+        .await;
+    assert_eq!(started.status, 201, "{started:?}");
+    let id = started.body["id"].as_str().unwrap();
+    let sent = owner
+        .post(&format!("{path}/{id}/uploaded"), json!({}))
+        .await;
+    assert_eq!(sent.status, 200, "{sent:?}");
+
+    let before = test.letters().len();
+    let forgot = json!({ "email": "member@example.com" });
+    let asked = test.browser().post("/auth/password/forgot", forgot).await;
+    assert_eq!(asked.status, 202, "{asked:?}");
+    let letter = async {
+        while test.letters().len() == before {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+    tokio::select! {
+        () = test.worker.run(std::future::pending()) => unreachable!("nothing stops it"),
+        arrived = tokio::time::timeout(std::time::Duration::from_secs(10), letter) => {
+            arrived.expect("the letter waits for the file");
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_file_is_found_only_where_something_shows_it() {
+    let mut site = Site::new().await;
+    let of = json!({ "kind": "collection", "key": "article", "name": "Article" });
+    let of = site.post("/types", of).await.body["id"].clone();
+    let of = of.as_str().unwrap();
+    let field = json!({ "key": "picture", "name": "Picture", "shape": { "kind": "media", "kinds": ["image"] }, "localized": false, "required": false });
+    let answer = site.post(&format!("/types/{of}/fields"), field).await;
+    assert_eq!(answer.status, 201, "{answer:?}");
+    let base = site.base.clone();
+    site.owner
+        .release_types(&site.test, &base, "production")
+        .await;
+
+    let shown = site.upload("a.jpg", &photo(900, 600)).await;
+    let drafted = site.upload("b.jpg", &photo(20, 10)).await;
+    let unused = site.upload("c.jpg", &photo(20, 10)).await;
+    let id = |file: &Value| file["id"].as_str().unwrap().to_owned();
+    let words = json!({ "name": "Harbour", "descriptions": { "en": "Boats" } });
+    let path = format!("/media/{}", id(&shown));
+    assert_eq!(site.write("PATCH", &path, words).await.status, 200);
+
+    let mut entries = Vec::new();
+    for file in [&shown, &drafted] {
+        let body = json!({ "type": "article", "document": { "picture": file["id"] } });
+        let made = site.post("/entries", body).await;
+        assert_eq!(made.status, 201, "{made:?}");
+        entries.push(id(&made.body));
+    }
+    let place = json!({ "environment": "development", "language": "en", "number": 1 });
+    let publish = format!("/entries/{}/publish", entries[0]);
+    assert_eq!(site.post(&publish, place).await.status, 200);
+
+    let mut keys = Vec::new();
+    for (environment, drafts) in [
+        ("production", false),
+        ("development", false),
+        ("production", true),
+    ] {
+        let body = json!({ "name": "Website", "kind": "secret", "environment": environment, "drafts": drafts, "lifetime": "180_days" });
+        let made = site.post("/keys", body).await;
+        keys.push(made.body["key"].as_str().unwrap().to_owned());
+    }
+    let read = async |site: &mut Site, key: &str, path: &str| {
+        let request = Request::get(format!("/delivery/v1/media/{path}"))
+            .header(header::HOST, "cms.example.com")
+            .header(header::AUTHORIZATION, format!("Bearer {key}"));
+        site.owner.send(request.body(Body::empty()).unwrap()).await
+    };
+    // Published in development, so production does not know it yet.
+    let answer = read(&mut site, &keys[0], &id(&shown)).await;
+    expect(&answer, 404, "not_found");
+    let answer = read(&mut site, &keys[1], &id(&shown)).await;
+    assert_eq!(answer.status, 200, "{answer:?}");
+    assert_eq!(
+        answer.body,
+        json!({ "id": shown["id"], "kind": "image", "name": "Harbour", "content_type": "image/jpeg", "bytes": shown["bytes"],
+                "url": shown["url"], "width": 900, "height": 600, "sizes": shown["sizes"], "description": "Boats" })
+    );
+    // Only a key for drafts knows files of drafts, and nobody one that nothing shows.
+    for (key, file, status) in [
+        (&keys[0], &drafted, 404),
+        (&keys[1], &drafted, 404),
+        (&keys[2], &drafted, 200),
+        (&keys[1], &unused, 404),
+        (&keys[2], &unused, 404),
+    ] {
+        let answer = read(&mut site, key, &id(file)).await;
+        assert_eq!(answer.status.as_u16(), status, "{answer:?}");
+    }
+    let place = json!({ "environment": "production", "language": "en", "number": 1 });
+    assert_eq!(site.post(&publish, place).await.status, 200);
+    assert_eq!(read(&mut site, &keys[0], &id(&shown)).await.status, 200);
+    for environment in ["production", "development"] {
+        let place = json!({ "environment": environment, "language": "en" });
+        let path = format!("/entries/{}/unpublish", entries[0]);
+        assert_eq!(site.post(&path, place).await.status, 200);
+    }
+    for key in &keys[..2] {
+        let answer = read(&mut site, key, &id(&shown)).await;
+        expect(&answer, 404, "not_found");
+    }
+
+    for wrong in ["x", "..", "00000000-0000-0000-0000-000000000000"] {
+        let answer = read(&mut site, &keys[1], wrong).await;
+        expect(&answer, 404, "not_found");
+    }
+    for query in ["language=de", "fields=name", "x=1"] {
+        let path = format!("{}?{query}", id(&shown));
+        let answer = read(&mut site, &keys[1], &path).await;
+        expect(&answer, 422, "invalid_fields");
+    }
+    // A key of another project looks in its own.
+    let other = site.owner.project("Other").await;
+    let body = json!({ "name": "Website", "kind": "secret", "environment": "production", "drafts": true, "lifetime": "180_days" });
+    let path = format!("/projects/{other}/keys");
+    let made = site.owner.post(&path, body).await;
+    let key = made.body["key"].as_str().unwrap().to_owned();
+    let answer = read(&mut site, &key, &id(&drafted)).await;
+    expect(&answer, 404, "not_found");
 }

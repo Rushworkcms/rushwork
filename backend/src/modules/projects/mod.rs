@@ -6,4 +6,5 @@ pub mod handlers;
 pub mod ids;
 pub mod permission;
 pub mod service;
+pub mod settings;
 pub mod store;

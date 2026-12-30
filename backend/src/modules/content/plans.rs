@@ -7,8 +7,7 @@ use utoipa::ToSchema;
 
 use super::{
     entries,
-    publishing::{self, Publication, Wanted},
-    types,
+    publishing::{self, Publication, Types, Wanted},
 };
 use crate::{
     error::Error,
@@ -18,9 +17,8 @@ use crate::{
         auth::domain::ids::UserId,
         projects::{
             self,
-            access::{ProjectDb, State, still_may},
+            access::{ProjectDb, still_may_publish, still_open},
             ids::{EntryId, EnvironmentId, PlanId, ProjectId},
-            permission::Permission,
             service::tell_whoever,
         },
         websites::{dto::EnvironmentKind, handlers::open_environment},
@@ -142,6 +140,19 @@ pub async fn main_comes_first(
         .await?)
 }
 
+/// Where a plan would change something. `None` when it is cancelled or done.
+pub async fn environment(db: &mut ProjectDb, id: PlanId) -> Result<Option<EnvironmentKind>, Error> {
+    let kind = sqlx::query_scalar(
+        "select e.kind from planned_changes c join environments e on e.project_id = c.project_id and e.id = c.environment_id
+         where c.project_id = $1 and c.id = $2",
+    );
+    Ok(kind
+        .bind(db.project)
+        .bind(id)
+        .fetch_optional(&mut **db)
+        .await?)
+}
+
 /// Returns the entry it was about.
 pub async fn cancel(db: &mut ProjectDb, id: PlanId) -> Result<Option<EntryId>, Error> {
     let entry = sqlx::query_scalar(
@@ -195,11 +206,12 @@ pub async fn run(database: &PgPool, project: ProjectId, id: PlanId) -> Result<()
         return Ok(());
     };
     // Held in the order of every other change. Then it is read again, because it can be cancelled while this waited.
+    let held = projects::store::hold(&mut db).await?;
     entries::hold(&mut db, plan.entry_id).await?;
     if due(&mut db, id).await?.is_none() {
         return Ok(());
     }
-    match perform(&mut db, &plan).await {
+    match perform(&mut db, held, &plan).await {
         Ok(()) => {
             cancel(&mut db, id).await?;
             db.commit().await
@@ -215,23 +227,20 @@ pub async fn run(database: &PgPool, project: ProjectId, id: PlanId) -> Result<()
     }
 }
 
-async fn perform(db: &mut ProjectDb, plan: &Due) -> Result<(), Error> {
-    let project = projects::store::read(db).await?.ok_or(Error::NotFound)?;
-    match project.state() {
-        State::Active => {}
-        State::Archived => return Err(Error::ProjectArchived),
-        State::Suspended => return Err(Error::ProjectSuspended),
-    }
-    if !still_may(db, plan.planned_by, Permission::ContentPublish).await? {
+async fn perform(
+    db: &mut ProjectDb,
+    project: Option<projects::store::Project>,
+    plan: &Due,
+) -> Result<(), Error> {
+    still_open(project)?;
+    if !still_may_publish(db, plan.planned_by, plan.kind).await? {
         return Err(Error::PermissionDenied);
     }
     let environment = open_environment(db, plan.kind).await?;
     let head = entries::hold(db, plan.entry_id)
         .await?
         .ok_or(Error::NotFound)?;
-    let schema = types::schema(db).await?;
-    let of = schema.0.values().find(|of| of.id == head.type_id);
-    let of = of.ok_or(Error::Internal)?;
+    let types = Types::of(db, environment, plan.kind).await?;
     let client = Client::at_its_time();
     let (action, changed) = match plan.action {
         PlannedAction::Publish => {
@@ -243,10 +252,11 @@ async fn perform(db: &mut ProjectDb, plan: &Due) -> Result<(), Error> {
                 wanted: Wanted::Exactly(plan.number.ok_or(Error::Internal)?),
                 user: plan.planned_by,
             };
-            publishing::publish(db, of, &schema, new).await?;
+            publishing::publish(db, head.type_id, &types, new).await?;
             (Action::EntryPublished, true)
         }
         PlannedAction::Unpublish => {
+            let of = types.newest.by_id(head.type_id).ok_or(Error::Internal)?;
             let place = (environment, plan.kind);
             let gone = publishing::unpublish(db, of, place, plan.entry_id, &plan.language).await?;
             (Action::EntryUnpublished, gone)
@@ -271,7 +281,7 @@ async fn fail(db: &mut ProjectDb, id: PlanId, plan: &Due, code: &str) -> Result<
     let client = Client::at_its_time();
     audit::record_in(db, &client, Action::PlanFailed, None, target).await?;
     // A closed project sends no letters about its content.
-    if projects::store::read(db).await?.is_none() {
+    if !projects::store::sends_letters(db).await? {
         return Ok(());
     }
     tell_whoever(db, Some(plan.planned_by), ProjectNews::PlanFailed).await

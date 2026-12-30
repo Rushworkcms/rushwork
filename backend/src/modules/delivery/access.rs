@@ -6,9 +6,11 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
+use ipnet::IpNet;
 use sqlx::PgPool;
 use time::OffsetDateTime;
 
+use super::explorer::Pass;
 use crate::{
     App,
     error::Error,
@@ -17,18 +19,21 @@ use crate::{
         limiter::{HOUR, MINUTE},
     },
     modules::{
-        api_keys::{dto::Kind, secret::Key},
+        api_keys::{dto::Kind, networks, secret::Key},
         audit::{self, Action},
+        auth::handlers::Current,
         content::preview::Token,
         projects::{
-            access::ProjectDb,
+            access::{Member, ProjectDb, State},
             ids::{EntryId, EnvironmentId, KeyId, ProjectId},
+            permission::Permission,
         },
+        usage,
         websites::{self, dto::EnvironmentKind},
     },
 };
 
-/// A key or a preview token that works, and what it may read.
+/// A key, a preview token or a pass of the explorer that works, and what it may read.
 pub struct KeyAccess {
     app: App,
     pub kind: Kind,
@@ -60,6 +65,8 @@ struct Row {
     environment_id: EnvironmentId,
     key_hash: Vec<u8>,
     drafts: bool,
+    per_minute: i32,
+    networks: Vec<IpNet>,
     ends_at: Option<OffsetDateTime>,
     revoked_at: Option<OffsetDateTime>,
     last_used_at: Option<OffsetDateTime>,
@@ -75,7 +82,7 @@ async fn find(database: &PgPool, key: &Key) -> Result<Option<Row>, Error> {
         .execute(&mut *db)
         .await?;
     let row = sqlx::query_as(
-        "select k.id, k.project_id, k.environment_id, k.key_hash, k.drafts, k.ends_at, k.revoked_at, k.last_used_at, p.name as project_name,
+        "select k.id, k.project_id, k.environment_id, k.key_hash, k.drafts, k.per_minute, k.networks, k.ends_at, k.revoked_at, k.last_used_at, p.name as project_name,
                 p.archived_at is null and p.suspended_at is null and p.deleted_at is null as project_open
          from api_keys k join projects p on p.id = k.project_id where k.finder = $1 and k.kind = $2",
     );
@@ -89,6 +96,7 @@ async fn find(database: &PgPool, key: &Key) -> Result<Option<Row>, Error> {
 enum Sent {
     Key(Key),
     Preview(Token),
+    Pass(Pass),
 }
 
 /// A key in the address is never read, because addresses end up in logs.
@@ -106,12 +114,35 @@ fn sent(app: &App, headers: &HeaderMap) -> Option<Sent> {
     if Token::is_one(text) {
         return Token::parse(&app.settings.signing_key, text).map(Sent::Preview);
     }
+    if Pass::is_one(text) {
+        return Pass::parse(&app.settings.signing_key, text).map(Sent::Pass);
+    }
     Key::parse(text).map(Sent::Key)
 }
 
 async fn refuse<T>(app: &App, client: &Client) -> Result<T, Error> {
     app.limit_network("wrong-key", client, 60, MINUTE).await?;
     Err(Error::KeyInvalid)
+}
+
+/// Tells the project what happened to its key. Once an hour is enough to see it.
+async fn tell(
+    app: &App,
+    client: &Client,
+    row: &Row,
+    name: &'static str,
+    action: Action,
+) -> Result<(), Error> {
+    if app
+        .within(name, &row.id.0.to_string(), 1, HOUR)
+        .await
+        .is_ok()
+    {
+        let mut db = ProjectDb::open(&app.database, row.project_id).await?;
+        audit::record_in(&mut db, client, action, None, ("key", row.id.0)).await?;
+        db.commit().await?;
+    }
+    Ok(())
 }
 
 impl FromRequestParts<App> for KeyAccess {
@@ -122,6 +153,7 @@ impl FromRequestParts<App> for KeyAccess {
         let key = match sent(app, &parts.headers) {
             None => return refuse(app, &client).await,
             Some(Sent::Preview(token)) => return preview(parts, app, &client, token).await,
+            Some(Sent::Pass(pass)) => return explorer(parts, app, client, pass).await,
             Some(Sent::Key(key)) => key,
         };
         let Some(row) = find(&app.delivery, &key).await? else {
@@ -131,21 +163,22 @@ impl FromRequestParts<App> for KeyAccess {
             return refuse(app, &client).await;
         }
         if row.revoked_at.is_some() {
-            // The whole key is right, so somebody still has it. Once an hour is enough to see that.
-            let who = row.id.0.to_string();
-            if app.within("revoked-key", &who, 1, HOUR).await.is_ok() {
-                let mut db = ProjectDb::open(&app.database, row.project_id).await?;
-                let target = ("key", row.id.0);
-                audit::record_in(&mut db, &client, Action::KeyRevokedUsed, None, target).await?;
-                db.commit().await?;
-            }
+            // The whole key is right, so somebody still has it.
+            tell(app, &client, &row, "revoked-key", Action::KeyRevokedUsed).await?;
             return refuse(app, &client).await;
         }
         let now = OffsetDateTime::now_utc();
         if !row.project_open || row.ends_at.is_some_and(|ends_at| ends_at <= now) {
             return refuse(app, &client).await;
         }
-        app.limit("key-use", &row.id.0.to_string(), 600, MINUTE)
+        // Before the limit, so a thief far away cannot use up the requests of the real owner.
+        if !networks::allow(&row.networks, client.address) {
+            tell(app, &client, &row, "key-address", Action::KeyAddressRefused).await?;
+            app.limit_network("wrong-key", &client, 60, MINUTE).await?;
+            return Err(Error::AddressNotAllowed);
+        }
+        let most = u32::try_from(row.per_minute).map_err(|_| Error::Internal)?;
+        app.limit("key-use", &row.id.0.to_string(), most, MINUTE)
             .await?;
 
         let mut db = ProjectDb::open(&app.delivery, row.project_id).await?;
@@ -172,7 +205,7 @@ impl FromRequestParts<App> for KeyAccess {
             .execute(&mut *db)
             .await?;
         }
-        db.commit().await?;
+        count(app, db).await?;
         Ok(Self {
             app: app.clone(),
             kind: key.kind,
@@ -184,6 +217,14 @@ impl FromRequestParts<App> for KeyAccess {
             environment_kind,
         })
     }
+}
+
+/// The last step of every door. All keys of a project, its previews and its explorer count together,
+/// so that one project cannot slow down the others.
+async fn count(app: &App, mut db: ProjectDb) -> Result<(), Error> {
+    let (project, own) = (db.project, usage::store::per_minute(&mut db).await?);
+    db.commit().await?;
+    app.count_request(project, own).await
 }
 
 /// `None` for an archived one.
@@ -250,6 +291,7 @@ async fn preview(
         environment_kind,
     )
     .await?;
+    count(app, db).await?;
     Ok(KeyAccess {
         app: app.clone(),
         kind: Kind::Public,
@@ -258,6 +300,50 @@ async fn preview(
         project: token.project,
         project_name,
         environment: token.environment,
+        environment_kind,
+    })
+}
+
+/// Only for a page of the Studio itself, and only as long as its person is signed in and may read here.
+async fn explorer(
+    parts: &Parts,
+    app: &App,
+    client: Client,
+    pass: Pass,
+) -> Result<KeyAccess, Error> {
+    let header = |name: &str| parts.headers.get(name).map(HeaderValue::as_bytes);
+    let own = app.settings.public_url.origin().ascii_serialization();
+    // Browsers leave the origin out when a page reads from its own website, and say so in the second one.
+    if header("origin").is_some_and(|origin| origin != own.as_bytes())
+        || header("sec-fetch-site").is_some_and(|site| site != b"same-origin")
+    {
+        return Err(Error::OriginNotAllowed);
+    }
+    app.limit("explorer-use", &pass.session.0.to_string(), 60, MINUTE)
+        .await?;
+    let Some(person) = Current::again(app, pass.session).await? else {
+        return refuse(app, &client).await;
+    };
+    let member = Member::again(app, client.clone(), person, pass.project).await;
+    let member = match member.and_then(Member::enter) {
+        Ok(member) if member.has(Permission::ContentRead) => member,
+        Err(error @ (Error::Internal | Error::Unavailable)) => return Err(error),
+        _ => return refuse(app, &client).await,
+    };
+    let mut db = ProjectDb::open(&app.delivery, pass.project).await?;
+    let environment = open_environment(&mut db, pass.environment).await?;
+    let (State::Active, Some(environment_kind)) = (member.project.state(), environment) else {
+        return refuse(app, &client).await;
+    };
+    count(app, db).await?;
+    Ok(KeyAccess {
+        app: app.clone(),
+        kind: Kind::Public,
+        drafts: false,
+        preview: None,
+        project: pass.project,
+        project_name: member.project.name.clone(),
+        environment: pass.environment,
         environment_kind,
     })
 }
@@ -286,7 +372,7 @@ pub async fn cors(request: Request, next: Next) -> Response {
         // Every refusal of an origin or of a secret key in a browser stays unreadable for the page.
         let refused = matches!(
             response.extensions().get::<Error>(),
-            Some(Error::OriginNotAllowed | Error::BrowserRefused)
+            Some(Error::OriginNotAllowed | Error::BrowserRefused | Error::AddressNotAllowed)
         );
         if let (Some(origin), false) = (origin, refused) {
             response

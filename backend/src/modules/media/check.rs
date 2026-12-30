@@ -94,6 +94,7 @@ pub async fn look(storage: &Storage, row: &Row) -> Result<Outcome, Error> {
         width: None,
         height: None,
         sizes: Vec::new(),
+        copy_bytes: 0,
     }))
 }
 
@@ -112,9 +113,10 @@ async fn picture(storage: &Storage, row: &Row, upload: Vec<u8>) -> Result<Outcom
     let whole = |number: usize| i64::try_from(number).map_err(|_| Error::Internal);
     let side = |number: u32| i32::try_from(number).map_err(|_| Error::Internal);
     let bytes = whole(picture.bytes.len())?;
-    let mut sizes = Vec::new();
+    let (mut sizes, mut copy_bytes) = (Vec::new(), 0);
     for (width, file) in picture.sizes {
         let width = side(width)?;
+        copy_bytes += whole(file.len())?;
         let to = row.file(Some(width), format.extension);
         storage.publish(&to, format.content_type, file).await?;
         sizes.push(width);
@@ -131,6 +133,7 @@ async fn picture(storage: &Storage, row: &Row, upload: Vec<u8>) -> Result<Outcom
         width: Some(side(picture.width)?),
         height: Some(side(picture.height)?),
         sizes,
+        copy_bytes,
     }))
 }
 

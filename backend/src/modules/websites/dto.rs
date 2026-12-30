@@ -1,16 +1,31 @@
 use serde::{Deserialize, Serialize};
+use sqlx::types::Json;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
-use crate::modules::projects::ids::{EnvironmentId, WebsiteId};
+use crate::modules::projects::ids::{EnvironmentId, ReleaseId, WebsiteId};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema, sqlx::Type,
+)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 pub enum EnvironmentKind {
     Production,
     Development,
     Staging,
+}
+
+/// An environment without its numbers. Every page of a project reads these.
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
+pub struct Place {
+    pub id: EnvironmentId,
+    pub kind: EnvironmentKind,
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub archived_at: Option<OffsetDateTime>,
+    /// Whether a website of this environment can show drafts in the Studio.
+    pub preview_works: bool,
 }
 
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
@@ -23,9 +38,52 @@ pub struct Environment {
     /// The website that shows drafts in the Studio.
     #[schema(example = "https://www.example.com")]
     pub preview_origin: Option<String>,
+    /// False when that website is no longer a verified one of this environment, for example because it moved.
+    pub preview_works: bool,
     pub websites: i64,
     /// Those that still work.
     pub keys: i64,
+    /// Entries that somebody published here, in any language.
+    /// Missing without `content.read`, like the next one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published: Option<i64>,
+    #[serde(
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub published_at: Option<OffsetDateTime>,
+    /// The content types that its websites get. Missing before the first release, and for development, which always uses the newest.
+    #[schema(value_type = Option<ReleasedTypes>)]
+    pub released: Option<Json<ReleasedTypes>>,
+    /// The last release that went there, whatever became of it.
+    #[schema(value_type = Option<LastRelease>)]
+    pub last_release: Option<Json<LastRelease>>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct ReleasedTypes {
+    /// How many types and components.
+    pub types: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub at: OffsetDateTime,
+    pub by: Option<String>,
+    /// Missing for the types that an environment had before there were releases.
+    pub release: Option<ReleaseId>,
+    /// The number of that release.
+    pub number: Option<i32>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LastRelease {
+    pub id: ReleaseId,
+    pub number: i32,
+    /// `waiting`, `running`, `finished` or `failed`.
+    pub state: String,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub started_at: OffsetDateTime,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -76,6 +134,10 @@ pub struct Website {
     /// How visitors see a name with letters outside a to z.
     #[sqlx(skip)]
     pub readable: Option<String>,
+    /// For the lists of the people in the project. Often empty.
+    pub name: String,
+    /// The one that the list of projects shows. At most one in a project.
+    pub main: bool,
     pub environment: EnvironmentKind,
     pub state: WebsiteState,
     #[serde(with = "time::serde::rfc3339")]
@@ -119,5 +181,19 @@ pub struct AddWebsite {
     /// Only the hostname.
     #[schema(example = "www.example.com")]
     pub host: String,
+    /// For your own lists, such as `Shop`.
+    #[serde(default)]
+    pub name: String,
     pub environment: EnvironmentKind,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeWebsite {
+    /// Empty takes the name away. What is missing here stays as it is.
+    pub name: Option<String>,
+    /// `true` takes the place of the main website before it.
+    pub main: Option<bool>,
+    /// The environment that its pages read from now on. The DNS proof stays valid.
+    pub environment: Option<EnvironmentKind>,
 }

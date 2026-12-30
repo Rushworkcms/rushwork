@@ -125,7 +125,11 @@ impl Site {
             let path = format!("/types/{}/fields", site.article);
             assert_eq!(site.post(&path, body).await.status, 201);
         }
-        site.test.send_mail().await;
+        for environment in ["production", "staging"] {
+            site.owner
+                .release_types(&site.test, &site.base, environment)
+                .await;
+        }
         site
     }
 
@@ -723,6 +727,10 @@ async fn an_app_does_what_it_may_and_nothing_else() {
     let (app, token) = site
         .app(&["content.read", "content.create", "content.publish"])
         .await;
+    let everywhere = json!({ "name": "Translator", "permissions": ["content.read", "content.create", "content.publish"], "environments": ["production", "development"] });
+    let path = format!("/apps/{app}");
+    let answer = site.write("PATCH", &path, everywhere).await;
+    assert_eq!(answer.status, 200, "{answer:?}");
     let browser = site.test.browser();
     let read = call(
         &browser,
@@ -768,6 +776,11 @@ async fn an_app_does_what_it_may_and_nothing_else() {
         .await;
         expect(&answer, 403, "permission_denied");
     }
+    // A pass belongs to somebody who is signed in, whatever the app may read.
+    let path = format!("{base}/explorer/pass");
+    let body = json!({ "environment": "production" });
+    let answer = call(&browser, &token, "POST", &path, body).await;
+    expect(&answer, 403, "permission_denied");
     // Everything about accounts needs a person.
     for path in [
         "/auth/session",
@@ -918,4 +931,408 @@ async fn an_app_never_gets_more_than_its_maker() {
         .await;
     let body = json!({ "name": "App", "permissions": ["content.read"] });
     expect(&site.post("/apps", body).await, 403, "step_up_required");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_suspended_account_publishes_nothing_later() {
+    let mut site = Site::new().await;
+    let entry = site.article("First").await;
+    let mut editor = site.join("editor@example.com", "Editor").await;
+    let path = format!("{}/entries/{entry}/plans", site.base);
+    let plan = json!({ "action": "publish", "environment": "production", "language": "en", "number": 1, "at": in_minutes(5) });
+    assert_eq!(editor.post(&path, plan).await.status, 201);
+    site.test
+        .as_owner("update users set status = 'suspended' where email = 'editor@example.com'")
+        .await;
+    site.time_passes().await;
+    let plans = site.get("/plans").await;
+    assert_eq!(
+        plans.body["plans"][0]["failed"], "permission_denied",
+        "{plans:?}"
+    );
+    let entry = site.get(&format!("/entries/{entry}")).await;
+    assert_eq!(entry.body["live"], json!([]));
+
+    // An owner may do everything, but not from a closed account either.
+    let entry = site.article("Second").await;
+    let plan = site.plan(&entry, "publish", Some(1), &in_minutes(5)).await;
+    assert_eq!(plan.status, 201, "{plan:?}");
+    let change = "update users set status = 'suspended' where email = 'owner@example.com'";
+    site.test.as_owner(change).await;
+    site.time_passes().await;
+    let live = "select count(*) from published_documents";
+    assert_eq!(site.test.really(live).await, 0);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_plan_waits_for_a_project_that_is_being_archived() {
+    let mut site = Site::new().await;
+    let entry = site.article("First").await;
+    let plan = site.plan(&entry, "publish", Some(1), &in_minutes(5)).await;
+    assert_eq!(plan.status, 201, "{plan:?}");
+    let mut archive = site.test.database.begin().await.unwrap();
+    sqlx::query("update projects set archived_at = now(), archived_by = gen_random_uuid()")
+        .execute(&mut *archive)
+        .await
+        .unwrap();
+    let worker = async {
+        site.time_passes().await;
+    };
+    let ((), blocked) = tokio::join!(worker, async {
+        let blocked = site.test.until_blocked().await;
+        archive.commit().await.unwrap();
+        blocked
+    });
+    assert!(blocked);
+    let plans = site.get("/plans").await;
+    assert_eq!(
+        plans.body["plans"][0]["failed"], "project_archived",
+        "{plans:?}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn parallel_requests_stay_within_the_limits() {
+    let site = Site::new().await;
+    // One place is left in each list.
+    for sql in [
+        "insert into webhooks (project_id, id, environment_id, name, url, events, salt)
+         select project_id, gen_random_uuid(), id, 'Website', 'https://www.example.com/', '{entry.published}', sha256('a')
+         from environments, generate_series(1, 19) where kind = 'production'",
+        "insert into apps (project_id, id, name, permissions, finder, token_hash)
+         select id, gen_random_uuid(), 'Translator', '{content.read}', lpad(n::text, 8, '0'), sha256('a')
+         from projects, generate_series(1, 49) n",
+        "insert into roles (project_id, id, name) select id, gen_random_uuid(), 'Role ' || n from projects, generate_series(1, 44) n",
+    ] {
+        site.test.as_owner(sql).await;
+    }
+    let hook = json!({ "url": "https://www.example.com/", "environment": "production", "events": ["entry.published"] });
+    let app = json!({ "permissions": ["content.read"] });
+    let role = json!({ "description": "", "permissions": [] });
+    let lists = [
+        ("/webhooks", hook, "select count(*) from webhooks", 20),
+        ("/apps", app, "select count(*) from apps", 50),
+        ("/roles", role, "select count(*) from roles", 50),
+    ];
+    for (path, body, count, most) in lists {
+        let path = format!("{}{path}", site.base);
+        let mut all = tokio::task::JoinSet::new();
+        for number in 0..6 {
+            let (mut browser, path, mut body) = (site.owner.clone(), path.clone(), body.clone());
+            body["name"] = json!(format!("New {number}"));
+            all.spawn(async move { browser.post(&path, body).await });
+        }
+        let answers = all.join_all().await;
+        let made = answers.iter().filter(|one| one.status == 201).count();
+        assert_eq!(site.test.really(count).await, most, "{path}");
+        assert_eq!(made, 1, "{path}");
+        for refused in answers.iter().filter(|one| one.status != 201) {
+            expect(refused, 409, "too_many");
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_new_address_of_a_webhook_needs_a_fresh_check() {
+    let mut site = Site::new().await;
+    let receiver = Receiver::start().await;
+    let hook = site
+        .hook(&receiver, "production", &["entry.published"])
+        .await;
+    let path = format!("/webhooks/{}", text(&hook["webhook"]["id"]));
+    site.test
+        .as_owner("update sessions set checked_at = now() - interval '11 minutes'")
+        .await;
+    let body = |name: &str, url: &str| json!({ "name": name, "url": url, "environment": "production", "events": ["entry.published"] });
+    let answer = site
+        .write("PATCH", &path, body("Shop", "https://other.example.com/"))
+        .await;
+    expect(&answer, 403, "step_up_required");
+    let answer = site
+        .write("PATCH", &path, body("Shop", &receiver.url))
+        .await;
+    assert_eq!(answer.status, 200, "{answer:?}");
+    assert_eq!(answer.body["name"], "Shop");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn an_archived_environment_sends_nothing_that_waited() {
+    let mut site = Site::new().await;
+    let receiver = Receiver::start().await;
+    site.hook(&receiver, "staging", &["entry.published"]).await;
+    let entry = site.article("First").await;
+    let answer = site.publish(&entry, "staging", 1).await;
+    assert_eq!(answer.status, 200, "{answer:?}");
+    let environments = site.get("/environments").await.body;
+    let environments = environments["environments"].as_array().unwrap();
+    let staging = environments.iter().find(|one| one["kind"] == "staging");
+    let path = format!("/environments/{}/archive", text(&staging.unwrap()["id"]));
+    assert_eq!(site.post(&path, json!({})).await.status, 200);
+    site.test.send_mail().await;
+    assert_eq!(receiver.events(), [""; 0]);
+    let failed = "select count(*) from webhook_messages where state = 'failed'";
+    assert_eq!(site.test.really(failed).await, 1);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn publishing_to_production_needs_its_own_right() {
+    let mut site = Site::new().await;
+    let entry = site.article("First").await;
+    let role =
+        |words: &[&str]| json!({ "name": "Writer", "description": "", "permissions": words });
+    let made = site
+        .post("/roles", role(&["content.read", "content.publish"]))
+        .await;
+    let role_path = format!("/roles/{}", text(&made.body["id"]));
+    let mut writer = site.join("writer@example.com", "Writer").await;
+    let at = format!("{}/entries/{entry}", site.base);
+    let place =
+        |environment: &str| json!({ "environment": environment, "language": "en", "number": 1 });
+    let plan = |environment: &str| json!({ "action": "publish", "environment": environment, "language": "en", "number": 1, "at": in_minutes(5) });
+    let off = |environment: &str| json!({ "environment": environment, "language": "en" });
+
+    // Everywhere but in production.
+    for environment in ["staging", "development"] {
+        let done = writer
+            .post(&format!("{at}/publish"), place(environment))
+            .await;
+        assert_eq!(done.status, 200, "{done:?}");
+        let done = writer
+            .post(&format!("{at}/unpublish"), off(environment))
+            .await;
+        assert_eq!(done.status, 200, "{done:?}");
+    }
+    assert_eq!(site.publish(&entry, "production", 1).await.status, 200);
+    let refused = writer
+        .post(&format!("{at}/publish"), place("production"))
+        .await;
+    expect(&refused, 403, "permission_denied");
+    let refused = writer
+        .post(&format!("{at}/unpublish"), off("production"))
+        .await;
+    expect(&refused, 403, "permission_denied");
+    let refused = writer
+        .post(&format!("{at}/plans"), plan("production"))
+        .await;
+    expect(&refused, 403, "permission_denied");
+    let planned = site.plan(&entry, "unpublish", None, &in_minutes(9)).await;
+    let plans = format!("{}/plans", site.base);
+    let of_owner = format!("{plans}/{}", text(&planned.body["planned"][0]["id"]));
+    let refused = writer.write("DELETE", &of_owner, json!({})).await;
+    expect(&refused, 403, "permission_denied");
+    let own = writer.post(&format!("{at}/plans"), plan("staging")).await;
+    assert_eq!(own.status, 201, "{own:?}");
+    let own = own.body["planned"].as_array().unwrap();
+    let own = own
+        .iter()
+        .find(|one| one["environment"] == "staging")
+        .unwrap();
+    let own = format!("{plans}/{}", text(&own["id"]));
+    assert_eq!(writer.write("DELETE", &own, json!({})).await.status, 204);
+    let live = site.get(&format!("/entries/{entry}")).await;
+    assert_eq!(
+        live.body["live"][0]["environment"], "production",
+        "{live:?}"
+    );
+    assert_eq!(
+        site.write("DELETE", &of_owner[site.base.len()..], json!({}))
+            .await
+            .status,
+        204
+    );
+
+    // The right for production alone is nothing.
+    let half = role(&["content.read", "content.publish_production"]);
+    assert_eq!(site.write("PATCH", &role_path, half).await.status, 200);
+    for environment in ["production", "staging"] {
+        let refused = writer
+            .post(&format!("{at}/publish"), place(environment))
+            .await;
+        expect(&refused, 403, "permission_denied");
+    }
+
+    // Planned with the right, and lost before the time came.
+    let both = role(&[
+        "content.read",
+        "content.publish",
+        "content.publish_production",
+    ]);
+    assert_eq!(site.write("PATCH", &role_path, both).await.status, 200);
+    let next = site.article("Second").await;
+    let at = format!("{}/entries/{next}/plans", site.base);
+    for environment in ["production", "staging"] {
+        assert_eq!(writer.post(&at, plan(environment)).await.status, 201);
+    }
+    let less = role(&["content.read", "content.publish"]);
+    assert_eq!(site.write("PATCH", &role_path, less).await.status, 200);
+    site.time_passes().await;
+    let plans = site.get("/plans").await;
+    let plans = plans.body["plans"].as_array().unwrap();
+    assert_eq!(plans.len(), 1, "{plans:?}");
+    assert_eq!(
+        json!([plans[0]["environment"], plans[0]["failed"]]),
+        json!(["production", "permission_denied"])
+    );
+    let next = site.get(&format!("/entries/{next}")).await;
+    let live = next.body["live"].as_array().unwrap();
+    assert_eq!(live.len(), 1, "{live:?}");
+    assert_eq!(live[0]["environment"], "staging");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn an_app_publishes_only_where_it_may() {
+    let mut site = Site::new().await;
+    let entry = site.article("First").await;
+    let words = ["content.read", "content.publish"];
+    let (app, token) = site.app(&words).await;
+    let path = format!("/apps/{app}");
+    let save = |environments: Value| json!({ "name": "Translator", "permissions": words, "environments": environments });
+    let shown = async |site: &mut Site| {
+        let all = site.get("/apps").await;
+        all.body["apps"][0]["environments"].clone()
+    };
+    assert_eq!(shown(&mut site).await, json!(["development"]));
+
+    let browser = site.test.browser();
+    let base = site.base.clone();
+    let publish = async |environment: &str| {
+        let body = json!({ "environment": environment, "language": "en", "number": 1 });
+        let path = format!("{base}/entries/{entry}/publish");
+        call(&browser, &token, "POST", &path, body).await
+    };
+    let plan = async |environment: &str| {
+        let body = json!({ "action": "publish", "environment": environment, "language": "en", "number": 1, "at": in_minutes(5) });
+        let path = format!("{base}/entries/{entry}/plans");
+        call(&browser, &token, "POST", &path, body).await
+    };
+    assert_eq!(publish("development").await.status, 200);
+    for environment in ["staging", "production"] {
+        expect(&publish(environment).await, 403, "permission_denied");
+        expect(&plan(environment).await, 403, "permission_denied");
+    }
+
+    // Planned while production was on the list, and gone from it before the time came.
+    let more = save(json!(["production", "staging"]));
+    let answer = site.write("PATCH", &path, more).await;
+    assert_eq!(
+        answer.body["environments"],
+        json!(["production", "staging"])
+    );
+    expect(&publish("development").await, 403, "permission_denied");
+    for environment in ["production", "staging"] {
+        assert_eq!(plan(environment).await.status, 201);
+    }
+    assert_eq!(
+        site.write("PATCH", &path, save(json!(["staging"])))
+            .await
+            .status,
+        200
+    );
+    site.time_passes().await;
+    let live = site.get(&format!("/entries/{entry}")).await;
+    let live = live.body["live"].as_array().unwrap();
+    let mut places: Vec<_> = live.iter().map(|one| text(&one["environment"])).collect();
+    places.sort();
+    assert_eq!(places, ["development", "staging"]);
+    let plans = site.get("/plans").await;
+    assert_eq!(plans.body["plans"][0]["failed"], "permission_denied");
+
+    // What is not sent stays as it is. Nowhere is no answer.
+    let short = json!({ "name": "Import", "permissions": words });
+    assert_eq!(site.write("PATCH", &path, short).await.status, 200);
+    assert_eq!(shown(&mut site).await, json!(["staging"]));
+    let nowhere = site.write("PATCH", &path, save(json!([]))).await;
+    assert_eq!(nowhere.body["error"]["fields"]["environments"], "required");
+    let other = site.owner.project("Without staging").await;
+    let body = save(json!(["staging"]));
+    let unknown = site
+        .owner
+        .post(&format!("/projects/{other}/apps"), body)
+        .await;
+    assert_eq!(unknown.body["error"]["fields"]["environments"], "unknown");
+    let apps = site.owner.get(&format!("/projects/{other}/apps")).await;
+    assert_eq!(apps.body["apps"], json!([]));
+
+    // Nobody gives an app more than they have, not even with a new token.
+    let rights = ["content.read", "content.publish", "apps.manage"];
+    let role = json!({ "name": "Helper", "description": "", "permissions": rights });
+    assert_eq!(site.post("/roles", role).await.status, 201);
+    let mut helper = site.join("helper@example.com", "Helper").await;
+    let at = format!("{base}{path}");
+    let live = helper
+        .write("PATCH", &at, save(json!(["production"])))
+        .await;
+    expect(&live, 409, "more_than_you");
+    let fine = helper
+        .write("PATCH", &at, save(json!(["development"])))
+        .await;
+    assert_eq!(fine.status, 200, "{fine:?}");
+    assert_eq!(
+        site.write("PATCH", &path, save(json!(["production"])))
+            .await
+            .status,
+        200
+    );
+    let token = helper.post(&format!("{at}/new-token"), json!({})).await;
+    expect(&token, 409, "more_than_you");
+
+    // One more place is more power, so an old check is not enough.
+    site.test
+        .as_owner("update sessions set checked_at = now() - interval '11 minutes'")
+        .await;
+    let more = save(json!(["production", "development"]));
+    expect(
+        &site.write("PATCH", &path, more).await,
+        403,
+        "step_up_required",
+    );
+    let same = save(json!(["production"]));
+    assert_eq!(site.write("PATCH", &path, same).await.status, 200);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_list_compares_with_the_environment_it_was_asked_for() {
+    let mut site = Site::new().await;
+    let entry = site.article("First").await;
+    let states = async |site: &mut Site| {
+        let mut found = Vec::new();
+        for environment in ["production", "staging", "development"] {
+            let list = site
+                .get(&format!("/entries?environment={environment}"))
+                .await;
+            let state = text(&list.body["entries"][0]["state"]);
+            let query = format!("/entries?environment={environment}&state={state}");
+            let same = site.get(&query).await;
+            assert_eq!(same.body["entries"].as_array().unwrap().len(), 1);
+            found.push(state);
+        }
+        // Without a word about it, the list is about production.
+        let list = site.get("/entries").await;
+        assert_eq!(text(&list.body["entries"][0]["state"]), found[0]);
+        found
+    };
+    assert_eq!(states(&mut site).await, ["draft", "draft", "draft"]);
+    site.publish(&entry, "development", 1).await;
+    assert_eq!(states(&mut site).await, ["draft", "draft", "live"]);
+    // Staging has no copy of its own, so its websites get that of production.
+    site.publish(&entry, "production", 1).await;
+    assert_eq!(states(&mut site).await, ["live", "live", "live"]);
+    site.save(&entry, 1, "Second").await;
+    assert_eq!(states(&mut site).await, ["changed", "changed", "changed"]);
+    // Whichever is newer counts, as it does for the websites.
+    site.publish(&entry, "production", 2).await;
+    assert_eq!(states(&mut site).await, ["live", "live", "live"]);
+    site.save(&entry, 2, "Third").await;
+    site.publish(&entry, "development", 3).await;
+    assert_eq!(states(&mut site).await, ["changed", "changed", "live"]);
+    let unknown = site.get("/entries?environment=live").await;
+    assert_eq!(unknown.status, 400, "{unknown:?}");
 }

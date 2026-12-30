@@ -40,12 +40,12 @@ You need a role that includes "Add, change and delete webhooks".
 
 A message says what changed, never what is written there. Read the entry with your [API key](/docs/build/api-keys) if you need it. `old_slug` is there only when the address changed.
 
-| Event                                                             | When                                                 |
-| ----------------------------------------------------------------- | ---------------------------------------------------- |
-| `entry.published`, `entry.unpublished`                            | On the environment of the webhook. Planned ones too  |
-| `entry.created`, `entry.saved`, `entry.deleted`, `entry.restored` | In the Studio. Websites do not change                |
-| `review.asked`, `review.decided`                                  | `decision` is `approved` or `changes_wanted`         |
-| `webhook.test`                                                    | Someone chose **Send test message**. `data` is empty |
+| Event                                                             | When                                                             |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `entry.published`, `entry.unpublished`                            | On the environment of the webhook. Planned and released ones too |
+| `entry.created`, `entry.saved`, `entry.deleted`, `entry.restored` | In the Studio. Websites do not change                            |
+| `review.asked`, `review.decided`                                  | `decision` is `approved` or `changes_wanted`                     |
+| `webhook.test`                                                    | Someone chose **Send test message**. `data` is empty             |
 
 ## Check the signature
 
@@ -94,11 +94,11 @@ Rushwork tries a failed message up to 14 times over about 7 hours, with longer a
 | Your address answers `410`                                      | The webhook is switched off at once                             |
 | All 14 tries failed, and no other message got through meanwhile | The webhook is switched off, and whoever added it gets an email |
 
-Messages from the time it was off are not sent later. The list keeps messages for 7 days, and **Send again** repeats one of them.
+Messages from the time it was off are not sent later, and neither are those that still wait when you archive their environment. The list keeps messages for 7 days, and **Send again** repeats one of them.
 
 ## Replace the secret
 
-Choose **New secret**. For one day, each message has two signatures, one with each secret. The example above accepts both. Change the setting of your program in that time.
+Choose **New secret**. If your last check of password and code is over 10 minutes old, Rushwork asks for both again, as it does when you change the address. For one day, each message has two signatures, one with each secret. The example above accepts both. Change the setting of your program in that time.
 
 ## Limits
 

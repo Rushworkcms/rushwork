@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value, json};
 use url::form_urlencoded;
 
-use super::dto::{Listing, Reading};
+use super::dto::{InLanguage, Listing, Reading};
 use crate::{
     error::Error,
     modules::content::{
@@ -62,12 +62,26 @@ fn number(
     number.ok_or_else(|| refuse((name, "out_of_range")))
 }
 
-fn reading(pairs: &mut BTreeMap<String, String>) -> Result<Reading, Error> {
+fn reading(pairs: &mut BTreeMap<String, String>, of: &ContentType) -> Result<Reading, Error> {
     let include = number(pairs, "include", 0, 0..=3)?;
     Ok(Reading {
         language: pairs.remove("language"),
         include: u8::try_from(include).unwrap_or(0),
+        fields: pairs
+            .remove("fields")
+            .map(|text| fields(&text, of))
+            .transpose()?,
     })
+}
+
+/// A field that the type does not have here gives an error, so nobody learns more than that.
+fn fields(text: &str, of: &ContentType) -> Result<BTreeSet<String>, Error> {
+    let keys = text.split(',').map(str::trim);
+    keys.map(|key| {
+        let field = active(of, key).ok_or_else(|| refuse(("fields", "unknown_field")))?;
+        Ok(field.key.clone())
+    })
+    .collect()
 }
 
 fn nothing_left(pairs: &BTreeMap<String, String>) -> Result<(), Error> {
@@ -77,9 +91,16 @@ fn nothing_left(pairs: &BTreeMap<String, String>) -> Result<(), Error> {
     Err(refuse(("query", "unknown")))
 }
 
-pub fn one(query: Option<&str>) -> Result<Reading, Error> {
+pub fn in_language(query: Option<&str>) -> Result<InLanguage, Error> {
     let mut pairs = pairs(query)?;
-    let reading = reading(&mut pairs)?;
+    let language = pairs.remove("language");
+    nothing_left(&pairs)?;
+    Ok(InLanguage { language })
+}
+
+pub fn one(query: Option<&str>, of: &ContentType) -> Result<Reading, Error> {
+    let mut pairs = pairs(query)?;
+    let reading = reading(&mut pairs, of)?;
     nothing_left(&pairs)?;
     Ok(reading)
 }
@@ -104,7 +125,7 @@ const fn has_order(shape: &Shape) -> bool {
 
 pub fn many(query: Option<&str>, of: &ContentType) -> Result<(Reading, Listing, Filters), Error> {
     let mut pairs = pairs(query)?;
-    let reading = reading(&mut pairs)?;
+    let reading = reading(&mut pairs, of)?;
     let listing = Listing {
         page: number(&mut pairs, "page", 1, 1..=1000)?,
         per_page: number(&mut pairs, "per_page", 20, 1..=100)?,

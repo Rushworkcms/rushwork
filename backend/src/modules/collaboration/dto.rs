@@ -23,6 +23,9 @@ pub struct MemberRow {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub joined_at: OffsetDateTime,
+    /// The day they last opened this project, in UTC. It says nothing about other projects.
+    #[schema(value_type = Option<String>, format = Date, example = "2026-12-29")]
+    pub seen_on: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]

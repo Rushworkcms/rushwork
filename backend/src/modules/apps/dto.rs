@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
-use crate::modules::projects::{ids::AppId, permission::Permission};
+use crate::modules::{
+    projects::{ids::AppId, permission::Permission},
+    websites::dto::EnvironmentKind,
+};
 
 #[derive(Serialize, ToSchema)]
 pub struct Program {
@@ -13,6 +16,8 @@ pub struct Program {
     pub name: String,
     pub description: String,
     pub permissions: BTreeSet<Permission>,
+    /// Where it may publish, if it has `content.publish`.
+    pub environments: BTreeSet<EnvironmentKind>,
     /// The start of its token, to recognize it.
     #[schema(example = "rw_app_4Tz9QbLm...")]
     pub token_start: String,
@@ -42,6 +47,8 @@ pub struct SaveProgram {
     #[serde(default)]
     pub description: String,
     pub permissions: BTreeSet<Permission>,
+    /// Where it may publish. Missing for a new app means development only, and later that nothing changes.
+    pub environments: Option<BTreeSet<EnvironmentKind>>,
 }
 
 #[derive(Serialize, ToSchema)]

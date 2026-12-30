@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { PLACES } from "@/components/content/publish";
 import { entryTitle } from "@/components/content/reference";
 import { Button } from "@/components/ui/button";
 import { Choice } from "@/components/ui/choice";
 import { Note } from "@/components/ui/note";
 import { TextLink } from "@/components/ui/text-link";
+import { PLACES } from "@/lib/environments";
 import { send } from "@/lib/api-client";
 import { generalProblem } from "@/lib/problems";
 
@@ -84,8 +84,8 @@ export function EntryPreview({ base, entry, language, environments }) {
 
   const back = `${base}/content/${entry.id}?language=${language}`;
   return (
-    <div className="flex min-h-dvh flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b px-4 py-3 md:px-8">
+    <div className="flex min-h-dvh flex-col page-full">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b px-edge py-3">
         <div className="flex min-w-0 flex-col">
           {/* A full page load, because the rules of this page allow frames and those of the others do not. */}
           <a href={back} className="text-sm underline decoration-control underline-offset-[3px]">
@@ -121,7 +121,7 @@ export function EntryPreview({ base, entry, language, environments }) {
       </div>
       <div role="status" className="empty:hidden">
         {(problem || state === "silent") && (
-          <div className="border-b px-4 py-3.5 md:px-8">
+          <div className="border-b px-edge py-3.5">
             <Note tone={problem ? "danger" : "warning"}>
               {problem ?? (
                 <>

@@ -27,6 +27,12 @@ Every place in the server asks a question such as "may this person publish?" and
 
 The one exception is the owner. Owners hold every permission, also those that a later version adds, and they alone decide about the project itself.
 
+## Why production has its own permissions
+
+What is published to production is on your live website a moment later, and a key for production reads it. So both ask for a second permission. A person or a program can prepare everything on staging, and somebody else takes the last step. The starting roles hold these permissions wherever they hold the first one.
+
+A plan and a release ask again at their time. If the person may not publish to production any more by then, nothing happens, and the plan or the release says why.
+
 ## No role can lift itself
 
 You can only give what you hold. An admin cannot create a role with more than an admin has, cannot give someone such a role, and cannot remove an owner. An invitation is checked again when it is accepted. If the person who sent it has lost the right by then, it no longer works.

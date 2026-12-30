@@ -49,12 +49,11 @@ impl Sender<'_> {
         last: bool,
     ) -> Result<bool, Error> {
         let mut db = ProjectDb::open(self.database, project).await?;
-        let open = projects::store::read(&mut db).await?;
+        let open = projects::store::sends_letters(&mut db).await?;
         let Some(waiting) = store::waiting(&mut db, message).await? else {
             return Ok(true);
         };
-        let open = open.is_some_and(|project| project.suspended_at.is_none());
-        if !waiting.on || !open {
+        if !waiting.on || !open || waiting.environment_archived {
             store::note(&mut db, message, MessageState::Failed, None, None).await?;
             db.commit().await?;
             return Ok(true);

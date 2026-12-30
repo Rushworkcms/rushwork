@@ -16,6 +16,7 @@ import { Question } from "@/components/ui/question";
 import { RowLink, RowName } from "@/components/ui/row-actions";
 import { Day, When } from "@/components/ui/when";
 import { confirmAt } from "@/lib/confirm";
+import { PLACES } from "@/lib/environments";
 import { leaveNews, useNews } from "@/lib/news";
 import { PERMISSION_GROUPS } from "@/lib/permissions";
 import { thingName } from "@/lib/problems";
@@ -34,6 +35,10 @@ const WORDS = {
   permissions: {
     required: ["Choose at least one permission.", "Choose a permission"],
     not_for_apps: ["An app cannot have one of these.", "Choose other permissions"],
+  },
+  environments: {
+    required: ["Choose at least one, or take the permission to publish away.", "Choose where it may publish"],
+    unknown: ["This project does not have one of these any more. Reload the page.", "Choose other environments"],
   },
 };
 
@@ -78,7 +83,7 @@ export function Apps({ project, base, apps }) {
             }))}
           />
         ) : (
-          <div className="flex max-w-[664px] flex-col items-start gap-5 px-4 py-6 md:px-8">
+          <div className="flex max-w-edge-600 flex-col items-start gap-5 px-edge py-6">
             <p className="text-muted">
               No app yet. Add one for a program that writes here, such as an import or a translation service. A website
               that only reads needs an API key instead.
@@ -126,8 +131,28 @@ function ShownToken({ created: { app, token }, project, onSaved }) {
   );
 }
 
+/** `publishes` is what the app already has. More than one of these can be missing or out of reach, and says why. */
+function placesFor(project, publishes) {
+  const live = project.permissions.includes("content.publish_production");
+  return ["development", "staging", "production"].map((kind) => {
+    const missing = !project.environments.some((environment) => environment.kind === kind);
+    const refused = kind === "production" && !live && !publishes.includes(kind);
+    return {
+      value: kind,
+      label: PLACES[kind],
+      disabled: missing || refused,
+      why: missing
+        ? "This project has no staging."
+        : refused
+          ? "You may not publish there yourself, so you cannot give it."
+          : kind === "production" && "What it publishes is on your live website at once.",
+    };
+  });
+}
+
 /** `mayHave` is what the person can give. What the app has beyond that is shown, and stays as it is. */
-function AppFields({ app, mayHave }) {
+function AppFields({ app, mayHave, project }) {
+  const publishes = app?.environments ?? ["development"];
   const has = app?.permissions ?? ["project.read"];
   const offered = PERMISSION_GROUPS.map(({ name, items }) => ({
     name,
@@ -152,11 +177,28 @@ function AppFields({ app, mayHave }) {
           options={offered.flatMap(({ items }) => items).map(([value, label]) => ({ value, label, detail: value }))}
         />
       </SettingsGroup>
+      {offered.some(({ items }) => items.some(([key]) => key === "content.publish")) && (
+        <SettingsGroup
+          title="Where it may publish"
+          description="Counts only with the permission to publish. A new app starts with development."
+        >
+          <CheckGroup
+            label="Where it may publish"
+            name="environments"
+            chosen={publishes}
+            options={placesFor(project, publishes)}
+          />
+        </SettingsGroup>
+      )}
     </>
   );
 }
 
-const withPermissions = (values) => ({ ...values, permissions: checkedValues("permissions") });
+const withChoices = (values) => ({
+  ...values,
+  permissions: checkedValues("permissions"),
+  environments: checkedValues("environments"),
+});
 const tooMuch = (error) => ["more_than_you", "too_many"].includes(error.code) && error.message;
 
 export function NewApp({ project, base, mayHave }) {
@@ -183,7 +225,7 @@ export function NewApp({ project, base, mayHave }) {
         className="gap-0"
         words={WORDS}
         tooMany="new apps"
-        prepare={withPermissions}
+        prepare={withChoices}
         explain={(error) => {
           if (error.code === "step_up_required") window.location.assign(confirmAt(`${base}/apps/new`));
           return !error.retry_after_seconds && tooMuch(error);
@@ -193,9 +235,9 @@ export function NewApp({ project, base, mayHave }) {
           window.scrollTo(0, 0);
         }}
       >
-        <AppFields mayHave={mayHave} />
+        <AppFields {...{ mayHave, project }} />
         <Section>
-          <div className="flex flex-wrap gap-3 px-4 py-5 md:px-8 md:py-6">
+          <div className="flex flex-wrap gap-3 px-edge py-5 md:py-6">
             <SubmitButton working="Adding...">Add app</SubmitButton>
             <Button asChild>
               <Link href={`${base}/apps`}>Cancel</Link>
@@ -275,7 +317,7 @@ export function App({ project, base, app, mayHave, first }) {
             path={path}
             className="gap-0"
             words={WORDS}
-            prepare={withPermissions}
+            prepare={withChoices}
             explain={(error) => {
               if (error.code === "step_up_required") window.location.assign(confirmAt(path));
               return tooMuch(error);
@@ -286,9 +328,9 @@ export function App({ project, base, app, mayHave, first }) {
               router.refresh();
             }}
           >
-            <AppFields app={app} mayHave={mayHave} />
+            <AppFields {...{ app, mayHave, project }} />
             <Section>
-              <div className="px-4 py-5 md:px-8 md:py-6">
+              <div className="px-edge py-5 md:py-6">
                 <SubmitButton working="Saving...">Save app</SubmitButton>
               </div>
             </Section>
