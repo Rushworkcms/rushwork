@@ -11,7 +11,7 @@ FROM node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e30798
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
 WORKDIR /studio
 # The finished Studio only needs Node itself. The other tools would bring their own packages, and their flaws.
-RUN rm -r /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn* /opt/yarn*
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn* /opt/yarn*
 COPY --from=build /studio ./
 USER 1000:1000
 CMD ["node_modules/.bin/next", "start", "--hostname", "0.0.0.0"]

@@ -11,6 +11,10 @@ updates:
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     groups: { npm: { patterns: ["*"], update-types: [minor, patch] } }
+    # The code rules of Next.js do not work with the next main versions of these two yet.
+    ignore:
+      - { dependency-name: eslint, update-types: ["version-update:semver-major"] }
+      - { dependency-name: typescript, update-types: ["version-update:semver-major"] }
   - package-ecosystem: cargo
     directory: /backend
     schedule: { interval: weekly }
@@ -26,3 +30,6 @@ updates:
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     groups: { services: { patterns: ["*"] } }
+    # A new main version of PostgreSQL cannot read the files of the old one.
+    ignore:
+      - { dependency-name: postgres, update-types: ["version-update:semver-major"] }

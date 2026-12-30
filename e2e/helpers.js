@@ -83,6 +83,15 @@ export async function answerApi(page, answers = {}) {
 export async function expectNoProblems(page, where, part) {
   // While a page renews itself, its title can be missing for a moment.
   await expect(page).toHaveTitle(/\S/);
+  // After a change of the theme the colors fade over. Only the finished ones count. A turning sign never finishes.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((animation) => animation.effect.getComputedTiming().endTime !== Infinity)
+        .map((animation) => animation.finished),
+    ),
+  );
   const light = (await page.locator("html").getAttribute("data-theme")) === "light";
   const axe = new AxeBuilder({ page });
   if (part) axe.include(part);

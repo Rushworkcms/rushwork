@@ -262,6 +262,7 @@ test("a field is added with the shape that was chosen", async ({ page }) => {
   await form.getByLabel("Name", { exact: true }).fill("Old color");
   await expect(form.getByLabel("API name")).toHaveValue("old_color");
   await form.getByRole("button", { name: "Add option" }).click();
+  await expect(form.getByLabel("Option 1", { exact: true })).toBeFocused();
   await page.keyboard.type("Very strong");
   await form.getByLabel("More than one").check();
   await form.getByLabel("Needed to publish").check();
