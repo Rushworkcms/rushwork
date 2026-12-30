@@ -925,3 +925,64 @@ test("an old check leads to the password page before the limits of a project", a
     `/account/security/confirm?at=${encodeURIComponent("/installation/projects/example-site-7k2m/limits")}`,
   );
 });
+
+test("an archived project offers no form for something new", async ({ page }) => {
+  await signInAs(page, "owner");
+  for (const part of ["types", "content", "roles", "websites", "webhooks", "keys", "apps", "releases"]) {
+    await page.goto(`/projects/third-project-c3d4/${part}/new`);
+    await expect(page.getByRole("heading", { level: 1 }), part).toHaveText("Nothing can be added here now");
+    await expect(page.locator("#content form"), part).toHaveCount(0);
+  }
+});
+
+test("a refusal of a long form is brought into view", async ({ page }) => {
+  await signInAs(page, "owner");
+  const refusal = "This project uses 50 of its 50 API keys.";
+  await answerApi(page, { [`POST ${API}/keys`]: [409, { code: "limit_reached", message: refusal }] });
+  await page.goto(`${SITE}/keys/new`);
+  await page.getByLabel("Key name").fill("Website");
+  await page.getByRole("button", { name: "Create key" }).scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(page.getByLabel("Key name")).not.toBeInViewport();
+  await page.getByRole("button", { name: "Create key" }).click();
+  await expect(page.getByText(refusal)).toBeInViewport({ ratio: 1 });
+  await expect(page.getByLabel("Key name")).toHaveValue("Website");
+});
+
+test("a hostname with one part gets its own words", async ({ page }) => {
+  await signInAs(page, "owner");
+  await answerApi(page, {
+    [`POST ${API}/websites`]: [422, { code: "invalid_fields", fields: { host: "single_word" } }],
+  });
+  await page.goto(`${SITE}/websites/new`);
+  await page.getByLabel("Hostname").fill("localhost");
+  await page.getByRole("button", { name: "Add website" }).click();
+  await expect(page.getByText(/^This name has only one part/)).toBeVisible();
+  await expect(page.getByLabel("Hostname")).toBeFocused();
+});
+
+test("the folded sidebar of a project shows whole icons on a low screen", async ({ playwright, isMobile, baseURL }) => {
+  test.skip(isMobile, "Phones have a menu instead");
+  // Browsers for tests hide their scrollbars. Here they are what matters.
+  const channel = process.env.PLAYWRIGHT_CHANNEL;
+  const browser = await playwright.chromium.launch({ channel, ignoreDefaultArgs: ["--hide-scrollbars"] });
+  const page = await browser.newPage({ baseURL, viewport: { width: 1024, height: 600 } });
+  await signInAs(page, "owner");
+  await page.goto(SITE);
+  await page.getByRole("button", { name: "Wide sidebar" }).click();
+  await expect(page.locator("aside")).toHaveCSS("width", "64px");
+  const found = await page.locator("aside nav").evaluate((nav) => {
+    const area = nav.parentElement;
+    const edge = area.getBoundingClientRect().left + area.clientWidth;
+    const icons = [...nav.querySelectorAll("svg")].map((icon) => icon.getBoundingClientRect().right);
+    return {
+      upright: area.offsetWidth - area.clientWidth,
+      sideways: area.offsetHeight - area.clientHeight,
+      covered: Math.max(...icons) - edge,
+    };
+  });
+  await browser.close();
+  expect(found.upright).toBeGreaterThan(0);
+  expect(found.sideways).toBe(0);
+  expect(found.covered).toBeLessThanOrEqual(0);
+});

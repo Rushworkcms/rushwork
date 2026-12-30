@@ -154,7 +154,7 @@ function Input({ field, path, value, nested, siblings }) {
   const { shape, name: label, help, required } = field;
   const id = path.join("/");
   const code = problems.find((problem) => problem.path === id)?.problem;
-  const problem = code && problemText(code);
+  const problem = code && problemText(code, shape);
   const onChange = (next) => change(path, next);
   const side = required && <span className="text-sm text-muted">Needed to publish</span>;
   const common = { label, hint: help || undefined, side, problem };

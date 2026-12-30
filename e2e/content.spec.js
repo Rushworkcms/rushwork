@@ -480,3 +480,36 @@ test("entries are filtered in the address", async ({ page }) => {
   await expect(page).toHaveURL(`${SITE}/content?type=article&state=changed&q=weaving`);
   await expect(page.getByRole("link", { name: "A story about weaving", exact: true })).toBeVisible();
 });
+
+test("a wrong number says which ones are allowed", async ({ page }) => {
+  await signInAs(page, "owner");
+  const problems = [{ path: "price", problem: "too_small" }];
+  await answerApi(page, { ...ENTRIES, [DOCUMENT]: [422, { code: "invalid_content", problems }] });
+  await openStory(page);
+  await page.getByLabel("Price").fill("-5");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Use 0 or more.")).toHaveCount(2);
+});
+
+test("a refusal of one environment is gone when another one is chosen", async ({ page }) => {
+  await signInAs(page, "owner");
+  const refusal = "Someone else has to approve this version before it goes to production.";
+  await answerApi(page, { ...ENTRIES, [PUBLISH]: [409, { code: "review_needed", message: refusal }] });
+  await openStory(page);
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  const question = page.getByRole("group", { name: "Publish version 3 in English?" });
+  await question.getByRole("button", { name: "Publish" }).click();
+  await expect(question.getByText(refusal)).toBeVisible();
+  await question.getByLabel("Where").selectOption("Development");
+  await expect(question.getByText(refusal)).toHaveCount(0);
+});
+
+test("unknown words in the address break no page", async ({ page }) => {
+  await signInAs(page, "owner");
+  await page.goto(`${SITE}/content?state=xyz`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Content");
+  await expect(page.getByLabel("State")).toHaveValue("");
+  await expect(page.getByRole("link", { name: "A story about weaving", exact: true })).toBeVisible();
+  await page.goto(`${SITE}/content?after=xyz`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("There is nothing here");
+});

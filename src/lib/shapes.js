@@ -48,7 +48,12 @@ export const PROBLEMS = {
   too_deep: "Lists and quotes are nested too deeply.",
   unknown_field: "This field no longer exists. Reload the page.",
 };
-export const problemText = (code) => PROBLEMS[code] ?? "This value was not accepted. Check it.";
+/** With the shape of the field, a number says which ones it takes. */
+export function problemText(code, { least, most } = {}) {
+  if (code === "too_big" && Number.isFinite(most)) return `Use ${most} or less.`;
+  if (code === "too_small" && Number.isFinite(least)) return `Use ${least} or more.`;
+  return PROBLEMS[code] ?? "This value was not accepted. Check it.";
+}
 
 export const byKey = (types) => Object.fromEntries(types.map((type) => [type.key, type]));
 export const active = ({ retired_at }) => !retired_at;

@@ -373,6 +373,133 @@ async fn the_main_language_shares_its_values_and_comes_first() {
 
 #[tokio::test]
 #[ignore = "needs PostgreSQL"]
+async fn a_translation_is_found_by_an_address_that_all_languages_share() {
+    let mut site = Site::new().await;
+    let answer = site.post("/languages", json!({ "code": "de" })).await;
+    assert_eq!(answer.status, 201, "{answer:?}");
+    let page = site.add_type("collection", "page").await;
+    for (key, kind, localized) in [("headline", "text", true), ("path", "slug", false)] {
+        site.field(&page, key, json!({ "kind": kind }), localized)
+            .await;
+    }
+    site.release_types().await;
+    let hook = json!({ "name": "Website", "url": "https://www.example.com/", "environment": "production", "events": ["entry.published", "entry.unpublished"] });
+    assert_eq!(site.post("/webhooks", hook).await.status, 201);
+    let mut entries = Vec::new();
+    for (path, german) in [("lighthouse", "Leuchtturm"), ("harbour", "Hafen")] {
+        let body = json!({ "type": "page", "document": { "headline": path, "path": path } });
+        let entry = text(&site.post("/entries", body).await.body["id"]);
+        site.save(&entry, "de", 0, json!({ "headline": german }))
+            .await;
+        site.publish(&entry, "en", 1).await;
+        site.publish(&entry, "de", 1).await;
+        entries.push(entry);
+    }
+
+    for (path, german) in [("lighthouse", "Leuchtturm"), ("harbour", "Hafen")] {
+        let there = site
+            .read(&format!("/content/page/{path}?language=de"))
+            .await;
+        assert_eq!(there.status, 200, "{there:?}");
+        assert_eq!(
+            (&there.body["language"], &there.body["slug"]),
+            (&json!("de"), &json!(path))
+        );
+        assert_eq!(
+            there.body["content"],
+            json!({ "headline": german, "path": path })
+        );
+    }
+    let list = site.read("/content/page?language=de").await;
+    let mut slugs: Vec<_> = list.body["entries"].as_array().unwrap().iter().collect();
+    slugs.sort_by_key(|entry| entry["slug"].to_string());
+    assert_eq!(
+        (&slugs[0]["slug"], &slugs[1]["slug"]),
+        (&json!("harbour"), &json!("lighthouse"))
+    );
+
+    // The address moves for every language as soon as the main one is published again.
+    let moved = json!({ "headline": "lighthouse", "path": "old-lighthouse" });
+    site.save(&entries[0], "en", 1, moved).await;
+    let drafts = site.new_key("secret", "production", true).await;
+    for (key, path, status) in [
+        (site.key.clone(), "lighthouse", 200),
+        (site.key.clone(), "old-lighthouse", 404),
+        (drafts.clone(), "lighthouse", 404),
+        (drafts, "old-lighthouse", 200),
+    ] {
+        let path = format!("/content/page/{path}?language=de");
+        assert_eq!(site.ask(&key, &path, &[]).await.status, status, "{path}");
+    }
+    site.publish(&entries[0], "en", 2).await;
+    let gone = site.read("/content/page/lighthouse?language=de").await;
+    expect(&gone, 404, "not_found");
+    let there = site.read("/content/page/old-lighthouse?language=de").await;
+    assert_eq!(there.body["slug"], "old-lighthouse", "{there:?}");
+
+    // A preview needs the address too, also of a language that has none of its own.
+    let environments = site.get("/environments").await.body;
+    let mut environments = environments["environments"].as_array().unwrap().iter();
+    let production = environments
+        .find(|one| one["kind"] == "production")
+        .unwrap();
+    let place = json!({ "host": "www.example.com", "environment": "production" });
+    assert_eq!(site.post("/websites", place).await.status, 201);
+    site.test
+        .as_owner("update websites set state = 'verified', verified_at = now()")
+        .await;
+    let production = format!("/environments/{}", text(&production["id"]));
+    let answer = site
+        .write(
+            "PATCH",
+            &production,
+            json!({ "preview_origin": "https://www.example.com" }),
+        )
+        .await;
+    assert_eq!(answer.status, 200, "{answer:?}");
+    let path = json!({ "name": "Page", "preview_path": "/{language}/{slug}" });
+    let answer = site.write("PATCH", &format!("/types/{page}"), path).await;
+    assert_eq!(answer.status, 200, "{answer:?}");
+    let answer = site
+        .post(
+            &format!("/entries/{}/preview", entries[0]),
+            json!({ "environment": "production", "language": "de" }),
+        )
+        .await;
+    assert_eq!(
+        answer.body["url"], "https://www.example.com/de/old-lighthouse",
+        "{answer:?}"
+    );
+
+    // Webhooks name the page of the translation, also when it goes offline, alone or with the main language.
+    site.unpublish("production", &entries[0], "de").await;
+    site.unpublish("production", &entries[1], "en").await;
+    let rows = site
+        .test
+        .as_owner("select body from webhook_messages where body like '%\"language\":\"de\"%' order by body::json ->> 'timestamp'")
+        .await;
+    let said: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let body: Value = serde_json::from_str(sqlx::Row::get(row, 0)).unwrap();
+            assert!(body["data"].get("old_slug").is_none(), "{body}");
+            (text(&body["type"]), text(&body["data"]["slug"]))
+        })
+        .collect();
+    let said: Vec<_> = said.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    assert_eq!(
+        said,
+        [
+            ("entry.published", "lighthouse"),
+            ("entry.published", "harbour"),
+            ("entry.unpublished", "old-lighthouse"),
+            ("entry.unpublished", "harbour")
+        ]
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
 async fn lists_are_filtered_sorted_and_paged() {
     let mut site = Site::new().await;
     for (headline, price, day, tags) in [

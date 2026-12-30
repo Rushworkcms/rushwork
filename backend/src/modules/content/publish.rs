@@ -137,15 +137,15 @@ pub async fn start_preview(
     if types.released().by_id(head.type_id).is_none() {
         return Err(publishing::not_released());
     }
-    let path = types.newest.by_id(head.type_id);
-    let path = path.and_then(|of| of.preview_path.clone());
+    let of = types.newest.by_id(head.type_id).ok_or(Error::Internal)?;
+    let path = of.preview_path.clone();
     let (Some(origin), Some(path)) = (origin, path) else {
         return Err(Error::Conflict(
             "no_preview",
             "The environment needs a website for previews, and the content type needs a path on it.",
         ));
     };
-    let slug = entries::slug(&mut db, id, &input.language).await?;
+    let slug = entries::slug(&mut db, id, &input.language, of.shares_address()).await?;
     let url = preview::address(&origin, &path, id, &input.language, slug.as_deref())?;
     let url = url.ok_or(Error::Conflict(
         "no_address",

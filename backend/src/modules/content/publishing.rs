@@ -387,7 +387,13 @@ pub(super) async fn write(
     .bind(files)
     .execute(&mut **db)
     .await?;
+    let shared = if !ready.main && of.shares_address() {
+        main_address(db, new.environment, new.entry).await?
+    } else {
+        None
+    };
     let slug = checked.slug.as_ref().map(|(_, slug)| slug.as_str());
+    let slug = slug.or(shared.as_deref());
     let data = Data {
         entry: Some(new.entry),
         of: &of.key,
@@ -401,6 +407,27 @@ pub(super) async fn write(
     webhooks::store::tell(db, Event::EntryPublished, data).await
 }
 
+/// The address that websites of this environment find the main language by. They also get what is only in production.
+async fn main_address(
+    db: &mut ProjectDb,
+    environment: EnvironmentId,
+    entry: EntryId,
+) -> Result<Option<String>, Error> {
+    let slug: Option<Option<String>> = sqlx::query_scalar(
+        "select p.slug from published_documents p
+         join languages l on l.project_id = p.project_id and l.code = p.language and l.main
+         join environments v on v.project_id = p.project_id and v.id = p.environment_id
+         where p.project_id = $1 and p.entry_id = $3 and (v.id = $2 or v.kind = 'production')
+         order by p.published_at desc, p.environment_id desc limit 1",
+    )
+    .bind(db.project)
+    .bind(environment)
+    .bind(entry)
+    .fetch_optional(&mut **db)
+    .await?;
+    Ok(slug.flatten())
+}
+
 /// Without the main language there is nothing the others could share, so they go with it.
 /// Returns false when nothing was live.
 pub async fn unpublish(
@@ -410,6 +437,11 @@ pub async fn unpublish(
     entry: EntryId,
     language: &str,
 ) -> Result<bool, Error> {
+    let shared = if of.shares_address() {
+        main_address(db, environment, entry).await?
+    } else {
+        None
+    };
     let gone: Vec<(String, Option<String>)> = sqlx::query_as(
         "delete from published_documents where project_id = $1 and environment_id = $2 and entry_id = $3
          and (language = $4 or exists (select 1 from languages where project_id = $1 and code = $4 and main))
@@ -427,7 +459,7 @@ pub async fn unpublish(
             of: &of.key,
             language: Some(language),
             environment: Some(kind),
-            slug: slug.as_deref(),
+            slug: slug.as_deref().or(shared.as_deref()),
             ..Data::default()
         };
         webhooks::store::tell(db, Event::EntryUnpublished, data).await?;

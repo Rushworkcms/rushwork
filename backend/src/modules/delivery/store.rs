@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
 use serde_json::{Map, Value};
 use sqlx::types::Json;
 use time::OffsetDateTime;
@@ -31,8 +32,16 @@ pub struct Scope {
     environments: Vec<Uuid>,
     drafts: bool,
     preview: Option<EntryId>,
-    /// By the key of the type: the fields that each language has for itself.
-    localized: Json<BTreeMap<String, Vec<String>>>,
+    /// By the key of the type.
+    sharing: Json<BTreeMap<String, Sharing>>,
+}
+
+/// What the main language of a type shares with the others.
+#[derive(Serialize)]
+struct Sharing {
+    /// The fields that each language has for itself.
+    own: Vec<String>,
+    address: bool,
 }
 
 impl Scope {
@@ -53,13 +62,17 @@ impl Scope {
             environments: environments.fetch_all(&mut **db).await?,
             drafts: access.drafts || access.preview.is_some(),
             preview: access.preview,
-            localized: Json(
+            sharing: Json(
                 schema
                     .0
                     .iter()
                     .map(|(key, of)| {
                         let own = of.fields.iter().filter(|field| field.localized);
-                        (key.clone(), own.map(|field| field.key.clone()).collect())
+                        let sharing = Sharing {
+                            own: own.map(|field| field.key.clone()).collect(),
+                            address: of.shares_address(),
+                        };
+                        (key.clone(), sharing)
                     })
                     .collect(),
             ),
@@ -109,7 +122,7 @@ macro_rules! drafts {
 }
 
 /// One query over published copies and the same with drafts. `d.document` also holds the values that
-/// the main language ($4) shares with the others. $5 names the fields of each type that it does not share.
+/// the main language ($4) shares with the others. $5 says for each type what that is.
 macro_rules! both {
     ($select:expr, $rest:expr) => {
         (
@@ -141,17 +154,27 @@ macro_rules! from {
          join content_types t on t.project_id = $1 and t.id = l.type_id
          left join live m on m.entry_id = l.entry_id and m.language = $4 and l.language <> $4
          cross join lateral (select case when m.document is null then l.document else (m.document - array(
-             select jsonb_array_elements_text($5 -> t.key)
+             select jsonb_array_elements_text($5 -> t.key -> 'own')
          )) || l.document end as document) d "
+    };
+}
+
+/// Its own one, or the one of the main language where that counts for all.
+macro_rules! address {
+    () => {
+        "case when ($5 -> t.key ->> 'address')::boolean then coalesce(m.slug, l.slug) else l.slug end"
     };
 }
 
 macro_rules! rows {
     ($rest:expr) => {
         both!(
-            "l.entry_id as id, t.key as type, l.language,
-             array(select o.language from live o where o.entry_id = l.entry_id order by o.language) as languages,
-             l.slug, l.first_published_at, l.published_at, d.document",
+            concat!(
+                "l.entry_id as id, t.key as type, l.language,
+                 array(select o.language from live o where o.entry_id = l.entry_id order by o.language) as languages, ",
+                address!(),
+                " as slug, l.first_published_at, l.published_at, d.document"
+            ),
             $rest
         )
     };
@@ -206,7 +229,7 @@ pub async fn list(
         .bind(&scope.environments)
         .bind(scope.preview)
         .bind(place.main)
-        .bind(&scope.localized)
+        .bind(&scope.sharing)
         .bind(of)
         .bind(place.language)
         .bind(Json(&filters.equal))
@@ -230,7 +253,7 @@ pub async fn list(
         .bind(&scope.environments)
         .bind(scope.preview)
         .bind(place.main)
-        .bind(&scope.localized)
+        .bind(&scope.sharing)
         .bind(of)
         .bind(place.language)
         .bind(Json(&filters.equal))
@@ -247,6 +270,7 @@ pub async fn list(
 }
 
 /// By its ID or its address. With neither, the only entry of a type.
+/// `any` finds the few entries with this address by the index, before the shared one is worked out for each.
 pub async fn one(
     db: &mut ProjectDb,
     place: &Place<'_>,
@@ -256,17 +280,21 @@ pub async fn one(
 ) -> Result<Option<Row>, Error> {
     let row = sqlx::query_as(chosen(
         place.scope,
-        rows!(
-            "where l.type_id = $6 and l.language = $7 and ($8::uuid is null or l.entry_id = $8) and ($9::text is null or l.slug = $9)
-             order by l.published_at desc, l.entry_id desc limit 1"
-        ),
+        rows!(concat!(
+            "where l.type_id = $6 and l.language = $7 and ($8::uuid is null or l.entry_id = $8)
+             and ($9::text is null or (l.entry_id = any(array(
+                 select a.entry_id from live a where a.type_id = $6 and a.language in ($4, $7) and a.slug = $9
+             )) and ",
+            address!(),
+            " = $9)) order by l.published_at desc, l.entry_id desc limit 1"
+        )),
     ));
     Ok(row
         .bind(db.project)
         .bind(&place.scope.environments)
         .bind(place.scope.preview)
         .bind(place.main)
-        .bind(&place.scope.localized)
+        .bind(&place.scope.sharing)
         .bind(of)
         .bind(place.language)
         .bind(id)
@@ -293,7 +321,7 @@ pub async fn of_ids(
         .bind(&place.scope.environments)
         .bind(place.scope.preview)
         .bind(place.main)
-        .bind(&place.scope.localized)
+        .bind(&place.scope.sharing)
         .bind(place.language)
         .bind(ids)
         .fetch_all(&mut **db)

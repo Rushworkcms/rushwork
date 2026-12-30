@@ -7,6 +7,9 @@ import { notFound, redirect } from "next/navigation";
 const API = process.env.RUSHWORK_API_URL ?? "http://127.0.0.1:8000";
 const SESSION = "__Host-cms_session";
 
+/** Reading sends only words from the address of the page. When the server does not know one, that page does not exist. */
+const WRONG_ADDRESS = [400, 404, 422];
+
 /** `status` 0 means that nothing useful answered. */
 async function read(path, sent) {
   try {
@@ -35,6 +38,7 @@ export async function readAs(path) {
 async function readMine(path) {
   const { status, body } = await readAs(`/api/v1${path}`);
   if (status === 401 || body.error?.code === "two_step_required") redirect("/");
+  if (WRONG_ADDRESS.includes(status)) notFound();
   if (status !== 200) throw new Error("The account could not be read");
   return body;
 }
@@ -47,7 +51,7 @@ export const readProject = cache(async (project, path = "") => {
   const { status, body } = await readAs(`/api/v1/projects/${encodeURIComponent(project)}${path}`);
   if (status === 200) return { data: body };
   if (status === 401) redirect("/");
-  if (status === 404) return { refused: "not_found" };
+  if (WRONG_ADDRESS.includes(status)) return { refused: "not_found" };
   if (["permission_denied", "project_suspended", "two_step_required"].includes(body.error?.code)) {
     return { refused: body.error.code };
   }
@@ -67,7 +71,7 @@ export const readProjectNames = () => readMine("/projects/names");
 async function readAsServerOwner(path) {
   const { status, body } = await readAs(`/api/v1/installation/projects${path}`);
   if (status === 401) redirect("/");
-  if (status === 404) notFound();
+  if (WRONG_ADDRESS.includes(status)) notFound();
   if (status !== 200) throw new Error("The projects could not be read");
   return body;
 }

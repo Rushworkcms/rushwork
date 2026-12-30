@@ -198,18 +198,22 @@ pub async fn languages(
         .await?)
 }
 
+/// `shared` when the address of the main language counts for all.
 pub async fn slug(
     db: &mut ProjectDb,
     id: EntryId,
     language: &str,
+    shared: bool,
 ) -> Result<Option<String>, Error> {
     let slug = sqlx::query_scalar(
-        "select slug from entry_languages where project_id = $1 and entry_id = $2 and language = $3",
+        "select l.slug from entry_languages l join languages g on g.project_id = l.project_id and g.code = l.language
+         where l.project_id = $1 and l.entry_id = $2 and case when $4 then g.main else l.language = $3 end",
     );
     let found: Option<Option<String>> = slug
         .bind(db.project)
         .bind(id)
         .bind(language)
+        .bind(shared)
         .fetch_optional(&mut **db)
         .await?;
     Ok(found.flatten())

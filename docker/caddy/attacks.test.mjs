@@ -264,12 +264,18 @@ test("the hostname for files gives files and takes uploads, and nothing else", a
     ["PUT", "/rushwork-media/a/b.jpg"],
     ["GET", "/"],
     ["GET", "/rushwork-media"],
+    ["GET", "/rushwork-media/"],
+    ["GET", "/rushwork-media/a/"],
+    ["GET", "/rushwork-media/a/%2f"],
+    ["HEAD", "/rushwork-media/a/?list-type=2"],
     ["GET", "/api/v1/setup"],
     ["GET", "/rushwork-media/../rushwork-uploads/a"],
     ["GET", "/rushwork-media/%2e%2e/rushwork-uploads/a"],
   ]) {
     await ask(method, path);
-    const other = storage.requests.filter(({ url }) => !url.startsWith("/rushwork-media/") || url.includes("uploads"));
+    const other = storage.requests.filter(
+      ({ url }) => !url.startsWith("/rushwork-media/") || /uploads|(\/|%2f)$/i.test(url),
+    );
     assert.deepEqual(other, [], `${method} ${path}`);
   }
   assert.ok(!storage.requests.some(({ method }) => method !== "GET"));

@@ -6,6 +6,9 @@ import { Button } from "@/components/ui/button";
 import { DotLoader } from "@/components/ui/dot-loader";
 import { Note } from "@/components/ui/note";
 
+/** The second click of a double click lands on whatever took the place of the opener. It answers nothing. */
+const isSecondClick = (event) => event.detail > 1;
+
 /**
  * Asks in place before something is taken away. Focus starts on Cancel, and Escape cancels.
  * `tone="primary"` is for a question that takes nothing away. `children` are fields that belong to the answer.
@@ -18,8 +21,8 @@ export function Question({ title, text, yes, no = "Cancel", working, tone = "dan
 
   useEffect(() => cancel.current?.focus(), []);
 
-  async function confirm() {
-    if (pending) return;
+  async function confirm(event) {
+    if (pending || isSecondClick(event)) return;
     setPending(true);
     const text = await onYes();
     // Without a problem, the answer has already closed this question or left the page.
@@ -38,7 +41,12 @@ export function Question({ title, text, yes, no = "Cancel", working, tone = "dan
       <div className="flex max-w-[560px] flex-col gap-1">
         <p className="font-medium">{title}</p>
         <p className="text-muted">{text}</p>
-        {children && <div className="mt-3 max-w-[480px]">{children}</div>}
+        {children && (
+          // The problem was about the answer before this change.
+          <div className="mt-3 max-w-[480px]" onChange={() => setProblem(null)}>
+            {children}
+          </div>
+        )}
         {problem && (
           <Note role="alert" tone="danger" className="mt-2">
             {problem}
@@ -46,7 +54,7 @@ export function Question({ title, text, yes, no = "Cancel", working, tone = "dan
         )}
       </div>
       <div className="flex flex-wrap gap-3">
-        <Button ref={cancel} aria-disabled={pending} onClick={() => !pending && onNo()}>
+        <Button ref={cancel} aria-disabled={pending} onClick={(event) => !pending && !isSecondClick(event) && onNo()}>
           {no}
         </Button>
         <Button variant={tone} aria-disabled={pending} onClick={confirm}>

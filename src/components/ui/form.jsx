@@ -74,6 +74,8 @@ export function Form({
     });
     const target = wrong.length > 1 ? "[data-summary]" : wrong.length ? `[name="${wrong[0].name}"]` : null;
     if (target) form.current?.querySelector(target)?.focus();
+    // A long form is sent from its end, and the text stands at its start.
+    else form.current?.querySelector("[data-problem]")?.scrollIntoView({ block: "nearest" });
   }
 
   return (
@@ -81,9 +83,11 @@ export function Form({
     <form ref={form} method="post" noValidate onSubmit={submit} className={`flex flex-col ${className}`}>
       <FormState value={{ pending, fields }}>
         {problem?.text && (
-          <Note role="alert" tone={problem.wait ? "wait" : "danger"}>
-            {problem.text}
-          </Note>
+          <div data-problem className="scroll-my-4">
+            <Note role="alert" tone={problem.wait ? "wait" : "danger"}>
+              {problem.text}
+            </Note>
+          </div>
         )}
         {fields.length > 1 && (
           <div data-summary tabIndex={-1} className="flex flex-col gap-2 border-y py-4 outline-none">

@@ -17,17 +17,18 @@ const KINDS = [
 ];
 
 for (const theme of ["dark", "light"]) {
-  test(`pages are readable for everyone in the ${theme} theme`, async ({ page }) => {
-    const problems = watchForProblems(page);
-    await page.emulateMedia({ colorScheme: theme });
-    await page.addInitScript((value) => localStorage.setItem("theme", value), theme);
-    for (const path of KINDS) {
+  // One test for each page. All of them in one ran out of time on a busy computer.
+  for (const path of KINDS) {
+    test(`${path} is readable for everyone in the ${theme} theme`, async ({ page }) => {
+      const problems = watchForProblems(page);
+      await page.emulateMedia({ colorScheme: theme });
+      await page.addInitScript((value) => localStorage.setItem("theme", value), theme);
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expectNoProblems(page, path);
-    }
-    expect(problems).toEqual([]);
-  });
+      expect(problems).toEqual([]);
+    });
+  }
 }
 
 // In groups, so they can run at the same time.

@@ -69,6 +69,18 @@ pub struct ContentType {
     pub entries: i64,
 }
 
+impl ContentType {
+    /// The address of the main language counts for all. Translations then store none.
+    /// A retired field still decides, because websites may still get what it held.
+    pub fn shares_address(&self) -> bool {
+        let addresses = self.fields.iter();
+        let addresses = addresses.filter(|field| matches!(field.shape, Shape::Slug {}));
+        addresses
+            .max_by_key(|field| (field.active(), field.retired_at))
+            .is_some_and(|field| !field.localized)
+    }
+}
+
 #[derive(Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
 pub struct TypesQuery {

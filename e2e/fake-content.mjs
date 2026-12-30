@@ -330,6 +330,12 @@ export function content(rest, empty) {
   if (part === "media") return media(at, more, searchParams, empty);
   if (part !== "entries") return undefined;
   if (!at) {
+    if (
+      !["draft", "changed", "live", null].includes(searchParams.get("state")) ||
+      searchParams.get("after") === "xyz"
+    ) {
+      return [422, { error: { code: "invalid_fields", request_id: "test-request" } }];
+    }
     const ids = searchParams.get("ids")?.split(",");
     const deleted = searchParams.get("deleted") === "true";
     const found = ENTRIES.filter(

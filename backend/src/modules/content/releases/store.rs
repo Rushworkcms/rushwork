@@ -396,11 +396,13 @@ pub async fn types(db: &mut ProjectDb, id: ReleaseId) -> Result<Vec<ContentType>
 }
 
 /// `before` is empty and `published_at` means nothing here. Only a summary shows them.
+/// The main language of an entry comes first, because the others may share its address.
 pub async fn items(db: &mut ProjectDb, id: ReleaseId) -> Result<Vec<Moving>, Error> {
     let rows = sqlx::query_as(
         "select i.entry_id as entry, i.language, i.number, null::integer as before, e.type_id, e.changed_at as published_at
          from release_items i join entries e on e.project_id = i.project_id and e.id = i.entry_id
-         where i.project_id = $1 and i.release_id = $2 order by i.entry_id, i.language",
+         join languages g on g.project_id = i.project_id and g.code = i.language
+         where i.project_id = $1 and i.release_id = $2 order by i.entry_id, g.main desc, i.language",
     );
     Ok(rows.bind(db.project).bind(id).fetch_all(&mut **db).await?)
 }

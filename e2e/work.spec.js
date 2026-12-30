@@ -304,3 +304,21 @@ test("a type can ask for a review", async ({ page }) => {
   await expect(page.getByText("Notice is saved.")).toBeVisible();
   expect(sent[0].body.needs_review).toBe(false);
 });
+
+test("a double click opens the question and does not answer it", async ({ page }) => {
+  await signInAs(page, "owner");
+  const sent = await answerApi(page, {
+    [`DELETE ${SITE}/apps/${id(220)}`]: [204],
+  });
+  await page.goto(`${SITE}/apps/${id(220)}`);
+  await page.getByRole("button", { name: "Remove app" }).dblclick();
+  const question = page.getByRole("group", { name: /^Remove / });
+  await expect(question).toBeVisible();
+  // Long enough for a request that should not be sent.
+  await page.waitForTimeout(500);
+  expect(sent).toEqual([]);
+  await expect(question).toBeVisible();
+  await question.getByRole("button", { name: "Remove app" }).click();
+  await expect(page).toHaveURL(`${SITE}/apps`);
+  expect(sent).toHaveLength(1);
+});

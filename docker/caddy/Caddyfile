@@ -82,9 +82,11 @@ https://{$MEDIA_DOMAIN} {
 		method PUT OPTIONS
 		path /rushwork-uploads/*
 	}
+	# For a folder, the file store answers 200 with nothing in it.
 	@file {
 		method GET HEAD
 		path /rushwork-media/*
+		not path */
 	}
 	handle @upload {
 		request_body {

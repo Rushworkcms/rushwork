@@ -546,6 +546,51 @@ async fn exactly_the_version_of_the_summary_goes_live() {
 
 #[tokio::test]
 #[ignore = "needs PostgreSQL"]
+async fn a_release_names_the_address_that_all_languages_share() {
+    let mut site = Site::new().await;
+    let answer = site.post("/languages", json!({ "code": "de" })).await;
+    assert_eq!(answer.status, 201, "{answer:?}");
+    let page = site.add_type("collection", "page").await;
+    for (key, kind, localized) in [("headline", "text", true), ("path", "slug", false)] {
+        let body =
+            json!({ "key": key, "name": key, "shape": { "kind": kind }, "localized": localized });
+        let answer = site.post(&format!("/types/{page}/fields"), body).await;
+        assert_eq!(answer.status, 201, "{answer:?}");
+    }
+    for place in ["staging", "production"] {
+        site.release(place, &[&page], &[]).await;
+    }
+    for place in ["production", "staging"] {
+        let hook = json!({ "name": place, "url": "https://www.example.com/", "environment": place, "events": ["entry.published"] });
+        assert_eq!(site.post("/webhooks", hook).await.status, 201);
+    }
+    let first = json!({ "headline": "First", "path": "first" });
+    let entry = site.entry("page", first).await;
+    site.save(&entry, "de", 0, json!({ "headline": "Erster" }))
+        .await;
+    site.publish(&entry, "development", 1).await;
+    let path = format!("/entries/{entry}/publish");
+    let german = |to| json!({ "environment": to, "language": "de", "number": 1 });
+    let answer = site.post(&path, german("development")).await;
+    assert_eq!(answer.status, 200, "{answer:?}");
+    site.release("production", &[], &[&entry]).await;
+
+    // Staging has only the translation, and gets the main language from production.
+    let answer = site.post(&path, german("staging")).await;
+    assert_eq!(answer.status, 200, "{answer:?}");
+    let named = "select count(*) from webhook_messages where body::json -> 'data' ->> 'language' = 'de' and body::json -> 'data' ->> 'slug' is not null";
+    // Staging also shows production, so its webhook hears of both.
+    assert_eq!(site.test.really(named).await, 3);
+    for place in ["production", "staging"] {
+        let key = site.key(place).await;
+        let there = site.read(&key, "/content/page/first?language=de").await;
+        assert_eq!(there.body["content"]["headline"], "Erster", "{there:?}");
+        assert_eq!(there.body["slug"], "first");
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
 async fn a_release_runs_once() {
     let mut site = Site::new().await;
     let entry = site.article("First").await;

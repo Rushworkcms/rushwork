@@ -14,7 +14,7 @@ const PAGES = {
   [`${RELEASES}/new`]: "New release",
   [`${RELEASES}/new?from=production&to=development`]: "New release",
   "/projects/new-project-g7h8/releases/new": "New release",
-  "/projects/third-project-c3d4/releases/new": "You cannot open this page",
+  "/projects/third-project-c3d4/releases/new": "Nothing can be added here now",
   "/projects/second-project-a1b2/releases/new": "You cannot open this page",
   [`${RELEASES}/${id(230)}`]: "Release 5",
   [`${RELEASES}/${id(231)}`]: "Release 4",

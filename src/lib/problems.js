@@ -33,6 +33,10 @@ const FIELDS = {
     ],
     wildcard: ["Add every name by itself. A star is not possible.", "Enter one hostname"],
     ip_address: ["This is a number address. Rushwork needs a name, such as www.example.com.", "Enter a hostname"],
+    single_word: [
+      "This name has only one part. Rushwork needs the full name, such as www.example.com.",
+      "Enter the full hostname",
+    ],
     invalid_host: ["This is no hostname. It looks like www.example.com.", "Enter a hostname"],
     too_long: ["This name is too long for DNS.", "Enter a shorter hostname"],
   },

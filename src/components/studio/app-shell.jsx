@@ -16,7 +16,7 @@ import { cn } from "@/lib/cn";
 
 function Navigation({ groups, current, narrow = false, onChoose }) {
   return (
-    <nav aria-label="Main" className="flex flex-col gap-0.5">
+    <nav aria-label="Main" className={cn("flex flex-col gap-0.5", narrow && "w-10")}>
       {groups.map((group) => (
         <Fragment key={group.name ?? ""}>
           {group.name && (
@@ -117,7 +117,13 @@ export function AppShell({ startNarrow, startLayout, person, project, projects, 
           <Logo />
           <span className={cn(narrow && "sr-only")}>Rushwork</span>
         </Link>
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div
+          className={cn(
+            "min-h-0 flex-1 overflow-y-auto",
+            // The scrollbar takes the space beside the icons instead of covering them.
+            narrow && "-mr-3 [scrollbar-width:thin] overflow-x-hidden",
+          )}
+        >
           <Navigation groups={groups} current={current} narrow={narrow} />
         </div>
         <div>

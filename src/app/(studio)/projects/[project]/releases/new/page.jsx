@@ -1,13 +1,13 @@
 import { NewRelease } from "@/components/project/new-release";
 import { readProject } from "@/lib/api-server";
 import { mayRelease } from "@/lib/permissions";
-import { projectPage, Refused, segment } from "@/lib/project-page";
+import { addingPage, Refused, segment } from "@/lib/project-page";
 
 export const metadata = { title: "New release" };
 
 export default async function NewReleasePage({ params, searchParams }) {
   const { from: wantedFrom, to: wantedTo, again } = await searchParams;
-  return projectPage(params, "releases", { list: "/types" }, async ({ project, base, list }) => {
+  return addingPage(params, "releases", null, { list: "/types" }, async ({ project, base, list }) => {
     const places = project.environments.filter((place) => !place.archived_at).map(({ kind }) => kind);
     const targets = places.filter((kind) => {
       const { entries, types } = mayRelease(project, kind);

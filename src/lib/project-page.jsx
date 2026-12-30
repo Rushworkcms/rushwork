@@ -38,6 +38,16 @@ export function Refused({ reason, part }) {
       </State>
     );
   }
+  if (reason === "project_archived") {
+    return (
+      <State
+        title="Nothing can be added here now"
+        text="This project is archived. An owner can reopen it in the settings, and then this page works again."
+      >
+        <ToProjects />
+      </State>
+    );
+  }
   if (reason === "permission_denied") {
     return (
       <State
@@ -67,6 +77,14 @@ export async function projectPage(params, part, reads, render) {
   const data = Object.fromEntries(names.map((name, index) => [name, lists[index].data]));
   return render({ project: project.data, base: `/projects/${project.data.slug}`, ...data });
 }
+
+/** For a page that only adds something: `render` when this person may do that now, or else the reason why not. */
+export const addingPage = (params, part, permission, reads, render) =>
+  projectPage(params, part, reads, (data) => {
+    if (data.project.state === "archived") return <Refused reason="project_archived" />;
+    if (permission && !data.project.permissions.includes(permission)) return <Refused reason="permission_denied" />;
+    return render(data);
+  });
 
 /** A page of the settings, for those who may change them. */
 export const settingsPage = (params, reads, render) =>

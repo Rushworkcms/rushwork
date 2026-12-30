@@ -499,6 +499,7 @@ Do not use glowing indicators, gradients, or shadows.
 - Hide text labels, keep icons, and show tooltips.
 - Preserve active states.
 - Keep the logo and the account menu.
+- On a low screen the list scrolls. Its narrow scrollbar stands beside the icons and never covers them.
 
 ### Phones
 
@@ -746,6 +747,8 @@ Use:
 
 On focus, the input's own 1px border turns `control`. Nothing is drawn outside the input: no outline, ring, or glow.
 
+A refusal that belongs to no field stands above the form. On a long form, the page scrolls to it.
+
 ## 11.2 Buttons
 
 Provide three button styles:
@@ -937,7 +940,7 @@ People are always shown with their picture, in `Avatar`: 6px corners, the first 
 
 ## 14.1 Inline Confirmation
 
-A destructive action asks in place. The row expands to show what will happen, a confirming button that names the action, and Cancel. Focus moves to Cancel, and returns to the original button when it closes. Escape cancels.
+A destructive action asks in place. The row expands to show what will happen, a confirming button that names the action, and Cancel. Focus moves to Cancel, and returns to the original button when it closes. Escape cancels. The second click of a double click answers nothing. A problem disappears as soon as its answer is changed.
 
 ## 14.2 Dropdown Menus
 

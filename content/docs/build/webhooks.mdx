@@ -40,6 +40,8 @@ You need a role that includes "Add, change and delete webhooks".
 
 A message says what changed, never what is written there. Read the entry with your [API key](/docs/build/api-keys) if you need it. `old_slug` is there only when the address changed.
 
+If all languages share one address, a new address goes out with the main language. Only that message has `old_slug`, and the pages of the translations move with it.
+
 | Event                                                             | When                                                             |
 | ----------------------------------------------------------------- | ---------------------------------------------------------------- |
 | `entry.published`, `entry.unpublished`                            | On the environment of the webhook. Planned and released ones too |

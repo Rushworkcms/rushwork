@@ -64,13 +64,14 @@ function useLeaving(unsaved) {
   return [leaving, setLeaving];
 }
 
-/** Where a problem is, in words, because its field may be inside of a closed block. */
-function problemName(types, type, document, path) {
+/** The name of the field with its way there, because it may be inside of a closed block, and what is wrong with it. */
+function problemWords(types, type, document, { path, problem }) {
   const parts = path.split("/");
   const inside = trail(types, type, document, parts.slice(0, -1));
   const holder = inside.at(-1)?.type ?? type;
   const field = holder.fields.find(({ key }) => key === parts.at(-1));
-  return [...inside.map(({ name }) => name), field?.name ?? parts.at(-1)].join(", ");
+  const name = [...inside.map(({ name }) => name), field?.name ?? parts.at(-1)].join(", ");
+  return [name, problemText(problem, field?.shape)];
 }
 
 /** `entry` is empty for a new one. `document` holds the values of `language`, and `number` its version. */
@@ -418,18 +419,21 @@ export function EntryEditor(props) {
           </Note>
           {problems.length > 0 && (
             <ul className="mt-2 flex flex-col gap-1.5 pl-[26px]">
-              {problems.map(({ path, problem }) => (
-                <li key={path}>
-                  <button
-                    type="button"
-                    onClick={() => goTo(path)}
-                    className="rounded-md text-left underline decoration-control underline-offset-[3px] hover:decoration-foreground"
-                  >
-                    {problemName(types, type, document, path)}
-                  </button>
-                  <span className="text-muted">: {problemText(problem)}</span>
-                </li>
-              ))}
+              {problems.map((problem) => {
+                const [name, words] = problemWords(types, type, document, problem);
+                return (
+                  <li key={problem.path}>
+                    <button
+                      type="button"
+                      onClick={() => goTo(problem.path)}
+                      className="rounded-md text-left underline decoration-control underline-offset-[3px] hover:decoration-foreground"
+                    >
+                      {name}
+                    </button>
+                    <span className="text-muted">: {words}</span>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

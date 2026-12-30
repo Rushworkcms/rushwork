@@ -4,6 +4,7 @@ import { projectPage } from "@/lib/project-page";
 
 export const metadata = { title: "Content" };
 
+const STATES = ["draft", "changed", "live", "review"];
 const one = (value) => (typeof value === "string" && value ? value : undefined);
 
 export default async function ContentPage({ params, searchParams }) {
@@ -12,6 +13,7 @@ export default async function ContentPage({ params, searchParams }) {
     params.then(({ project }) => chosenEnvironment(project)),
   ]);
   const filters = Object.fromEntries(["type", "state", "q", "after"].map((name) => [name, one(given[name])]));
+  if (!STATES.includes(filters.state)) filters.state = undefined;
   filters.deleted = given.deleted === "true" ? "true" : undefined;
   const { state, ...others } = filters;
   // One list on the screen, two questions for the server.
