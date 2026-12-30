@@ -47,7 +47,12 @@ const TYPE = {
   kind: "collection",
   state: "changed",
   fields: 15,
-  changes: [field("Teaser", "new"), field("Old color", "retired", { filled_in: 41 })],
+  changes: [
+    field("Teaser", "new"),
+    field("Old color", "retired", { filled_in: 41 }),
+    field("Price", "renamed", { old_key: "price", new_key: "cost" }),
+    field("Size", "kind_changed"),
+  ],
 };
 const ENTRY = {
   id: id(120),
@@ -92,7 +97,7 @@ test("a release shows exactly what will happen, and starts once", async ({ page 
   await expect(page.getByText("Checked just now. Everything that moves fits production.")).toBeVisible();
   await expect(
     page.getByText(
-      "Teaser is new and may be empty. Old color is retired, so websites stop getting it at once. 41 published entries have a value there, and it stays in their versions.",
+      "Teaser is new and may be empty. Old color is retired, so websites stop getting it at once. 41 published entries have a value there, and it stays in their versions. Price gets the API name cost, so websites no longer find it as price. Size holds another kind of value.",
     ),
   ).toBeVisible();
   await expect(

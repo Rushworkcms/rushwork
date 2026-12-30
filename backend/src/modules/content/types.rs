@@ -8,6 +8,7 @@ use time::OffsetDateTime;
 use super::{
     dto::{ContentType, Field, Language, TypeKind},
     shape::{Schema, Shape},
+    stored::{self, TypeCopy},
 };
 use crate::{
     error::Error,
@@ -25,6 +26,8 @@ const MAIN: &str = "en";
 pub const MOST_TYPES: usize = 100;
 pub const MOST_FIELDS: usize = 60;
 pub const MOST_LANGUAGES: usize = 30;
+/// The database refuses to delete newer ones.
+const KEPT_VERSIONS: i32 = 200;
 
 /// Two changes to the types of a project at the same moment could each be right, and wrong together.
 pub async fn lock(db: &mut ProjectDb) -> Result<(), Error> {
@@ -40,6 +43,7 @@ struct FieldRow {
     type_id: TypeId,
     id: FieldId,
     key: String,
+    slot: String,
     name: String,
     help: String,
     shape: Json<Shape>,
@@ -88,7 +92,7 @@ pub async fn delivered_schema(
 
 /// The types of the last release. None before the first one.
 async fn released(db: &mut ProjectDb, environment: EnvironmentId) -> Result<Schema, Error> {
-    let types: Option<Json<Vec<ContentType>>> = sqlx::query_scalar(
+    let types: Option<Json<Vec<TypeCopy>>> = sqlx::query_scalar(
         "select types from environment_types where project_id = $1 and environment_id = $2 order by number desc limit 1",
     )
     .bind(db.project)
@@ -100,7 +104,7 @@ async fn released(db: &mut ProjectDb, environment: EnvironmentId) -> Result<Sche
 
 /// The types that a release brought, and those before it.
 pub async fn around(db: &mut ProjectDb, release: ReleaseId) -> Result<(Schema, Schema), Error> {
-    let types: Vec<Json<Vec<ContentType>>> = sqlx::query_scalar(
+    let types: Vec<Json<Vec<TypeCopy>>> = sqlx::query_scalar(
         "select o.types from environment_types t
          join environment_types o on o.project_id = t.project_id and o.environment_id = t.environment_id
               and o.number in (t.number, t.number - 1)
@@ -117,9 +121,9 @@ pub async fn around(db: &mut ProjectDb, release: ReleaseId) -> Result<(Schema, S
     ))
 }
 
-pub fn by_key(types: Vec<ContentType>) -> Schema {
-    let types = types.into_iter().map(|of| (of.key.clone(), of));
-    Schema(types.collect())
+fn by_key(types: Vec<TypeCopy>) -> Schema {
+    let types = types.into_iter().map(ContentType::from);
+    Schema(types.map(|of| (of.key.clone(), of)).collect())
 }
 
 /// Adds the next copy. The caller holds the environment, so two releases cannot take the same number.
@@ -130,7 +134,7 @@ pub async fn release(
     by: UserId,
     types: &Schema,
 ) -> Result<(), Error> {
-    let types: Vec<&ContentType> = types.0.values().collect();
+    let types: Vec<TypeCopy> = types.0.values().map(TypeCopy::from).collect();
     sqlx::query(
         "insert into environment_types (project_id, environment_id, number, types, released_by, release_id)
          select $1, $2, coalesce(max(number), 0) + 1, $3, $4, $5
@@ -159,7 +163,7 @@ type TypeRow = (
 
 async fn with_fields(db: &mut ProjectDb, types: Vec<TypeRow>) -> Result<Schema, Error> {
     let rows: Vec<FieldRow> = sqlx::query_as(
-        "select type_id, id, key, name, help, shape, required, localized, retired_at
+        "select type_id, id, key, slot, name, help, shape, required, localized, retired_at
          from content_fields where project_id = $1 order by position, id",
     )
     .bind(db.project)
@@ -189,6 +193,7 @@ async fn with_fields(db: &mut ProjectDb, types: Vec<TypeRow>) -> Result<Schema, 
             of.fields.push(Field {
                 id: row.id,
                 key: row.key,
+                slot: row.slot,
                 name: row.name,
                 help: row.help,
                 shape: row.shape.0,
@@ -208,10 +213,12 @@ pub async fn add(
     name: &str,
     description: &str,
     needs_review: bool,
+    by: UserId,
 ) -> Result<TypeId, Error> {
     let id = TypeId::new();
     sqlx::query(
-        "insert into content_types (project_id, id, kind, key, name, description, needs_review) values ($1, $2, $3, $4, $5, $6, $7)",
+        "insert into content_types (project_id, id, kind, key, name, description, needs_review, changed_at, changed_by)
+         values ($1, $2, $3, $4, $5, $6, $7, now(), $8)",
     )
     .bind(db.project)
     .bind(id)
@@ -220,9 +227,47 @@ pub async fn add(
     .bind(name)
     .bind(description)
     .bind(needs_review)
+    .bind(by)
     .execute(&mut **db)
     .await?;
     Ok(id)
+}
+
+/// Keeps what the fields are now as the next version. Without a difference there is none.
+/// The caller holds `lock`, so two changes cannot take the same number.
+pub async fn keep_version(db: &mut ProjectDb, id: TypeId, by: UserId) -> Result<(), Error> {
+    sqlx::query(
+        "with fields as (
+             select jsonb_build_object('fields', coalesce(jsonb_agg(jsonb_build_object(
+                 'id', f.id, 'key', f.key, 'slot', f.slot, 'earlier', f.earlier, 'name', f.name, 'help', f.help, 'shape', f.shape,
+                 'settings', f.settings, 'required', f.required, 'localized', f.localized, 'retired_at', f.retired_at)
+                 order by f.position, f.id), '[]')) as definition
+             from content_fields f where f.project_id = $1 and f.type_id = $2
+         ), next as (
+             update content_types t set version = t.version + 1, changed_at = now(), changed_by = $3
+             from fields where t.project_id = $1 and t.id = $2 and not exists (
+                 select 1 from type_versions v where v.project_id = $1 and v.type_id = $2
+                 and v.number = t.version and v.definition = fields.definition)
+             returning t.version
+         )
+         insert into type_versions (project_id, type_id, number, definition, hash, published_by)
+         select $1, $2, next.version, fields.definition, sha256(convert_to(fields.definition::text, 'UTF8')), $3 from next, fields",
+    )
+    .bind(db.project)
+    .bind(id)
+    .bind(by)
+    .execute(&mut **db)
+    .await?;
+    sqlx::query(
+        "delete from type_versions v using content_types t
+         where v.project_id = $1 and v.type_id = $2 and t.project_id = $1 and t.id = $2 and v.number <= t.version - $3",
+    )
+    .bind(db.project)
+    .bind(id)
+    .bind(KEPT_VERSIONS)
+    .execute(&mut **db)
+    .await?;
+    Ok(())
 }
 
 pub async fn change(
@@ -232,9 +277,11 @@ pub async fn change(
     description: &str,
     preview_path: Option<&str>,
     needs_review: bool,
+    by: UserId,
 ) -> Result<(), Error> {
     sqlx::query(
-        "update content_types set name = $3, description = $4, preview_path = $5, needs_review = $6 where project_id = $1 and id = $2",
+        "update content_types set name = $3, description = $4, preview_path = $5, needs_review = $6, changed_at = now(), changed_by = $7
+         where project_id = $1 and id = $2",
     )
     .bind(db.project)
     .bind(id)
@@ -242,6 +289,7 @@ pub async fn change(
     .bind(description)
     .bind(preview_path)
     .bind(needs_review)
+    .bind(by)
     .execute(&mut **db)
     .await?;
     Ok(())
@@ -271,20 +319,21 @@ pub struct FieldValues<'a> {
 /// Goes below the others.
 pub async fn add_field(
     db: &mut ProjectDb,
-    of: TypeId,
+    of: &ContentType,
     key: &str,
     values: FieldValues<'_>,
 ) -> Result<FieldId, Error> {
     let id = FieldId::new();
     sqlx::query(
-        "insert into content_fields (project_id, id, type_id, key, name, help, shape, required, localized, position)
-         select $1, $2, $3, $4, $5, $6, $7, $8, $9, coalesce(max(position) + 1, 0)
+        "insert into content_fields (project_id, id, type_id, key, slot, name, help, shape, required, localized, position)
+         select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, coalesce(max(position) + 1, 0)
          from content_fields where project_id = $1 and type_id = $3",
     )
     .bind(db.project)
     .bind(id)
-    .bind(of)
+    .bind(of.id)
     .bind(key)
+    .bind(stored::free_slot(of, key))
     .bind(values.name)
     .bind(values.help)
     .bind(Json(values.shape))

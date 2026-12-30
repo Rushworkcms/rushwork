@@ -112,15 +112,15 @@ Files have their own hostname, so a script in one could not reach the CMS. Docum
 
 These points have no single requirement in ASVS. They are what can go wrong in a headless CMS.
 
-| Point                                                               | How it is met                                                                               | Test                                                                            |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Websites never get a draft                                          | They read a table of its own, with a database role that has no right to drafts              | `websites_get_what_was_published_and_nothing_else`                              |
-| A preview shows one draft, for 10 minutes                           | A signed token for one entry, checked against the website and the project each time         | `only_a_key_for_drafts_and_a_fresh_token_show_drafts`                           |
-| Nobody publishes to production alone, when a type asks for a review | Approving belongs to one version. Writers cannot approve their own, not even through an app | `somebody_else_has_to_approve`, `an_app_cannot_help_its_maker_to_approve_alone` |
-| A plan does not outlive a permission                                | Everything is asked again at its time                                                       | `a_plan_asks_everything_again_when_its_time_comes`                              |
-| A change to a type does not break a live website                    | Staging and production keep the types of their last release                                 | `a_retired_field_stays_live_until_released`                                     |
-| A release puts online what was shown, and moves no keys             | It holds exact versions of entries and types, and copies nothing else                       | `exactly_the_version_of_the_summary_goes_live`, `a_release_moves_no_secret`     |
-| Nobody can fake a webhook                                           | Every message is signed with a secret of its own, which is not in the database              | `a_webhook_is_signed_and_holds_no_content`                                      |
+| Point                                                               | How it is met                                                                               | Test                                                                                       |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Websites never get a draft                                          | They read a table of its own, with a database role that has no right to drafts              | `websites_get_what_was_published_and_nothing_else`                                         |
+| A preview shows one draft, for 10 minutes                           | A signed token for one entry, checked against the website and the project each time         | `only_a_key_for_drafts_and_a_fresh_token_show_drafts`                                      |
+| Nobody publishes to production alone, when a type asks for a review | Approving belongs to one version. Writers cannot approve their own, not even through an app | `somebody_else_has_to_approve`, `an_app_cannot_help_its_maker_to_approve_alone`            |
+| A plan does not outlive a permission                                | Everything is asked again at its time                                                       | `a_plan_asks_everything_again_when_its_time_comes`                                         |
+| A change to a type does not break a live website                    | Staging and production keep the types of their last release                                 | `a_retired_field_stays_live_until_released`, `renamed_fields_keep_their_values_everywhere` |
+| A release puts online what was shown, and moves no keys             | It holds exact versions of entries and types, and copies nothing else                       | `exactly_the_version_of_the_summary_goes_live`, `a_release_moves_no_secret`                |
+| Nobody can fake a webhook                                           | Every message is signed with a secret of its own, which is not in the database              | `a_webhook_is_signed_and_holds_no_content`                                                 |
 
 ## Webhooks and apps
 

@@ -24,16 +24,20 @@ const SHORT = {
   retired: "is retired",
   gone: "goes away",
   changed: "has other rules",
+  renamed: "has a new API name",
+  kind_changed: "holds another kind of value",
 };
 
 /** What is different about a type, in a few words. */
 export const inShort = ({ state, fields, changes }) =>
   state === "new" ? count(fields, "field") : changes.map(({ name, change }) => `${name} ${SHORT[change]}`).join(". ");
 
-function whatHappens({ name, change, required, filled_in }, from) {
+function whatHappens({ name, change, required, filled_in, old_key, new_key }, from) {
   if (change === "new") return `${name} is new and ${required ? "has to be filled in" : "may be empty"}.`;
   if (change === "restored") return `${name} comes back.`;
   if (change === "changed") return `${name} has other rules.`;
+  if (change === "renamed") return `${name} gets the API name ${new_key}, so websites no longer find it as ${old_key}.`;
+  if (change === "kind_changed") return `${name} holds another kind of value.`;
   const why = change === "retired" ? "is retired" : `does not exist in ${place(from)}`;
   const kept = filled_in
     ? ` ${filled_in} published ${filled_in === 1 ? "entry has" : "entries have"} a value there, and it stays in ${filled_in === 1 ? "its" : "their"} versions.`

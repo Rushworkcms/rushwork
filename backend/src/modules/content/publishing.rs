@@ -10,6 +10,7 @@ use super::{
     entries,
     reviews::{self, Version},
     shape::Schema,
+    stored::{self, Stored},
     types,
 };
 use crate::{
@@ -106,7 +107,29 @@ pub fn deleted() -> Error {
 pub struct Types {
     pub newest: Schema,
     /// `None` when they are the same.
-    released: Option<Schema>,
+    released: Option<Released>,
+}
+
+struct Released {
+    own: Schema,
+    /// The same with the keys of the newest types, so that a problem names a field as editors know it.
+    named: Schema,
+}
+
+impl Released {
+    fn new(own: Schema, newest: &Schema) -> Self {
+        let mut named = own.clone();
+        for of in named.0.values_mut() {
+            let fields = newest.by_id(of.id).map(|of| &of.fields);
+            for field in &mut of.fields {
+                let now = fields.and_then(|all| all.iter().find(|now| now.id == field.id));
+                if let Some(now) = now {
+                    field.key.clone_from(&now.key);
+                }
+            }
+        }
+        Self { own, named }
+    }
 }
 
 impl Types {
@@ -115,13 +138,12 @@ impl Types {
         environment: EnvironmentId,
         kind: EnvironmentKind,
     ) -> Result<Self, Error> {
-        Ok(Self {
-            newest: types::schema(db).await?,
-            released: match kind {
-                EnvironmentKind::Development => None,
-                _ => Some(types::schema_in(db, environment, kind).await?),
-            },
-        })
+        let newest = types::schema(db).await?;
+        if kind == EnvironmentKind::Development {
+            return Ok(Self::same(newest));
+        }
+        let released = types::schema_in(db, environment, kind).await?;
+        Ok(Self::after(newest, released))
     }
 
     /// For development.
@@ -135,13 +157,19 @@ impl Types {
     /// For a release that brings its own.
     pub fn after(newest: Schema, released: Schema) -> Self {
         Self {
+            released: Some(Released::new(released, &newest)),
             newest,
-            released: Some(released),
         }
     }
 
     pub fn released(&self) -> &Schema {
-        self.released.as_ref().unwrap_or(&self.newest)
+        let released = self.released.as_ref();
+        released.map_or(&self.newest, |released| &released.own)
+    }
+
+    fn named(&self) -> &Schema {
+        let released = self.released.as_ref();
+        released.map_or(&self.newest, |released| &released.named)
     }
 }
 
@@ -156,7 +184,9 @@ pub fn not_released() -> Error {
 pub struct Ready {
     pub number: i32,
     pub main: bool,
+    /// Its keys are those of the newest types.
     pub checked: Checked,
+    pub document: Stored,
     /// Names of fields that are filled in and not released there.
     pub left_out: Vec<String>,
 }
@@ -166,19 +196,22 @@ pub fn fit(
     types: &Types,
     of: TypeId,
     number: i32,
-    mut values: Map<String, Value>,
+    mut stored: Stored,
     main: bool,
 ) -> Result<Ready, Error> {
     let newest = types.newest.by_id(of).ok_or(Error::Internal)?;
-    let released = types.released().by_id(of).ok_or_else(not_released)?;
+    let released = types.named().by_id(of).ok_or_else(not_released)?;
     let mut left_out = Vec::new();
     if types.released.is_some() {
-        leave_out(types, (newest, released), &mut values, &mut left_out);
+        let values = stored.by_slot_mut();
+        leave_out(types, (newest, released), values, &mut left_out);
     }
-    match document::check(types.released(), released, &values, main, Purpose::Publish) {
+    let values = stored.read(types.named(), released);
+    match document::check(types.named(), released, &values, main, Purpose::Publish) {
         Ok(checked) => Ok(Ready {
             number,
             main,
+            document: Stored::write(types.named(), released, &checked.document),
             checked,
             left_out,
         }),
@@ -196,19 +229,19 @@ pub fn fit(
     }
 }
 
-/// Takes away the values whose field the environment does not know, also inside components.
+/// Takes away the values whose field the environment does not know, also inside components. Both know them by their slots.
 fn leave_out(
     types: &Types,
     (newest, released): (&ContentType, &ContentType),
     values: &mut Map<String, Value>,
     left_out: &mut Vec<String>,
 ) {
-    values.retain(|key, _| {
-        let known = |of: &ContentType| of.fields.iter().any(|field| field.key == *key);
+    values.retain(|slot, _| {
+        let known = |of: &ContentType| of.fields.iter().any(|field| field.slot == *slot);
         if known(released) || !known(newest) {
             return true;
         }
-        let field = newest.fields.iter().find(|field| field.key == *key);
+        let field = newest.fields.iter().find(|field| field.slot == *slot);
         // Nobody misses a field that came and went between two releases.
         if let Some(field) = field.filter(|field| field.active())
             && !left_out.contains(&field.name)
@@ -219,16 +252,17 @@ fn leave_out(
     });
     for field in &released.fields {
         let allowed = field.shape.components();
-        let parts = match values.get_mut(&field.key) {
+        let parts = match values.get_mut(&field.slot) {
             Some(Value::Array(parts)) if !allowed.is_empty() => parts.iter_mut().collect(),
             Some(part) if !allowed.is_empty() => vec![part],
             _ => Vec::new(),
         };
-        for part in parts.into_iter().filter_map(Value::as_object_mut) {
-            let name = part.get("_type").and_then(Value::as_str);
-            let name = name.or(allowed.first().copied()).unwrap_or_default();
-            let (newest, released) = (types.newest.get(name), types.released().get(name));
-            if let (Some(newest), Some(released)) = (newest, released) {
+        for part in parts {
+            let name = stored::component(&allowed, part).unwrap_or_default();
+            let (newest, released) = (types.newest.get(name), types.named().get(name));
+            if let (Some(newest), Some(released), Some(part)) =
+                (newest, released, part.as_object_mut())
+            {
                 leave_out(types, (newest, released), part, left_out);
             }
         }
@@ -345,7 +379,10 @@ pub(super) async fn write(
     before: Option<&str>,
 ) -> Result<(), Error> {
     let Ready {
-        number, checked, ..
+        number,
+        checked,
+        document,
+        ..
     } = ready;
     sqlx::query(
         "insert into published_documents (project_id, environment_id, entry_id, language, type_id, number, slug, document, published_by, left_out)
@@ -361,7 +398,7 @@ pub(super) async fn write(
     .bind(of.id)
     .bind(number)
     .bind(checked.slug.as_ref().map(|(_, slug)| slug))
-    .bind(Json(&checked.document))
+    .bind(Json(document))
     .bind(new.user)
     .bind(!ready.left_out.is_empty())
     .execute(&mut **db)

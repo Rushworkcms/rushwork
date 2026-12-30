@@ -1166,6 +1166,9 @@ async fn an_old_release_says_what_it_did_until_the_project_is_erased() {
     let older = site.get("/releases?before=2").await.body;
     assert_eq!(older["releases"][0]["number"], 1);
 
+    let draft = "insert into type_drafts (project_id, type_id, definition, based_on) select project_id, id, '{}', version from content_types returning 1";
+    assert_eq!(site.test.as_owner(draft).await.len(), 1);
+    assert!(site.test.really("select count(*) from type_versions").await > 0);
     let name = json!({ "name": "Example site" });
     let deleted = site.write("DELETE", "", name).await;
     assert_eq!(deleted.status, 200, "{deleted:?}");
@@ -1174,6 +1177,6 @@ async fn an_old_release_says_what_it_did_until_the_project_is_erased() {
     let run = "update outbox_jobs set run_at = now() where kind = 'erase_project' returning 1";
     site.test.as_owner(run).await;
     site.test.send_mail().await;
-    let left = "select (select count(*) from projects) + (select count(*) from releases) + (select count(*) from release_items) + (select count(*) from environment_types)";
+    let left = "select (select count(*) from projects) + (select count(*) from releases) + (select count(*) from release_items) + (select count(*) from environment_types) + (select count(*) from type_versions) + (select count(*) from type_drafts)";
     assert_eq!(site.test.really(left).await, 0);
 }

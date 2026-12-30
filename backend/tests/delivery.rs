@@ -1083,3 +1083,225 @@ async fn a_pass_of_the_explorer_reads_no_draft() {
     let answer = site.post("/explorer/pass", body).await;
     expect(&answer, 409, "environment_archived");
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn renamed_fields_keep_their_values_everywhere() {
+    let mut site = Site::new().await;
+    let own = site.new_key("secret", "development", false).await;
+    let live = site.key.clone();
+    let quote = json!({ "_type": "quote", "_key": "q", "text": "Said" });
+    let first = json!({ "headline": "First", "address": "first", "price": 1, "day": "2026-01-01", "sections": [quote] });
+    let entry = site.article(first.clone()).await;
+    site.publish_to("development", &entry, "en", 1).await;
+    site.publish(&entry, "en", 1).await;
+    let path = "/content/article/first";
+    let before = site.ask(&live, path, &[]).await.body["content"].clone();
+
+    // Two fields swap their keys, which works only within one statement. A field of a component gets a new one too.
+    let rename = "update content_fields set key = case key
+        when 'price' then 'day' when 'day' then 'price' when 'headline' then 'name' when 'address' then 'link' when 'text' then 'words' else key end returning 1";
+    site.test.as_owner(rename).await;
+    let quote = json!({ "_type": "quote", "_key": "q", "words": "Said" });
+    let renamed = json!({ "name": "First", "link": "first", "day": 1, "price": "2026-01-01", "sections": [quote] });
+    let shown = site
+        .get(&format!("/entries/{entry}/document?language=en&number=1"))
+        .await;
+    assert_eq!(shown.body["document"], renamed);
+
+    // Development has the new names, and production the old ones until a release.
+    let there = site.ask(&own, path, &[]).await.body["content"].clone();
+    assert_eq!(there["day"], 1, "{there}");
+    assert_eq!(there["price"], "2026-01-01");
+    assert_eq!(there["sections"][0]["words"], "Said");
+    assert!(there["sections"][0].get("text").is_none());
+    assert_eq!(site.ask(&live, path, &[]).await.body["content"], before);
+    for (key, query, found) in [
+        (&own, "where.day=1&sort=day", 1),
+        (&own, "where.day.from=2", 0),
+        (&own, "where.price.from=2026-01-01&sort=-price", 1),
+        (&live, "where.price=1&sort=price", 1),
+        (&live, "where.price.from=2", 0),
+        (&live, "where.day.to=2026-01-01&sort=-day", 1),
+    ] {
+        let list = format!("/content/article?{query}");
+        let answer = site.ask(key, &list, &[]).await;
+        assert_eq!(answer.body["total"], found, "{query} {answer:?}");
+    }
+    let old_name = "/content/article?where.headline=First";
+    expect(&site.ask(&own, old_name, &[]).await, 422, "invalid_fields");
+    let some = site.ask(&own, &format!("{path}?fields=name"), &[]).await;
+    assert_eq!(some.body["content"], json!({ "name": "First" }));
+
+    // The same document again is no new version, and one with the old names is refused.
+    let document = format!("/entries/{entry}/document");
+    let save = |number: i32, document: &Value| json!({ "language": "en", "number": number, "document": document });
+    let same = site.post(&document, save(1, &renamed)).await;
+    assert_eq!(same.body["number"], 1, "{same:?}");
+    let old = site.post(&document, save(1, &first)).await;
+    expect(&old, 422, "invalid_content");
+
+    // What was written after the change goes to production under its own names.
+    let mut second = renamed.clone();
+    second["day"] = json!(2);
+    second["sections"][0]["words"] = json!("Said again");
+    site.save(&entry, "en", 1, second.clone()).await;
+    site.publish(&entry, "en", 2).await;
+    let there = site.ask(&live, path, &[]).await.body["content"].clone();
+    assert_eq!(there["price"], 2, "{there}");
+    assert_eq!(there["day"], "2026-01-01");
+    assert_eq!(there["sections"][0]["text"], "Said again");
+    let stored = "select count(*) from entry_versions v join published_documents p on p.document = v.document and v.number = 2
+        where v.document ->> 'price' = '2' and v.document #>> '{sections,0,text}' = 'Said again'";
+    assert_eq!(site.test.really(stored).await, 1);
+
+    // A problem names the field as editors know it now.
+    let empty = json!({ "link": "first" });
+    site.save(&entry, "en", 2, empty).await;
+    let body = json!({ "environment": "production", "language": "en", "number": 3 });
+    let refused = site.post(&format!("/entries/{entry}/publish"), body).await;
+    assert_eq!(refused.status, 422, "{refused:?}");
+    assert_eq!(
+        refused.body["error"]["problems"],
+        json!([{ "path": "name", "problem": "required" }])
+    );
+
+    // A new field with a name that was free again does not get the values of the renamed one.
+    let types = site.get("/types").await.body;
+    let types = types["types"].as_array().unwrap();
+    let article = types.iter().find(|of| of["key"] == "article").unwrap();
+    let article = text(&article["id"]);
+    site.field(&article, "address", json!({ "kind": "text" }), false)
+        .await;
+    let there = site.ask(&own, path, &[]).await.body["content"].clone();
+    assert!(there.get("address").is_none(), "{there}");
+    let slot = "select count(*) from content_fields where key = 'address' and slot = 'address_2'";
+    assert_eq!(site.test.really(slot).await, 1);
+
+    // An address that was renamed still comes back with its entry.
+    for environment in ["production", "development"] {
+        site.unpublish(environment, &entry, "en").await;
+    }
+    let gone = site
+        .write("DELETE", &format!("/entries/{entry}"), json!({}))
+        .await;
+    assert_eq!(gone.status, 200, "{gone:?}");
+    let back = site
+        .post(&format!("/entries/{entry}/restore"), json!({}))
+        .await;
+    assert_eq!(back.status, 200, "{back:?}");
+    let kept = "select count(*) from entry_languages where slug = 'first'";
+    assert_eq!(site.test.really(kept).await, 1);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_release_brings_new_names_without_touching_entries() {
+    let mut site = Site::new().await;
+    let live = site.key.clone();
+    let document = json!({ "headline": "First", "address": "first", "price": 1 });
+    let entry = site.article(document).await;
+    site.publish(&entry, "en", 1).await;
+    let rename = "update content_fields set key = 'cost' where key = 'price' returning 1";
+    site.test.as_owner(rename).await;
+    let base = site.base.clone();
+    let production = site.owner.environment(&base, "production").await;
+    let found = format!("/environments/{production}/promotions?from=development");
+    let found = site.get(&found).await.body;
+    assert_eq!(
+        found["types"][0]["changes"],
+        json!([{ "name": "price", "change": "renamed", "required": false, "old_key": "price", "new_key": "cost" }]),
+        "{found}"
+    );
+    let stored = "select count(*) from published_documents where document ->> 'price' = '1'";
+    assert_eq!(site.test.really(stored).await, 1);
+    site.release_types().await;
+    assert_eq!(site.test.really(stored).await, 1);
+    let there = site.ask(&live, "/content/article/first", &[]).await;
+    assert_eq!(there.body["content"]["cost"], 1, "{there:?}");
+    assert!(there.body["content"].get("price").is_none());
+    let list = site.ask(&live, "/content/article?where.cost=1", &[]).await;
+    assert_eq!(list.body["total"], 1, "{list:?}");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn websites_get_the_same_answers_after_the_update() {
+    use sqlx::{Connection, Row};
+    let mut site = Site::new().await;
+    let own = site.new_key("secret", "development", false).await;
+    let live = site.key.clone();
+    let quote = json!({ "_type": "quote", "_key": "q", "text": "Said" });
+    let mut entries = Vec::new();
+    for number in 1..4 {
+        let document = json!({ "headline": format!("Story {number}"), "address": format!("story-{number}"), "price": number,
+            "day": "2026-01-01", "tags": ["new"], "related": entries, "sections": [quote] });
+        let entry = site.article(document).await;
+        site.publish_to("development", &entry, "en", 1).await;
+        site.publish(&entry, "en", 1).await;
+        entries.push(entry);
+    }
+    // Development goes on without a field, so its types differ from the copy in production.
+    let types = site.get("/types").await.body;
+    let fields = types["types"][0]["fields"].as_array().unwrap();
+    let day = fields.iter().find(|field| field["key"] == "day").unwrap();
+    let retired = format!("/fields/{}/retire", text(&day["id"]));
+    assert_eq!(site.post(&retired, json!({})).await.status, 200);
+
+    let questions = [
+        "/content/article?sort=-price",
+        "/content/article?where.price.from=2&fields=headline,price",
+        "/content/article?where.tags=new&sort=headline",
+        "/content/article/story-3?include=1",
+    ];
+    let mut before = Vec::new();
+    for key in [&own, &live] {
+        for path in questions {
+            let answer = site.ask(key, path, &[]).await;
+            assert_eq!(answer.status, 200, "{answer:?}");
+            before.push(answer.body);
+        }
+    }
+
+    let (name, owner_url) = Test::before(18).await;
+    site.test.copy_to(&name).await;
+    let mut owner = sqlx::PgConnection::connect(&owner_url).await.unwrap();
+    // A copy from before knows nothing of slots.
+    sqlx::raw_sql(
+        "alter table environment_types no force row level security;
+         update environment_types set types = (select jsonb_agg(of - 'slots') from jsonb_array_elements(types) of);
+         alter table environment_types force row level security;",
+    )
+    .execute(&mut owner)
+    .await
+    .unwrap();
+    rushwork::database::migrate(&owner_url.clone().into())
+        .await
+        .unwrap();
+    site.test = Test::on(name, owner_url, &[]).await;
+    site.owner = site.test.browser();
+    let copies = "select count(*) from environment_types where types::text like '%slot%'";
+    assert_eq!(site.test.really(copies).await, 0);
+    let mut after = Vec::new();
+    for key in [&own, &live] {
+        for path in questions {
+            after.push(site.ask(key, path, &[]).await.body);
+        }
+    }
+    assert_eq!(before, after);
+
+    let kept = "select t.key, t.version, jsonb_array_length(v.definition -> 'fields'), v.hash = sha256(convert_to(v.definition::text, 'UTF8')),
+            (select count(*) from content_fields f where f.type_id = t.id and f.slot = f.key)
+         from content_types t join type_versions v on v.type_id = t.id order by 1";
+    let kept: Vec<(String, i32, i32, bool, i64)> = site
+        .test
+        .as_owner(kept)
+        .await
+        .iter()
+        .map(|row| (row.get(0), row.get(1), row.get(2), row.get(3), row.get(4)))
+        .collect();
+    let first = |key: &str, fields: i32| (key.to_owned(), 1, fields, true, i64::from(fields));
+    assert_eq!(kept, [first("article", 8), first("quote", 2)]);
+    let open = "select count(*) from pg_class where relnamespace = 'public'::regnamespace and relrowsecurity and not relforcerowsecurity";
+    assert_eq!(site.test.really(open).await, 0);
+}

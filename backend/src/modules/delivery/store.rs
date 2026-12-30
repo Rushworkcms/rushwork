@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -17,7 +17,7 @@ use super::{
 use crate::{
     error::Error,
     modules::{
-        content::shape::Schema,
+        content::{shape::Schema, stored::Stored},
         projects::{
             access::ProjectDb,
             ids::{EntryId, TypeId},
@@ -39,7 +39,7 @@ pub struct Scope {
 /// What the main language of a type shares with the others.
 #[derive(Serialize)]
 struct Sharing {
-    /// The fields that each language has for itself.
+    /// The slots of the fields that each language has for itself.
     own: Vec<String>,
     address: bool,
 }
@@ -69,7 +69,7 @@ impl Scope {
                     .map(|(key, of)| {
                         let own = of.fields.iter().filter(|field| field.localized);
                         let sharing = Sharing {
-                            own: own.map(|field| field.key.clone()).collect(),
+                            own: own.map(|field| field.slot.clone()).collect(),
                             address: of.shares_address(),
                         };
                         (key.clone(), sharing)
@@ -89,7 +89,7 @@ pub struct Row {
     pub slug: Option<String>,
     pub first_published_at: OffsetDateTime,
     pub published_at: OffsetDateTime,
-    pub document: Json<Map<String, Value>>,
+    pub document: Json<Stored>,
 }
 
 /// The newest copy of each entry and language among the environments in $2.
@@ -185,8 +185,8 @@ macro_rules! filtered {
     () => {
         "where l.type_id = $6 and l.language = $7 and ($8 = '{}' or d.document @> $8)
          and not exists (
-             select 1 from unnest($9::text[], $10::jsonb[], $11::jsonb[]) r (key, least, most)
-             where d.document -> r.key is null or d.document -> r.key < r.least or d.document -> r.key > r.most)"
+             select 1 from unnest($9::text[], $10::jsonb[], $11::jsonb[]) r (slot, least, most)
+             where d.document -> r.slot is null or d.document -> r.slot < r.least or d.document -> r.slot > r.most)"
     };
 }
 
@@ -213,10 +213,10 @@ pub async fn list(
     sqlx::query("set local plan_cache_mode = force_custom_plan")
         .execute(&mut **db)
         .await?;
-    let keys: Vec<&str> = filters
+    let slots: Vec<&str> = filters
         .ranges
         .iter()
-        .map(|range| range.key.as_str())
+        .map(|range| range.slot.as_str())
         .collect();
     let ends = |end: fn(&super::query::Range) -> &Option<Value>| -> Vec<Option<Json<&Value>>> {
         let ends = filters.ranges.iter().map(end);
@@ -233,7 +233,7 @@ pub async fn list(
         .bind(of)
         .bind(place.language)
         .bind(Json(&filters.equal))
-        .bind(&keys)
+        .bind(&slots)
         .bind(&least)
         .bind(&most)
         .fetch_one(&mut **db)
@@ -257,7 +257,7 @@ pub async fn list(
         .bind(of)
         .bind(place.language)
         .bind(Json(&filters.equal))
-        .bind(&keys)
+        .bind(&slots)
         .bind(&least)
         .bind(&most)
         .bind(&filters.sort)

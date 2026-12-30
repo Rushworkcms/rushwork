@@ -159,7 +159,15 @@ const MOVED_TYPES = [
   aboutType(NOTICE, { state: "new", fields: 1 }),
   aboutType(
     { ...QUOTE, name: LONG },
-    { changes: [changed(LONG, "changed"), changed("Person", "restored"), changed("Source", "gone")] },
+    {
+      changes: [
+        changed(LONG, "changed"),
+        changed("Person", "restored"),
+        changed("Source", "gone"),
+        changed("Price", "renamed"),
+        changed("Size", "kind_changed"),
+      ],
+    },
   ),
 ];
 const inLanguage = (language, number, before = null) => ({ language, number, before });

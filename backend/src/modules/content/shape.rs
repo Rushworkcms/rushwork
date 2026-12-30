@@ -273,6 +273,7 @@ pub(super) mod tests {
         Field {
             id: FieldId::new(),
             key: key.to_owned(),
+            slot: key.to_owned(),
             name: key.to_owned(),
             help: String::new(),
             shape,

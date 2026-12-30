@@ -38,7 +38,8 @@ fn same_shape(one: &Shape, other: &Shape) -> bool {
     }
 }
 
-fn change(new: Option<&Field>, old: Option<&Field>) -> Option<FieldChange> {
+/// A field can have another key and other rules at once.
+fn change(new: Option<&Field>, old: Option<&Field>) -> Vec<FieldChange> {
     let (new_active, old_active) = (
         new.is_some_and(Field::active),
         old.is_some_and(Field::active),
@@ -48,13 +49,22 @@ fn change(new: Option<&Field>, old: Option<&Field>) -> Option<FieldChange> {
             let same = same_shape(&new.shape, &old.shape)
                 && new.required == old.required
                 && new.localized == old.localized;
-            (!same).then_some(FieldChange::Changed)
+            let mut changes = Vec::new();
+            if new.key != old.key {
+                changes.push(FieldChange::Renamed);
+            }
+            if !old.shape.may_become(&new.shape) {
+                changes.push(FieldChange::KindChanged);
+            } else if !same {
+                changes.push(FieldChange::Changed);
+            }
+            changes
         }
-        (_, Some(_)) if new_active => Some(FieldChange::Restored),
-        (_, None) if new_active => Some(FieldChange::New),
-        (Some(_), _) if old_active => Some(FieldChange::Retired),
-        (None, _) if old_active => Some(FieldChange::Gone),
-        _ => None,
+        (_, Some(_)) if new_active => vec![FieldChange::Restored],
+        (_, None) if new_active => vec![FieldChange::New],
+        (Some(_), _) if old_active => vec![FieldChange::Retired],
+        (None, _) if old_active => vec![FieldChange::Gone],
+        _ => Vec::new(),
     }
 }
 
@@ -62,24 +72,26 @@ fn change(new: Option<&Field>, old: Option<&Field>) -> Option<FieldChange> {
 pub fn difference(new: &ContentType, old: Option<&ContentType>) -> Option<TypeDifference> {
     // A type that was deleted and made again has the same key, and none of the old entries.
     let old = old.filter(|old| old.id == new.id);
-    let find =
-        |of: &ContentType, key: &str| of.fields.iter().find(|field| field.key == key).cloned();
+    fn find<'a>(of: &'a ContentType, field: &Field) -> Option<&'a Field> {
+        of.fields.iter().find(|other| other.id == field.id)
+    }
     let mut changes = Vec::new();
     if let Some(old) = old {
-        let gone = old
-            .fields
-            .iter()
-            .filter(|field| find(new, &field.key).is_none());
+        let gone = old.fields.iter().filter(|field| find(new, field).is_none());
         for field in new.fields.iter().chain(gone) {
-            let now = find(new, &field.key);
-            let change = change(now.as_ref(), find(old, &field.key).as_ref());
-            changes.extend(change.map(|change| ChangedField {
-                name: field.name.clone(),
-                change,
-                required: field.required,
-                filled_in: None,
-                key: field.key.clone(),
-            }));
+            let before = find(old, field);
+            for change in change(find(new, field), before) {
+                let renamed = before.filter(|_| change == FieldChange::Renamed);
+                changes.push(ChangedField {
+                    name: field.name.clone(),
+                    change,
+                    required: field.required,
+                    filled_in: None,
+                    old_key: renamed.map(|before| before.key.clone()),
+                    new_key: renamed.map(|_| field.key.clone()),
+                    slot: before.unwrap_or(field).slot.clone(),
+                });
+            }
         }
         if changes.is_empty() {
             return None;
@@ -218,8 +230,23 @@ mod tests {
         };
         assert_eq!(with(&words), None);
         assert_eq!(
-            with(&|new| new.fields[1] = choice("Strong", "bold")),
+            with(&|new| new.fields[1].shape = choice("Strong", "bold").shape),
             Some(vec![FieldChange::Changed])
+        );
+        assert_eq!(
+            with(&|new| new.fields[0].key = "headline".to_owned()),
+            Some(vec![FieldChange::Renamed])
+        );
+        assert_eq!(
+            with(&|new| {
+                new.fields[0].key = "headline".to_owned();
+                new.fields[0].required = true;
+            }),
+            Some(vec![FieldChange::Renamed, FieldChange::Changed])
+        );
+        assert_eq!(
+            with(&|new| new.fields[0].shape = Shape::Date {}),
+            Some(vec![FieldChange::KindChanged])
         );
         assert_eq!(
             with(&|new| new.fields[0].required = true),
@@ -241,7 +268,7 @@ mod tests {
         assert_eq!(with(&|new| new.fields.push(retired.clone())), None);
         assert_eq!(
             change(Some(&text()), Some(&retired)),
-            Some(FieldChange::Restored)
+            [FieldChange::Restored]
         );
         assert_eq!(difference(&old, None).unwrap().state, Difference::New);
         assert_eq!(

@@ -12,5 +12,6 @@ pub mod releases;
 pub mod reviews;
 pub mod rich_text;
 pub mod shape;
+pub mod stored;
 pub mod types;
 pub mod workflow;

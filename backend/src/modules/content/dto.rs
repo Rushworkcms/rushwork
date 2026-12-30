@@ -31,6 +31,9 @@ pub struct Field {
     /// The name in the API. It never changes.
     #[schema(example = "headline")]
     pub key: String,
+    /// The name of its value inside stored documents. `stored::TypeCopy` keeps it, and no answer shows it.
+    #[serde(skip)]
+    pub slot: String,
     /// The name that editors see.
     #[schema(example = "Headline")]
     pub name: String,

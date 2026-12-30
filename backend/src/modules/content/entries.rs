@@ -2,12 +2,15 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use sqlx::{PgPool, types::Json};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::dto::{EntriesQuery, EntryLanguage, EntryRow, Version};
+use super::{
+    dto::{EntriesQuery, EntryLanguage, EntryRow, Version},
+    stored::Stored,
+};
 use crate::{
     error::Error,
     middleware::client::Client,
@@ -277,8 +280,8 @@ pub async fn document(
     id: EntryId,
     language: &str,
     number: Option<i32>,
-) -> Result<Option<(i32, Map<String, Value>)>, Error> {
-    let row: Option<(i32, Json<Map<String, Value>>)> = sqlx::query_as(
+) -> Result<Option<(i32, Stored)>, Error> {
+    let row: Option<(i32, Json<Stored>)> = sqlx::query_as(
         "select number, document from entry_versions
          where project_id = $1 and entry_id = $2 and language = $3 and ($4::integer is null or number = $4)
          order by number desc limit 1",
@@ -332,7 +335,7 @@ pub struct NewVersion<'a> {
     pub of: TypeId,
     pub language: &'a str,
     pub number: i32,
-    pub document: &'a Map<String, Value>,
+    pub document: &'a Stored,
     pub title: Option<&'a str>,
     pub slug: Option<&'a str>,
     pub references: &'a [Uuid],
@@ -485,7 +488,7 @@ pub async fn restore(
     db: &mut ProjectDb,
     id: EntryId,
     of: TypeId,
-    slug_field: Option<&str>,
+    slug_slot: Option<&str>,
 ) -> Result<(), Error> {
     sqlx::query(
         "update entries set deleted_at = null, deleted_by = null, erase_at = null where project_id = $1 and id = $2",
@@ -494,7 +497,7 @@ pub async fn restore(
     .bind(id)
     .execute(&mut **db)
     .await?;
-    let Some(field) = slug_field else {
+    let Some(slot) = slug_slot else {
         return Ok(());
     };
     let written = sqlx::query_scalar(
@@ -509,7 +512,7 @@ pub async fn restore(
         let Some((_, document)) = document(db, id, &language, None).await? else {
             continue;
         };
-        let slug = document.get(field).and_then(Value::as_str);
+        let slug = document.by_slot().get(slot).and_then(Value::as_str);
         if slug.is_some() && claim_slug(db, id, of, &language, slug).await? {
             sqlx::query(
                 "update entry_languages set slug = $4 where project_id = $1 and entry_id = $2 and language = $3",

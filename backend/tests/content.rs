@@ -826,3 +826,96 @@ async fn nothing_links_to_an_entry_that_is_being_deleted() {
         [("related".to_owned(), "unknown_entry".to_owned())]
     );
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn each_change_of_a_type_is_kept_and_none_can_be_altered() {
+    let mut site = Site::new().await;
+    let note = site.add_type("collection", "note").await;
+    let versions = "select count(*) from type_versions v join content_types t on t.id = v.type_id where t.key = 'note'";
+    assert_eq!(site.test.really(versions).await, 0);
+    let text = json!({ "kind": "text" });
+    let first = site.field(&note, "first", text.clone(), json!({})).await;
+    let second = site.field(&note, "second", text.clone(), json!({})).await;
+    let path = format!("/fields/{first}");
+    let named = json!({ "name": "Better", "shape": text });
+    // The second time nothing is different.
+    for _ in 0..2 {
+        let changed = site.write("PATCH", &path, named.clone()).await;
+        assert_eq!(changed.status, 200, "{changed:?}");
+    }
+    assert_eq!(site.test.really(versions).await, 3);
+    for _ in 0..2 {
+        site.post(&format!("{path}/retire"), json!({})).await;
+    }
+    site.post(&format!("{path}/restore"), json!({})).await;
+    let order = json!({ "fields": [second, first] });
+    let ordered = site.post(&format!("/types/{note}/order"), order).await;
+    assert_eq!(ordered.status, 200, "{ordered:?}");
+    assert_eq!(site.test.really(versions).await, 6);
+    let newest = "select count(*) from type_versions v join content_types t on t.id = v.type_id and t.version = v.number
+        where t.key = 'note' and v.number = 6 and v.definition #>> '{fields,0,key}' = 'second' and v.published_by = t.changed_by
+        and v.hash = sha256(convert_to(v.definition::text, 'UTF8'))";
+    assert_eq!(site.test.really(newest).await, 1);
+
+    // No answer says where a value is stored, and nobody can choose it.
+    let all = site.get("/types").await;
+    assert!(!all.body.to_string().contains("slot"));
+    for name in ["slot", "earlier", "version"] {
+        let body = json!({ "key": "third", "name": "Third", "shape": text, name: "first" });
+        let refused = site.post(&format!("/types/{note}/fields"), body).await;
+        assert!(refused.status.is_client_error(), "{name} {refused:?}");
+    }
+
+    // Two hundred stay, and the server cannot delete one of those.
+    site.test
+        .as_owner(
+            "with old as (select v.* from type_versions v join content_types t on t.id = v.type_id where t.key = 'note' and v.number = 6),
+             more as (insert into type_versions (project_id, type_id, number, definition, hash)
+                 select project_id, type_id, number, definition, hash from (select project_id, type_id, definition, hash from old) o, generate_series(7, 250) number)
+             update content_types set version = 250 where key = 'note' returning 1",
+        )
+        .await;
+    site.post(&format!("{path}/retire"), json!({})).await;
+    let kept = "select count(*) from type_versions v join content_types t on t.id = v.type_id where t.key = 'note' and v.number between 52 and 251";
+    assert_eq!(site.test.really(kept).await, 200);
+    assert_eq!(site.test.really(versions).await, 200);
+
+    // Another project sees none of it, and can add nothing to it.
+    let other = site.owner.project("Other site").await;
+    site.test
+        .as_owner("insert into type_drafts (project_id, type_id, definition, based_on) select project_id, id, '{}', 1 from content_types returning 1")
+        .await;
+    let theirs = site
+        .test
+        .as_owner("select project_id::text from content_types where key = 'note'");
+    let theirs: String = sqlx::Row::get(&theirs.await[0], 0);
+    let mut db = site.test.database.begin().await.unwrap();
+    sqlx::query("select set_config('rushwork.project', (select id::text from projects where slug = $1), true)")
+        .bind(other)
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    for sql in [
+        "select 1 from type_versions",
+        "select 1 from type_drafts",
+        "update type_drafts set revision = 9",
+        "delete from type_drafts",
+        "delete from type_versions",
+    ] {
+        let done = sqlx::query(sql).execute(&mut *db).await.unwrap();
+        assert_eq!(done.rows_affected(), 0, "{sql}");
+    }
+    let foreign = sqlx::query("insert into type_versions (project_id, type_id, number, definition, hash) values ($1, $2, 900, '{}', sha256(''))")
+        .bind(uuid::Uuid::parse_str(&theirs).unwrap())
+        .bind(uuid::Uuid::parse_str(&note).unwrap())
+        .execute(&mut *db)
+        .await;
+    let altered = sqlx::query("update type_versions set definition = '{}'")
+        .execute(&site.test.database)
+        .await;
+    for refused in [foreign, altered] {
+        let error = refused.unwrap_err();
+        assert_eq!(error.as_database_error().unwrap().code().unwrap(), "42501");
+    }
+}

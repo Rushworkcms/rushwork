@@ -18,6 +18,7 @@ use super::{
     entries::{self, NewVersion},
     plans, preview, publishing, reviews,
     shape::{self, Schema, Shape},
+    stored::Stored,
     types::{self, FieldValues},
 };
 use crate::{
@@ -135,7 +136,16 @@ pub async fn add_type(
     // Components are part of an entry, so nobody reviews them by themselves.
     let needs_review =
         input.kind != TypeKind::Component && settings::content(&mut db).await?.needs_review;
-    let id = types::add(&mut db, input.kind, &key, &name, &description, needs_review).await?;
+    let id = types::add(
+        &mut db,
+        input.kind,
+        &key,
+        &name,
+        &description,
+        needs_review,
+        access.user(),
+    )
+    .await?;
     access
         .record(&mut db, Action::TypeCreated, ("type", id.0))
         .await?;
@@ -176,6 +186,7 @@ pub async fn change_type(
         &description,
         path.as_deref(),
         input.needs_review,
+        access.user(),
     )
     .await?;
     access
@@ -296,8 +307,9 @@ pub async fn add_field(
         // The field that holds the component decides for all of it.
         localized: input.localized && !component,
     };
-    let field = types::add_field(&mut db, id, &key, values).await?;
+    let field = types::add_field(&mut db, of, &key, values).await?;
     nests_well(&mut db).await?;
+    types::keep_version(&mut db, id, access.user()).await?;
     access
         .record(&mut db, Action::FieldAdded, ("field", field.0))
         .await?;
@@ -364,6 +376,7 @@ pub async fn change_field(
     };
     types::change_field(&mut db, id, values).await?;
     nests_well(&mut db).await?;
+    types::keep_version(&mut db, of.id, access.user()).await?;
     access
         .record(&mut db, Action::FieldChanged, ("field", id.0))
         .await?;
@@ -377,9 +390,11 @@ async fn set_retired(
 ) -> Result<Json<ContentType>, Error> {
     access.may_change(Permission::TypesManage).await?;
     let mut db = access.db_to_change().await?;
+    types::lock(&mut db).await?;
     let schema = types::schema(&mut db).await?;
     let (of, _) = holder(&schema, id)?;
     if types::retire_field(&mut db, id, retired).await? {
+        types::keep_version(&mut db, of.id, access.user()).await?;
         let action = if retired {
             Action::FieldRetired
         } else {
@@ -446,6 +461,7 @@ pub async fn order_fields(
         return Err(changed_meanwhile());
     }
     types::order(&mut db, id, &input.fields).await?;
+    types::keep_version(&mut db, id, access.user()).await?;
     done(db, id).await
 }
 
@@ -718,8 +734,9 @@ async fn save(
     let newest = entries::document(db, draft.entry, draft.language, None).await?;
     let (number, before) = newest.unzip();
     let number = number.unwrap_or(0);
+    let document = Stored::write(schema, of, &checked.document);
     // Saving the same again is no new version, also when it was sent twice by accident.
-    if before.as_ref() == Some(&checked.document) {
+    if before.as_ref() == Some(&document) {
         return Ok(());
     }
     if number != draft.number {
@@ -731,7 +748,7 @@ async fn save(
         of: of.id,
         language: draft.language,
         number: number + 1,
-        document: &checked.document,
+        document: &document,
         title: checked.title.as_deref(),
         slug: slug.map(|(_, slug)| slug.as_str()),
         references: &targets,
@@ -819,13 +836,17 @@ pub async fn read_document(
 ) -> Result<Json<Document>, Error> {
     access.may(Permission::ContentRead).await?;
     let mut db = access.db().await?;
-    entries::read(&mut db, id).await?.ok_or(Error::NotFound)?;
+    let entry = entries::read(&mut db, id).await?.ok_or(Error::NotFound)?;
     types::is_main(&mut db, &query.language)
         .await?
         .ok_or(Error::NotFound)?;
     let found = entries::document(&mut db, id, &query.language, query.number).await?;
     let (number, document) = match found {
-        Some(found) => found,
+        Some((number, document)) => {
+            let schema = types::schema(&mut db).await?;
+            let of = schema.get(&entry.r#type).ok_or(Error::Internal)?;
+            (number, document.read(&schema, of))
+        }
         None if query.number.is_none() => (0, Map::new()),
         None => return Err(Error::NotFound),
     };
@@ -876,6 +897,7 @@ pub async fn save_document(
     save(&access, &mut db, of, &schema, draft, Event::EntrySaved).await?;
     let saved = entries::document(&mut db, id, &input.language, None).await?;
     let (number, document) = saved.ok_or(Error::Internal)?;
+    let document = document.read(&schema, of);
     db.commit().await?;
     Ok(Json(Document {
         language: input.language,
@@ -995,7 +1017,7 @@ pub async fn restore(access: ProjectAccess, Id(id): Id<EntryId>) -> Result<Json<
                 .fields
                 .iter()
                 .find(|field| matches!(field.shape, Shape::Slug {}));
-            slug.map(|field| field.key.as_str())
+            slug.map(|field| field.slot.as_str())
         });
         entries::restore(&mut db, id, head.type_id, slug).await?;
         access

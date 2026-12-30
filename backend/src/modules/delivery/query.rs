@@ -19,11 +19,12 @@ use crate::{
 type Problem = (&'static str, &'static str);
 
 pub struct Range {
-    pub key: String,
+    pub slot: String,
     pub least: Option<Value>,
     pub most: Option<Value>,
 }
 
+/// All of it asks stored documents, so it holds slots and no keys.
 pub struct Filters {
     /// A document that every found one contains.
     pub equal: Value,
@@ -134,11 +135,11 @@ pub fn many(query: Option<&str>, of: &ContentType) -> Result<(Reading, Listing, 
     let sort = listing.sort.as_deref();
     let largest_first = sort.is_some_and(|sort| sort.starts_with('-'));
     let sort = sort.map(|sort| sort.trim_start_matches('-'));
-    if let Some(sort) = sort
-        && !active(of, sort).is_some_and(|field| has_order(&field.shape))
-    {
-        return Err(refuse(("sort", "unknown_field")));
-    }
+    let sort = sort.map(|sort| {
+        let field = active(of, sort).filter(|field| has_order(&field.shape));
+        field.ok_or_else(|| refuse(("sort", "unknown_field")))
+    });
+    let sort = sort.transpose()?;
 
     let mut equal = Map::new();
     let mut ranges: BTreeMap<String, Range> = BTreeMap::new();
@@ -156,14 +157,14 @@ pub fn many(query: Option<&str>, of: &ContentType) -> Result<(Reading, Listing, 
         let value = document::typed(&field.shape, text);
         let value = value.ok_or_else(|| refuse(("where", "wrong_kind")))?;
         let Some(end) = end else {
-            equal.insert(key.to_owned(), contained(&field.shape, value));
+            equal.insert(field.slot.clone(), contained(&field.shape, value));
             continue;
         };
         if !has_order(&field.shape) {
             return Err(refuse(("where", "wrong_kind")));
         }
-        let range = ranges.entry(key.to_owned()).or_insert_with(|| Range {
-            key: key.to_owned(),
+        let range = ranges.entry(field.slot.clone()).or_insert_with(|| Range {
+            slot: field.slot.clone(),
             least: None,
             most: None,
         });
@@ -178,7 +179,7 @@ pub fn many(query: Option<&str>, of: &ContentType) -> Result<(Reading, Listing, 
     let filters = Filters {
         equal: equal.into(),
         ranges: ranges.into_values().collect(),
-        sort: sort.map(str::to_owned),
+        sort: sort.map(|field| field.slot.clone()),
         largest_first,
     };
     Ok((reading, listing, filters))

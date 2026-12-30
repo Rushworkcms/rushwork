@@ -11125,6 +11125,22 @@
             "type": "string",
             "example": "Summary"
           },
+          "new_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only for `renamed`.",
+            "example": "headline"
+          },
+          "old_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only for `renamed`: the key that websites ask for until then.",
+            "example": "title"
+          },
           "required": {
             "type": "boolean"
           }
@@ -12425,7 +12441,9 @@
           "restored",
           "retired",
           "gone",
-          "changed"
+          "changed",
+          "renamed",
+          "kind_changed"
         ]
       },
       "FieldId": {

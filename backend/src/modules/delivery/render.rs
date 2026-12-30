@@ -85,7 +85,7 @@ impl Reader<'_> {
             let mut wanted = BTreeSet::new();
             for row in &level {
                 if let Some(of) = self.schema.get(&row.r#type) {
-                    self.collect(of, only, &row.document, &mut wanted, &mut files);
+                    self.collect(of, only, row.document.by_slot(), &mut wanted, &mut files);
                 }
             }
             entries.extend(level.into_iter().map(|row| (row.id.0, row)));
@@ -127,7 +127,7 @@ impl Reader<'_> {
         files: &mut BTreeSet<Uuid>,
     ) {
         for field in chosen(of, only) {
-            let Some(value) = document.get(&field.key) else {
+            let Some(value) = document.get(&field.slot) else {
                 continue;
             };
             let ids = each(value).filter_map(|value| value.as_str()?.parse::<Uuid>().ok());
@@ -180,7 +180,7 @@ impl Reader<'_> {
             content: None,
         };
         if levels > 0 {
-            let document = row.document.0.clone();
+            let document = row.document.by_slot().clone();
             entry.content = Some(self.fields(known, of, only, &document, levels - 1)?);
         }
         Ok(Some(entry))
@@ -197,7 +197,7 @@ impl Reader<'_> {
     ) -> Result<Map<String, Value>, Error> {
         let mut done = Map::new();
         for field in chosen(of, only) {
-            let Some(value) = document.get(&field.key) else {
+            let Some(value) = document.get(&field.slot) else {
                 continue;
             };
             let value = match &field.shape {

@@ -244,6 +244,48 @@ impl Test {
         (name, owner_url)
     }
 
+    /// Copies every row into a database that is less far, column by column. What the older one does not know stays behind.
+    pub async fn copy_to(&self, older: &str) {
+        let connect = async |name: &str| {
+            let url = in_database(&env("DATABASE_ADMIN_URL"), name);
+            PgConnection::connect(&url).await.unwrap()
+        };
+        let (mut from, mut to) = (connect(&self.name).await, connect(older).await);
+        to.execute("set session_replication_role = replica")
+            .await
+            .unwrap();
+        let tables: Vec<(String, String)> = sqlx::query_as(
+            "select table_name::text, string_agg(quote_ident(column_name), ', ')
+             from information_schema.columns join pg_tables on tablename = table_name and schemaname = table_schema
+             where table_schema = 'public' and table_name <> '_sqlx_migrations' and is_generated = 'NEVER' group by 1",
+        )
+        .fetch_all(&mut to)
+        .await
+        .unwrap();
+        for (table, columns) in tables {
+            let read =
+                format!("select coalesce(jsonb_agg(to_jsonb(t)), '[]')::text from {table} t");
+            let rows: String = sqlx::query_scalar(sqlx::AssertSqlSafe(read))
+                .fetch_one(&mut from)
+                .await
+                .unwrap();
+            // Some rows are there from the start, such as those of the whole installation.
+            let clear = format!("delete from {table}");
+            to.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(clear)))
+                .await
+                .unwrap();
+            let write = format!(
+                "insert into {table} ({columns}) overriding system value
+                 select {columns} from jsonb_populate_recordset(null::{table}, $1::jsonb)"
+            );
+            sqlx::query(sqlx::AssertSqlSafe(write))
+                .bind(rows)
+                .execute(&mut to)
+                .await
+                .unwrap();
+        }
+    }
+
     async fn empty_database() -> String {
         let name = format!("rushwork_test_{}", uuid::Uuid::now_v7().simple());
         let mut admin = PgConnection::connect(&env("DATABASE_ADMIN_URL"))

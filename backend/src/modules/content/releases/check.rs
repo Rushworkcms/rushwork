@@ -425,7 +425,7 @@ pub async fn types_of(
     for of in found.iter_mut().filter(|of| of.kind != TypeKind::Component) {
         for field in &mut of.changes {
             if matches!(field.change, Retired | Gone) {
-                let count = store::filled_in(db, work.to.id, &of.key, &field.key).await?;
+                let count = store::filled_in(db, work.to.id, &of.key, &field.slot).await?;
                 field.filled_in = Some(count);
             }
         }
