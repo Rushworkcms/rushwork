@@ -41,6 +41,8 @@ pub struct Scope {
 struct Sharing {
     /// The slots of the fields that each language has for itself.
     own: Vec<String>,
+    /// The others. A translation can still hold values from before they were shared.
+    shared: Vec<String>,
     address: bool,
 }
 
@@ -67,9 +69,14 @@ impl Scope {
                     .0
                     .iter()
                     .map(|(key, of)| {
-                        let own = of.fields.iter().filter(|field| field.localized);
+                        let slots = |localized: bool| {
+                            let fields = of.fields.iter();
+                            let fields = fields.filter(|field| field.localized == localized);
+                            fields.map(|field| field.slot.clone()).collect()
+                        };
                         let sharing = Sharing {
-                            own: own.map(|field| field.slot.clone()).collect(),
+                            own: slots(true),
+                            shared: slots(false),
                             address: of.shares_address(),
                         };
                         (key.clone(), sharing)
@@ -155,7 +162,9 @@ macro_rules! from {
          left join live m on m.entry_id = l.entry_id and m.language = $4 and l.language <> $4
          cross join lateral (select case when m.document is null then l.document else (m.document - array(
              select jsonb_array_elements_text($5 -> t.key -> 'own')
-         )) || l.document end as document) d "
+         )) || (l.document - array(
+             select jsonb_array_elements_text($5 -> t.key -> 'shared')
+         )) end as document) d "
     };
 }
 
@@ -335,22 +344,52 @@ pub async fn languages(db: &mut ProjectDb) -> Result<Vec<DeliveredLanguage>, Err
     Ok(rows.bind(db.project).fetch_all(&mut **db).await?)
 }
 
-/// Whether something that the caller may read shows this file.
-pub async fn uses(db: &mut ProjectDb, scope: &Scope, file: Uuid) -> Result<bool, Error> {
-    let shown = sqlx::query_scalar(if scope.drafts {
-        "select exists (select 1 from published_media where project_id = $1 and media_id = $2 and environment_id = any($3))
-             or exists (select 1 from entry_media m
-                        join entries e on e.project_id = m.project_id and e.id = m.entry_id and e.deleted_at is null
-                        where m.project_id = $1 and m.media_id = $2 and ($4::uuid is null or m.entry_id = $4))"
-    } else {
-        "select $4::uuid is null
-             and exists (select 1 from published_media where project_id = $1 and media_id = $2 and environment_id = any($3))"
-    });
-    Ok(shown
+/// Documents are opened a few at a time, because each can be large.
+const NAMING_AT_ONCE: i64 = 25;
+/// ponytail: a file is not found when this many pages name it only where websites may not see it.
+pub const MOST_NAMING_PAGES: i64 = 40;
+
+/// Documents that name this file. Some of them name it only in a private or a hidden field.
+pub async fn naming(
+    db: &mut ProjectDb,
+    scope: &Scope,
+    main: &str,
+    file: Uuid,
+    page: i64,
+) -> Result<Vec<(String, Json<Stored>)>, Error> {
+    let rows = sqlx::query_as(chosen(
+        scope,
+        (
+            concat!(
+                "with live as not materialized (",
+                published!(),
+                " and $3::uuid is null and p.entry_id in (select entry_id from published_media where project_id = $1 and media_id = $6)) ",
+                "select t.key, case when l.language = $4 then l.document
+                        else l.document - array(select jsonb_array_elements_text($5 -> t.key -> 'shared')) end
+                 from live l join content_types t on t.project_id = $1 and t.id = l.type_id
+                 order by l.published_at desc, l.entry_id, l.language limit $7 offset $8"
+            ),
+            concat!(
+                "with live as not materialized (",
+                drafts!(),
+                ") select t.key, case when l.language = $4 then l.document
+                        else l.document - array(select jsonb_array_elements_text($5 -> t.key -> 'shared')) end
+                 from live l join content_types t on t.project_id = $1 and t.id = l.type_id
+                 where l.entry_id in (select entry_id from published_media where project_id = $1 and media_id = $6
+                                      union all select entry_id from entry_media where project_id = $1 and media_id = $6)
+                 order by l.published_at desc, l.entry_id, l.language limit $7 offset $8"
+            ),
+        ),
+    ));
+    Ok(rows
         .bind(db.project)
-        .bind(file)
         .bind(&scope.environments)
         .bind(scope.preview)
-        .fetch_one(&mut **db)
+        .bind(main)
+        .bind(&scope.sharing)
+        .bind(file)
+        .bind(NAMING_AT_ONCE)
+        .bind(page * NAMING_AT_ONCE)
+        .fetch_all(&mut **db)
         .await?)
 }

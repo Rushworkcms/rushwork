@@ -919,3 +919,345 @@ async fn each_change_of_a_type_is_kept_and_none_can_be_altered() {
         assert_eq!(error.as_database_error().unwrap().code().unwrap(), "42501");
     }
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn names_of_javascript_are_refused() {
+    let mut site = Site::new().await;
+    let article = site.type_id("article").await;
+    let text = json!({ "kind": "text" });
+    for key in ["__proto__", "constructor", "prototype"] {
+        let field = site.try_field(&article, key, text.clone(), json!({})).await;
+        assert_eq!(field.body["error"]["fields"]["key"], "invalid_key", "{key}");
+        let body = json!({ "kind": "collection", "key": key, "name": "x" });
+        let of = site.post("/types", body).await;
+        assert_eq!(of.body["error"]["fields"]["key"], "invalid_key", "{key}");
+    }
+    // `types/new` is a page of the Studio.
+    let body = json!({ "kind": "collection", "key": "new", "name": "New" });
+    let of = site.post("/types", body).await;
+    assert_eq!(of.body["error"]["fields"]["key"], "invalid_key");
+    site.field(&article, "new", text, json!({})).await;
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn settings_have_to_fit_their_field() {
+    let mut site = Site::new().await;
+    let article = site.type_id("article").await;
+    let (text, number, tick) = (
+        json!({ "kind": "text", "shortest": 3 }),
+        json!({ "kind": "number" }),
+        json!({ "kind": "yes_no" }),
+    );
+    let link = json!({ "kind": "reference", "types": ["article"] });
+    let on_sale = json!({ "field": "on_sale", "is": true });
+    for (shape, settings, problem) in [
+        (&text, json!({ "default": "ab" }), ("default", "too_short")),
+        (
+            &number,
+            json!({ "default": "5" }),
+            ("default", "wrong_kind"),
+        ),
+        (
+            &link,
+            json!({ "default": "x" }),
+            ("default", "not_possible"),
+        ),
+        (&tick, json!({ "unit": "kg" }), ("unit", "not_possible")),
+        (
+            &tick,
+            json!({ "placeholder": "x" }),
+            ("placeholder", "not_possible"),
+        ),
+        (
+            &number,
+            json!({ "unit": "a".repeat(21) }),
+            ("unit", "too_long"),
+        ),
+        (
+            &text,
+            json!({ "visible_when": on_sale }),
+            ("visible_when", "unknown_field"),
+        ),
+        (
+            &text,
+            json!({ "visible_when": { "field": "price", "is": true } }),
+            ("visible_when", "not_possible"),
+        ),
+        (
+            &text,
+            json!({ "visible_when": { "field": "x", "is": true } }),
+            ("visible_when", "not_possible"),
+        ),
+    ] {
+        let answer = site
+            .try_field(
+                &article,
+                "x",
+                shape.clone(),
+                json!({ "settings": settings }),
+            )
+            .await;
+        assert_eq!(
+            answer.body["error"]["fields"][problem.0], problem.1,
+            "{answer:?}"
+        );
+    }
+    for wrong in [
+        json!({ "settings": { "color": "red" } }),
+        json!({ "settings": { "width": "third" } }),
+        json!({ "settings": { "visible_when": { "field": "price", "is": true, "run": "x" } } }),
+        json!({ "slot": "price" }),
+        json!({ "earlier": [] }),
+    ] {
+        let answer = site.try_field(&article, "x", text.clone(), wrong).await;
+        assert_eq!(answer.status, 422, "{answer:?}");
+    }
+    for shape in [
+        json!({ "kind": "text", "shortest": 9, "longest": 3 }),
+        json!({ "kind": "choice", "options": [{ "key": "a", "name": "A" }], "fewest": 1 }),
+        json!({ "kind": "decimal", "places": 7 }),
+        json!({ "kind": "decimal", "places": 2, "least": "1.234" }),
+        json!({ "kind": "rich_text", "largest_heading": 1 }),
+    ] {
+        let answer = site.try_field(&article, "x", shape, json!({})).await;
+        assert_eq!(
+            answer.body["error"]["fields"]["shape"], "invalid_limit",
+            "{answer:?}"
+        );
+    }
+    let pattern = json!({ "kind": "text", "pattern": { "matches": "(a", "help": "x" } });
+    let answer = site.try_field(&article, "x", pattern, json!({})).await;
+    assert_eq!(answer.body["error"]["fields"]["shape"], "invalid_pattern");
+
+    let sale = site
+        .field(
+            &article,
+            "on_sale",
+            tick,
+            json!({ "settings": { "default": false } }),
+        )
+        .await;
+    let shown = json!({ "settings": { "visible_when": on_sale, "section": " Price ", "width": "half", "unit": "" } });
+    let more = site.field(&article, "sale_price", number, shown).await;
+    let types = site.get("/types").await.body;
+    let fields = types["types"][0]["fields"].as_array().unwrap();
+    assert_eq!(
+        fields.last().unwrap()["settings"],
+        json!({ "section": "Price", "width": "half", "visible_when": on_sale })
+    );
+    // No field may lose the one that its condition asks.
+    let refused = site
+        .post(&format!("/fields/{sale}/retire"), json!({}))
+        .await;
+    expect(&refused, 409, "in_use");
+    // Settings that are not sent stay, and an empty one takes them away.
+    let body = json!({ "name": "Sale", "shape": { "kind": "number" } });
+    let path = format!("/fields/{more}");
+    let same = site.write("PATCH", &path, body.clone()).await;
+    let last = |answer: &Answer| {
+        answer.body["fields"].as_array().unwrap().last().unwrap()["settings"].clone()
+    };
+    assert_eq!(last(&same)["section"], "Price");
+    let mut body = body;
+    body["settings"] = json!({});
+    let empty = site.write("PATCH", &path, body).await;
+    assert_eq!(last(&empty), json!({}));
+    assert_eq!(
+        site.post(&format!("/fields/{sale}/retire"), json!({}))
+            .await
+            .status,
+        200
+    );
+
+    let kinds = site.get("/field-kinds").await;
+    assert_eq!(
+        kinds.body["kinds"].as_array().unwrap().len(),
+        17,
+        "{kinds:?}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_new_entry_starts_with_values() {
+    let mut site = Site::new().await;
+    let (article, quote) = (site.type_id("article").await, site.type_id("quote").await);
+    let starts = |value: Value| json!({ "settings": { "default": value } });
+    site.field(
+        &article,
+        "on_sale",
+        json!({ "kind": "yes_no" }),
+        starts(json!(false)),
+    )
+    .await;
+    site.field(
+        &article,
+        "weight",
+        json!({ "kind": "decimal", "places": 1 }),
+        starts(json!("2")),
+    )
+    .await;
+    site.field(
+        &quote,
+        "tone",
+        json!({ "kind": "text" }),
+        starts(json!("calm")),
+    )
+    .await;
+    let given = json!({ "headline": "One", "weight": null, "sections": [{ "_type": "quote", "text": "Said" }] });
+    let one = id(&site.article(given).await);
+    let two = id(&site.article(json!({})).await);
+    let read = async |site: &mut Site, entry: &str| {
+        let path = format!("/entries/{entry}/document?language=en");
+        site.get(&path).await.body["document"].clone()
+    };
+    let document = read(&mut site, &one).await;
+    assert_eq!(
+        (&document["on_sale"], document.get("weight")),
+        (&json!(false), None)
+    );
+    assert_eq!(document["sections"][0]["tone"], "calm");
+    assert_eq!(
+        read(&mut site, &two).await,
+        json!({ "on_sale": false, "weight": "2.0" })
+    );
+    // Later saves take what they get.
+    assert_eq!(
+        site.save(&two, "en", 1, json!({ "headline": "Two" }))
+            .await
+            .status,
+        200
+    );
+    assert_eq!(read(&mut site, &two).await, json!({ "headline": "Two" }));
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_check_saves_nothing() {
+    let mut site = Site::new().await;
+    let article = site.type_id("article").await;
+    let limited = json!({ "kind": "text", "shortest": 3, "pattern": { "matches": "[A-Z]+", "help": "Only capital letters." } });
+    site.field(&article, "code", limited, json!({ "required": true }))
+        .await;
+    let ask = |document: Value, publish: bool| json!({ "type": "article", "language": "en", "document": document, "publish": publish });
+    let nobody = "00000000-0000-0000-0000-000000000001";
+    for (document, publish, problems) in [
+        (json!({ "code": "ABC" }), true, json!([])),
+        (json!({}), false, json!([])),
+        (
+            json!({}),
+            true,
+            json!([{ "path": "code", "problem": "required" }]),
+        ),
+        (
+            json!({ "code": "AB" }),
+            false,
+            json!([{ "path": "code", "problem": "too_short", "expected": 3 }]),
+        ),
+        (
+            json!({ "code": "abc" }),
+            false,
+            json!([{ "path": "code", "problem": "pattern", "expected": "Only capital letters." }]),
+        ),
+        (
+            json!({ "related": [nobody] }),
+            false,
+            json!([{ "path": "related", "problem": "unknown_entry" }]),
+        ),
+    ] {
+        let answer = site.post("/entries/check", ask(document, publish)).await;
+        assert_eq!(answer.status, 200, "{answer:?}");
+        assert_eq!(answer.body["problems"], problems);
+    }
+    assert_eq!(site.test.really("select count(*) from entries").await, 0);
+    let answer = site
+        .post(
+            "/entries/check",
+            json!({ "type": "quote", "language": "en", "document": {} }),
+        )
+        .await;
+    expect(&answer, 422, "invalid_fields");
+    let answer = site
+        .post(
+            "/entries/check",
+            json!({ "type": "article", "language": "de", "document": {} }),
+        )
+        .await;
+    expect(&answer, 422, "invalid_fields");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_text_block_is_never_markup() {
+    let mut site = Site::new().await;
+    let article = site.type_id("article").await;
+    site.field(&article, "old", json!({ "kind": "rich_text" }), json!({}))
+        .await;
+    let shape = json!({ "kind": "rich_text", "form": "blocks", "blocks": ["header"] });
+    site.field(&article, "body", shape, json!({})).await;
+    let line = |words: &str| json!({ "type": "paragraph", "content": [{ "type": "text", "text": words }] });
+    let old = json!({ "type": "doc", "content": [line("<script>alert(1)</script>")] });
+    let entry = id(&site.article(json!({ "old": old, "body": old })).await);
+    let path = format!("/entries/{entry}/document?language=en");
+    let document = site.get(&path).await.body["document"].clone();
+    assert_eq!(document["old"], old, "scripts get the form that they know");
+    let words = json!([{ "text": "<script>alert(1)</script>" }]);
+    assert_eq!(document["body"]["blocks"][0]["data"]["text"], words);
+    let blocks = site.get(&format!("{path}&blocks=true")).await.body["document"].clone();
+    assert_eq!(blocks["old"]["blocks"], document["body"]["blocks"]);
+    // The same text in either form is the same version.
+    for same in [document.clone(), blocks.clone()] {
+        let answer = site.save(&entry, "en", 1, same).await;
+        assert_eq!(
+            (answer.status.as_u16(), &answer.body["number"]),
+            (200, &json!(1)),
+            "{answer:?}"
+        );
+    }
+    let html =
+        json!({ "blocks": [{ "id": "a", "type": "paragraph", "data": { "text": "<b>x</b>" } }] });
+    let answer = site.save(&entry, "en", 1, json!({ "body": html })).await;
+    assert_eq!(
+        problems(&answer),
+        [("body/a".to_owned(), "wrong_block".to_owned())]
+    );
+}
+
+/// What an entry holds from before texts had blocks.
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn an_earlier_text_opens_as_blocks_and_is_not_rewritten() {
+    let mut site = Site::new().await;
+    let article = site.type_id("article").await;
+    site.field(&article, "body", json!({ "kind": "rich_text" }), json!({}))
+        .await;
+    let entry = id(&site.article(json!({ "headline": "One" })).await);
+    let count = site
+        .test
+        .as_owner(
+            r#"with changed as (update entry_versions set document = document || '{"body": {"type": "doc", "content": [
+                {"type": "bulletList", "content": [{"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Hello"}]}]}]}]}}'
+             returning 1) select count(*) from changed"#,
+        )
+        .await;
+    assert_eq!(count.len(), 1);
+    let path = format!("/entries/{entry}/document?language=en");
+    let old = site.get(&path).await.body["document"].clone();
+    assert_eq!(old["body"]["type"], "doc");
+    let blocks = site.get(&format!("{path}&blocks=true")).await.body["document"].clone();
+    assert_eq!(
+        blocks["body"]["blocks"][0]["data"]["items"][0]["content"][0]["text"],
+        "Hello"
+    );
+    for same in [old, blocks.clone()] {
+        let answer = site.save(&entry, "en", 1, same).await;
+        assert_eq!(answer.body["number"], 1, "{answer:?}");
+    }
+    let mut changed = blocks;
+    changed["headline"] = json!("Two");
+    assert_eq!(site.save(&entry, "en", 1, changed).await.body["number"], 2);
+    let kept = r#"select count(*) from entry_versions where (number = 1 and document -> 'body' ? 'type') or (number = 2 and document -> 'body' ? 'blocks')"#;
+    assert_eq!(site.test.really(kept).await, 2);
+}

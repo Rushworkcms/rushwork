@@ -7,6 +7,7 @@ use time::OffsetDateTime;
 
 use super::{
     dto::{ContentType, Field, Language, TypeKind},
+    settings::Settings,
     shape::{Schema, Shape},
     stored::{self, TypeCopy},
 };
@@ -49,6 +50,7 @@ struct FieldRow {
     shape: Json<Shape>,
     required: bool,
     localized: bool,
+    settings: Json<Settings>,
     retired_at: Option<OffsetDateTime>,
 }
 
@@ -163,7 +165,7 @@ type TypeRow = (
 
 async fn with_fields(db: &mut ProjectDb, types: Vec<TypeRow>) -> Result<Schema, Error> {
     let rows: Vec<FieldRow> = sqlx::query_as(
-        "select type_id, id, key, slot, name, help, shape, required, localized, retired_at
+        "select type_id, id, key, slot, name, help, shape, required, localized, settings, retired_at
          from content_fields where project_id = $1 order by position, id",
     )
     .bind(db.project)
@@ -199,6 +201,7 @@ async fn with_fields(db: &mut ProjectDb, types: Vec<TypeRow>) -> Result<Schema, 
                 shape: row.shape.0,
                 required: row.required,
                 localized: row.localized,
+                settings: row.settings.0,
                 retired_at: row.retired_at,
             });
         }
@@ -314,6 +317,7 @@ pub struct FieldValues<'a> {
     pub shape: &'a Shape,
     pub required: bool,
     pub localized: bool,
+    pub settings: &'a Settings,
 }
 
 /// Goes below the others.
@@ -325,8 +329,8 @@ pub async fn add_field(
 ) -> Result<FieldId, Error> {
     let id = FieldId::new();
     sqlx::query(
-        "insert into content_fields (project_id, id, type_id, key, slot, name, help, shape, required, localized, position)
-         select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, coalesce(max(position) + 1, 0)
+        "insert into content_fields (project_id, id, type_id, key, slot, name, help, shape, required, localized, settings, position)
+         select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, coalesce(max(position) + 1, 0)
          from content_fields where project_id = $1 and type_id = $3",
     )
     .bind(db.project)
@@ -339,6 +343,7 @@ pub async fn add_field(
     .bind(Json(values.shape))
     .bind(values.required)
     .bind(values.localized)
+    .bind(Json(values.settings))
     .execute(&mut **db)
     .await?;
     Ok(id)
@@ -350,7 +355,7 @@ pub async fn change_field(
     values: FieldValues<'_>,
 ) -> Result<(), Error> {
     sqlx::query(
-        "update content_fields set name = $3, help = $4, shape = $5, required = $6, localized = $7
+        "update content_fields set name = $3, help = $4, shape = $5, required = $6, localized = $7, settings = $8
          where project_id = $1 and id = $2",
     )
     .bind(db.project)
@@ -360,6 +365,7 @@ pub async fn change_field(
     .bind(Json(values.shape))
     .bind(values.required)
     .bind(values.localized)
+    .bind(Json(values.settings))
     .execute(&mut **db)
     .await?;
     Ok(())

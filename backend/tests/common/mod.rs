@@ -385,10 +385,14 @@ impl Test {
 
     /// Runs SQL as the owner of the tables, without row security, to look at everything or to move time.
     pub async fn as_owner(&self, sql: &'static str) -> Vec<sqlx::postgres::PgRow> {
-        let mut admin = PgConnection::connect(&in_database(&env("DATABASE_ADMIN_URL"), &self.name))
-            .await
-            .unwrap();
+        let mut admin = self.admin().await;
         sqlx::query(sql).fetch_all(&mut admin).await.unwrap()
+    }
+
+    pub async fn admin(&self) -> PgConnection {
+        PgConnection::connect(&in_database(&env("DATABASE_ADMIN_URL"), &self.name))
+            .await
+            .unwrap()
     }
 
     /// One number, seen without row security.

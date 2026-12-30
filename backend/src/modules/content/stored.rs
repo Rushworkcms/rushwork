@@ -157,10 +157,6 @@ mod tests {
         }
     }
 
-    fn text() -> Shape {
-        Shape::Text { longest: None }
-    }
-
     fn map(value: Value) -> Map<String, Value> {
         value.as_object().unwrap().clone()
     }
@@ -169,10 +165,14 @@ mod tests {
     fn values_stay_where_they_are_when_a_field_is_renamed() {
         let blocks = Shape::Blocks {
             components: vec!["hero".to_owned()],
+            fewest: None,
+            most: None,
         };
         let hero = Shape::Component {
             component: "hero".to_owned(),
             many: false,
+            fewest: None,
+            most: None,
         };
         let schema = schema(vec![
             (

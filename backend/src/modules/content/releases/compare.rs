@@ -14,6 +14,7 @@ use crate::{
     modules::{
         content::{
             dto::{ContentType, Field},
+            settings::Condition,
             shape::{Schema, Shape},
             types,
         },
@@ -21,21 +22,19 @@ use crate::{
     },
 };
 
-/// The names of options are for editors, their keys are for websites.
-fn same_shape(one: &Shape, other: &Shape) -> bool {
-    match (one, other) {
-        (
-            Shape::Choice { options, many },
-            Shape::Choice {
-                options: others,
-                many: other_many,
-            },
-        ) => {
-            let keys = options.iter().map(|option| &option.key);
-            many == other_many && keys.eq(others.iter().map(|option| &option.key))
-        }
-        _ => one == other,
+/// Without the words that only editors read, such as the names of options.
+fn noticed(field: &Field) -> (Shape, bool, Option<&Condition>) {
+    let mut shape = field.shape.clone();
+    match &mut shape {
+        Shape::Choice { options, .. } => options.iter_mut().for_each(|one| one.name.clear()),
+        Shape::Text {
+            pattern: Some(pattern),
+            ..
+        } => pattern.help.clear(),
+        _ => {}
     }
+    let settings = &field.settings;
+    (shape, settings.private, settings.visible_when.as_ref())
 }
 
 /// A field can have another key and other rules at once.
@@ -46,7 +45,7 @@ fn change(new: Option<&Field>, old: Option<&Field>) -> Vec<FieldChange> {
     );
     match (new, old) {
         (Some(new), Some(old)) if new_active && old_active => {
-            let same = same_shape(&new.shape, &old.shape)
+            let same = noticed(new) == noticed(old)
                 && new.required == old.required
                 && new.localized == old.localized;
             let mut changes = Vec::new();
@@ -183,7 +182,10 @@ mod tests {
     use super::*;
     use crate::modules::content::{
         dto::TypeKind,
-        shape::{Choice, tests::*},
+        shape::{
+            Choice,
+            tests::{self, *},
+        },
     };
 
     fn article(fields: Vec<Field>) -> ContentType {
@@ -193,7 +195,7 @@ mod tests {
 
     #[test]
     fn only_what_websites_notice_is_a_difference() {
-        let text = || field("title", Shape::Text { longest: None });
+        let text = || field("title", tests::text());
         let choice = |name: &str, key: &str| {
             let option = Choice {
                 key: key.to_owned(),
@@ -202,6 +204,8 @@ mod tests {
             let shape = Shape::Choice {
                 options: vec![option],
                 many: false,
+                fewest: None,
+                most: None,
             };
             field("look", shape)
         };
@@ -252,6 +256,14 @@ mod tests {
             with(&|new| new.fields[0].required = true),
             Some(vec![FieldChange::Changed])
         );
+        assert_eq!(
+            with(&|new| new.fields[0].settings.private = true),
+            Some(vec![FieldChange::Changed])
+        );
+        assert_eq!(
+            with(&|new| new.fields[0].settings.unit = Some("kg".to_owned())),
+            None
+        );
         let now = time::OffsetDateTime::now_utc();
         assert_eq!(
             with(&|new| new.fields[0].retired_at = Some(now)),
@@ -259,11 +271,11 @@ mod tests {
         );
         assert_eq!(
             with(&|new| {
-                new.fields[0] = field("summary", Shape::Text { longest: None });
+                new.fields[0] = field("summary", tests::text());
             }),
             Some(vec![FieldChange::New, FieldChange::Gone])
         );
-        let mut retired = field("note", Shape::Text { longest: None });
+        let mut retired = field("note", tests::text());
         retired.retired_at = Some(now);
         assert_eq!(with(&|new| new.fields.push(retired.clone())), None);
         assert_eq!(

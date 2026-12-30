@@ -64,14 +64,19 @@ function useLeaving(unsaved) {
   return [leaving, setLeaving];
 }
 
+/** The rich text field that holds the block at the end of this path. */
+const textAt = (type, parts) =>
+  type.fields.find(({ key, shape }) => shape.kind === "rich_text" && key === parts.at(-2));
+
 /** The name of the field with its way there, because it may be inside of a closed block, and what is wrong with it. */
-function problemWords(types, type, document, { path, problem }) {
-  const parts = path.split("/");
+function problemWords(types, type, document, problem) {
+  const parts = problem.path.split("/");
   const inside = trail(types, type, document, parts.slice(0, -1));
   const holder = inside.at(-1)?.type ?? type;
-  const field = holder.fields.find(({ key }) => key === parts.at(-1));
+  // The last part can also be a block of a rich text, which has no name.
+  const field = holder.fields.find(({ key }) => key === parts.at(-1)) ?? textAt(holder, parts);
   const name = [...inside.map(({ name }) => name), field?.name ?? parts.at(-1)].join(", ");
-  return [name, problemText(problem, field?.shape)];
+  return [name, problemText(problem)];
 }
 
 /** `entry` is empty for a new one. `document` holds the values of `language`, and `number` its version. */
@@ -112,7 +117,8 @@ export function EntryEditor(props) {
     }
     // After drawing, because the field may be in a part that opens now.
     setTimeout(() => {
-      const field = window.document.getElementById(path);
+      const field =
+        window.document.getElementById(path) ?? window.document.getElementById(parts.slice(0, -1).join("/"));
       field?.scrollIntoView({ block: "center" });
       field?.focus();
     }, 50);

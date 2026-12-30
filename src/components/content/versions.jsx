@@ -148,9 +148,9 @@ export function Versions({ project, base, entry, type, types, language, versions
               >
                 {problems.length > 0 && (
                   <ul className="flex flex-col gap-1">
-                    {problems.map(({ path, problem }) => (
-                      <li key={path}>
-                        {path}: {problemText(problem)}
+                    {problems.map((problem) => (
+                      <li key={problem.path}>
+                        {problem.path}: {problemText(problem)}
                       </li>
                     ))}
                   </ul>

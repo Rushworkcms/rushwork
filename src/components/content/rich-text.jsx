@@ -100,7 +100,7 @@ export function RichText({ id, label, hint, problem, value, disabled, onChange }
     event.preventDefault();
     event.stopPropagation();
     const href = linking.href.trim();
-    if (href && !LINK.test(href)) return setLinking({ ...linking, problem: problemText("invalid_link") });
+    if (href && !LINK.test(href)) return setLinking({ ...linking, problem: problemText({ problem: "invalid_link" }) });
     const chain = editor.chain().focus().extendMarkRange("link");
     if (!href) chain.unsetLink().run();
     else if (editor.state.selection.empty && !editor.isActive("link")) {

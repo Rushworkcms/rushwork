@@ -75,11 +75,11 @@ fn reading(pairs: &mut BTreeMap<String, String>, of: &ContentType) -> Result<Rea
     })
 }
 
-/// A field that the type does not have here gives an error, so nobody learns more than that.
+/// A field that the type does not have here gives an error, and so does a private one. Nobody learns which it was.
 fn fields(text: &str, of: &ContentType) -> Result<BTreeSet<String>, Error> {
     let keys = text.split(',').map(str::trim);
     keys.map(|key| {
-        let field = active(of, key).ok_or_else(|| refuse(("fields", "unknown_field")))?;
+        let field = public(of, key).ok_or_else(|| refuse(("fields", "unknown_field")))?;
         Ok(field.key.clone())
     })
     .collect()
@@ -106,10 +106,10 @@ pub fn one(query: Option<&str>, of: &ContentType) -> Result<Reading, Error> {
     Ok(reading)
 }
 
-fn active<'a>(of: &'a ContentType, key: &str) -> Option<&'a Field> {
+fn public<'a>(of: &'a ContentType, key: &str) -> Option<&'a Field> {
     of.fields
         .iter()
-        .find(|field| field.key == key && field.active())
+        .find(|field| field.key == key && field.is_public())
 }
 
 const fn has_order(shape: &Shape) -> bool {
@@ -136,7 +136,7 @@ pub fn many(query: Option<&str>, of: &ContentType) -> Result<(Reading, Listing, 
     let largest_first = sort.is_some_and(|sort| sort.starts_with('-'));
     let sort = sort.map(|sort| sort.trim_start_matches('-'));
     let sort = sort.map(|sort| {
-        let field = active(of, sort).filter(|field| has_order(&field.shape));
+        let field = public(of, sort).filter(|field| has_order(&field.shape));
         field.ok_or_else(|| refuse(("sort", "unknown_field")))
     });
     let sort = sort.transpose()?;
@@ -153,7 +153,7 @@ pub fn many(query: Option<&str>, of: &ContentType) -> Result<(Reading, Listing, 
             None => (rest, None),
             Some((key, end)) => (key, Some(end)),
         };
-        let field = active(of, key).ok_or_else(|| refuse(("where", "unknown_field")))?;
+        let field = public(of, key).ok_or_else(|| refuse(("where", "unknown_field")))?;
         let value = document::typed(&field.shape, text);
         let value = value.ok_or_else(|| refuse(("where", "wrong_kind")))?;
         let Some(end) = end else {

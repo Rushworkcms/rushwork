@@ -15,6 +15,7 @@ use crate::{
     modules::{
         content::{
             dto::{ContentType, Field},
+            rich_text::{Text, TextForm},
             shape::{Schema, Shape},
         },
         media,
@@ -85,7 +86,8 @@ impl Reader<'_> {
             let mut wanted = BTreeSet::new();
             for row in &level {
                 if let Some(of) = self.schema.get(&row.r#type) {
-                    self.collect(of, only, row.document.by_slot(), &mut wanted, &mut files);
+                    let document = row.document.by_slot();
+                    collect(self.schema, of, only, document, &mut wanted, &mut files);
                 }
             }
             entries.extend(level.into_iter().map(|row| (row.id.0, row)));
@@ -115,39 +117,6 @@ impl Reader<'_> {
             done.extend(self.entry(&mut known, id, levels, self.only)?);
         }
         Ok(done)
-    }
-
-    /// The IDs in a document, as deep as its components go.
-    fn collect(
-        &self,
-        of: &ContentType,
-        only: Option<&BTreeSet<String>>,
-        document: &Map<String, Value>,
-        entries: &mut BTreeSet<Uuid>,
-        files: &mut BTreeSet<Uuid>,
-    ) {
-        for field in chosen(of, only) {
-            let Some(value) = document.get(&field.slot) else {
-                continue;
-            };
-            let ids = each(value).filter_map(|value| value.as_str()?.parse::<Uuid>().ok());
-            match &field.shape {
-                Shape::Reference { .. } => entries.extend(ids),
-                Shape::Media { .. } => files.extend(ids),
-                Shape::Component { .. } | Shape::Blocks { .. } => {
-                    for part in each(value).filter_map(Value::as_object) {
-                        if let Some(of) = self.component(part) {
-                            self.collect(of, None, part, entries, files);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn component(&self, part: &Map<String, Value>) -> Option<&ContentType> {
-        self.schema.get(part.get("_type")?.as_str()?)
     }
 
     /// `None` when websites do not get it. `levels` counts how many more may carry their content.
@@ -196,7 +165,7 @@ impl Reader<'_> {
         levels: usize,
     ) -> Result<Map<String, Value>, Error> {
         let mut done = Map::new();
-        for field in chosen(of, only) {
+        for field in chosen(of, only, document) {
             let Some(value) = document.get(&field.slot) else {
                 continue;
             };
@@ -205,6 +174,10 @@ impl Reader<'_> {
                 | Shape::Media { .. }
                 | Shape::Component { .. }
                 | Shape::Blocks { .. } => self.parts(known, &field.shape, value, levels)?,
+                Shape::RichText(rules) => {
+                    let file = |id| serde_json::to_value(known.media.get(&id)?).ok();
+                    Some(Text::read(value).deliver(value, rules.form(), file))
+                }
                 _ => Some(value.clone()),
             };
             if let Some(value) = value {
@@ -250,7 +223,7 @@ impl Reader<'_> {
                 let Some(part) = value.as_object() else {
                     return Ok(None);
                 };
-                let Some(of) = self.component(part) else {
+                let Some(of) = component(self.schema, part) else {
                     return Ok(None);
                 };
                 let mut done = self.fields(known, of, None, part, levels)?;
@@ -265,19 +238,66 @@ impl Reader<'_> {
     }
 }
 
+/// The IDs in a document, as deep as its components go.
+fn collect(
+    schema: &Schema,
+    of: &ContentType,
+    only: Option<&BTreeSet<String>>,
+    document: &Map<String, Value>,
+    entries: &mut BTreeSet<Uuid>,
+    files: &mut BTreeSet<Uuid>,
+) {
+    for field in chosen(of, only, document) {
+        let Some(value) = document.get(&field.slot) else {
+            continue;
+        };
+        let ids = each(value).filter_map(|value| value.as_str()?.parse::<Uuid>().ok());
+        match &field.shape {
+            Shape::Reference { .. } => entries.extend(ids),
+            Shape::Media { .. } => files.extend(ids),
+            Shape::RichText(rules) if rules.form() != TextForm::Earlier => {
+                files.extend(Text::read(value).pictures().map(|(_, file)| file));
+            }
+            Shape::Component { .. } | Shape::Blocks { .. } => {
+                for part in each(value).filter_map(Value::as_object) {
+                    if let Some(of) = component(schema, part) {
+                        collect(schema, of, None, part, entries, files);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn component<'a>(schema: &'a Schema, part: &Map<String, Value>) -> Option<&'a ContentType> {
+    schema.get(part.get("_type")?.as_str()?)
+}
+
 fn value_of(thing: Option<impl Serialize>) -> Result<Option<Value>, Error> {
     let value = thing.map(serde_json::to_value).transpose();
     value.map_err(|_| Error::Internal)
 }
 
-/// The fields that this type has here, or those of them that were asked for.
+/// The fields that websites get of this document, or those of them that were asked for.
+/// Private ones never pass, whatever a copy still holds (ASVS 8.2.3).
 fn chosen<'a>(
     of: &'a ContentType,
     only: Option<&BTreeSet<String>>,
+    document: &Map<String, Value>,
 ) -> impl Iterator<Item = &'a Field> {
-    of.fields
-        .iter()
-        .filter(move |field| field.active() && only.is_none_or(|only| only.contains(&field.key)))
+    of.fields.iter().filter(move |field| {
+        field.is_public()
+            && only.is_none_or(|only| only.contains(&field.key))
+            && field.is_shown(of, document, |field| &field.slot)
+    })
+}
+
+/// Whether websites see this file in this document.
+pub fn shows(schema: &Schema, of: &ContentType, document: &Map<String, Value>, file: Uuid) -> bool {
+    let (mut entries, mut files) = (BTreeSet::new(), BTreeSet::new());
+    collect(schema, of, None, document, &mut entries, &mut files);
+    files.contains(&file)
 }
 
 /// The values of a list, or the one value itself.

@@ -20,6 +20,8 @@ function shapeOf(kind, values, lists) {
     case "text":
     case "long_text":
       return { kind, longest: number(values.longest) };
+    case "decimal":
+      return { kind, places: Number(values.places), least: values.least || null, most: values.most || null };
     case "number":
       return { kind, whole: values.whole === "true", least: number(values.least), most: number(values.most) };
     case "choice":
@@ -159,6 +161,8 @@ export function FieldForm({ base, type, types, field, onDone, onCancel }) {
         name: values.name,
         help: values.help,
         shape: {
+          // Rules that this form does not show stay as they are.
+          ...field?.shape,
           ...shapeOf(kind, values, { options, chosen }),
           ...(field && "many" in shape && { many: shape.many }),
         },
@@ -208,8 +212,22 @@ export function FieldForm({ base, type, types, field, onDone, onCancel }) {
           className="max-w-40"
         />
       )}
-      {kind === "number" && (
+      {["number", "decimal"].includes(kind) && (
         <>
+          {kind === "decimal" && (
+            <FormField
+              as={Field}
+              label="Digits after the point"
+              name="places"
+              type="number"
+              min={0}
+              max={6}
+              required
+              hint="Two for most prices."
+              defaultValue={shape.places ?? 2}
+              className="max-w-40"
+            />
+          )}
           <div className="flex flex-wrap gap-5">
             <div className="w-40">
               <FormField
@@ -232,7 +250,9 @@ export function FieldForm({ base, type, types, field, onDone, onCancel }) {
               />
             </div>
           </div>
-          <CheckRow name="whole" value="true" label="Whole numbers only" defaultChecked={shape.whole} />
+          {kind === "number" && (
+            <CheckRow name="whole" value="true" label="Whole numbers only" defaultChecked={shape.whole} />
+          )}
         </>
       )}
       {kind === "choice" && <Options options={options} setOptions={setOptions} />}

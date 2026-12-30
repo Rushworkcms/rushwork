@@ -161,6 +161,23 @@ impl Site {
         assert_eq!(answer.status, 200, "{answer:?}");
     }
 
+    async fn type_of(&mut self, key: &str) -> Value {
+        let types = self.get("/types").await.body;
+        let types = types["types"].as_array().unwrap();
+        types.iter().find(|of| of["key"] == key).unwrap().clone()
+    }
+
+    /// Changes the settings of a field, and nothing else.
+    async fn set(&mut self, of: &str, key: &str, settings: Value) -> Answer {
+        let of = self.type_of(of).await;
+        let fields = of["fields"].as_array().unwrap();
+        let field = fields.iter().find(|field| field["key"] == key).unwrap();
+        let body = json!({ "name": field["name"], "shape": field["shape"], "required": field["required"],
+                           "localized": field["localized"], "settings": settings });
+        self.write("PATCH", &format!("/fields/{}", text(&field["id"])), body)
+            .await
+    }
+
     async fn state(&mut self, entry: &str) -> Value {
         self.get(&format!("/entries/{entry}")).await.body["state"].clone()
     }
@@ -1304,4 +1321,317 @@ async fn websites_get_the_same_answers_after_the_update() {
     assert_eq!(kept, [first("article", 8), first("quote", 2)]);
     let open = "select count(*) from pg_class where relnamespace = 'public'::regnamespace and relrowsecurity and not relforcerowsecurity";
     assert_eq!(site.test.really(open).await, 0);
+}
+
+const SECRET: &str = "Costs us 11 euros";
+
+impl Site {
+    /// Returns the ID of a file that is ready.
+    async fn picture(&mut self, name: &str) -> String {
+        let id = uuid::Uuid::now_v7();
+        sqlx::query(
+            "insert into media (project_id, id, name, file_name, folder, state, bytes, kind, content_type, extension, width, height, sizes, descriptions)
+             select id, $1, $2, $2, repeat('a', 32), 'ready', 5, 'image', 'image/jpeg', 'jpg', 900, 600, '{320}', '{}' from projects",
+        )
+        .bind(id)
+        .bind(name)
+        .execute(&mut self.test.admin().await)
+        .await
+        .unwrap();
+        id.to_string()
+    }
+
+    /// Articles with a note, an owner and a contract that websites must not see, also inside a quote.
+    async fn with_private_fields(&mut self) -> (String, String) {
+        let private = json!({ "private": true });
+        let article = text(&self.type_of("article").await["id"]);
+        let quote = text(&self.type_of("quote").await["id"]);
+        for (of, key, shape) in [
+            (&article, "note", json!({ "kind": "text" })),
+            (
+                &article,
+                "owner",
+                json!({ "kind": "reference", "types": ["article"] }),
+            ),
+            (
+                &article,
+                "contract",
+                json!({ "kind": "media", "kinds": ["image"] }),
+            ),
+            (&quote, "source", json!({ "kind": "text" })),
+        ] {
+            let body = json!({ "key": key, "name": key, "shape": shape, "settings": private });
+            let answer = self.post(&format!("/types/{of}/fields"), body).await;
+            assert_eq!(answer.status, 201, "{answer:?}");
+        }
+        self.release_types().await;
+        let contract = self.picture("contract").await;
+        let owner = self
+            .article(json!({ "headline": "Owner", "address": "owner" }))
+            .await;
+        self.publish(&owner, "en", 1).await;
+        let entry = self
+            .article(json!({ "headline": "Lamp", "address": "lamp", "note": SECRET, "owner": owner, "contract": contract,
+                             "sections": [{ "_type": "quote", "_key": "a", "text": "Said", "source": SECRET }] }))
+            .await;
+        self.publish(&entry, "en", 1).await;
+        (entry, contract)
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_private_field_cannot_be_asked_for() {
+    let mut site = Site::new().await;
+    let (entry, contract) = site.with_private_fields().await;
+    let drafts = site.new_key("secret", "production", true).await;
+    let development = site.new_key("secret", "development", false).await;
+    for key in [site.key.clone(), drafts, development] {
+        for path in [
+            "/content/article",
+            "/content/article/lamp",
+            "/content/article/lamp?include=3",
+            "/content/article?where.headline=Lamp&sort=headline",
+        ] {
+            let answer = site.ask(&key, path, &[]).await;
+            assert_eq!(answer.status, 200, "{answer:?}");
+            for hidden in [SECRET, "note", "owner\":", "contract", "source", &contract] {
+                assert!(!answer.text.contains(hidden), "{path} {hidden} {answer:?}");
+            }
+        }
+        // A private field gets the answer of one that never was, letter for letter.
+        for question in [
+            "fields={}",
+            "sort={}",
+            "sort=-{}",
+            "where.{}=x",
+            "where.{}.from=a",
+            "fields=headline,{}",
+        ] {
+            let mut answers = Vec::new();
+            for name in ["note", "nothing"] {
+                let path = format!("/content/article?{}", question.replace("{}", name));
+                let answer = site.ask(&key, &path, &[]).await;
+                expect(&answer, 422, "invalid_fields");
+                answers.push(answer.body["error"]["fields"].clone());
+            }
+            assert_eq!(answers[0], answers[1], "{question}");
+        }
+    }
+    // The copies for websites never held it, and neither do the tables beside them.
+    for sql in [
+        "select count(*) from published_documents where document::text like '%Costs us%' or document ? 'contract'",
+        "select count(*) from published_media",
+    ] {
+        assert_eq!(site.test.really(sql).await, 0, "{sql}");
+    }
+    // Everyone who may read content still has it.
+    let path = format!("/entries/{entry}/document?language=en");
+    assert_eq!(site.get(&path).await.body["document"]["note"], SECRET);
+    let schema = text(&site.type_of("article").await["id"]);
+    let schema = site.get(&format!("/types/{schema}/schema")).await;
+    assert_eq!(schema.status, 200, "{schema:?}");
+    assert!(schema.text.contains("headline") && !schema.text.contains("contract"));
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn an_included_entry_hides_private_fields() {
+    let mut site = Site::new().await;
+    let (lamp, contract) = site.with_private_fields().await;
+    let shelf = site
+        .article(json!({ "headline": "Shelf", "address": "shelf", "related": [lamp],
+                         "sections": [{ "_type": "quote", "_key": "b", "text": "See", "about": lamp, "source": SECRET }] }))
+        .await;
+    site.publish(&shelf, "en", 1).await;
+    let drafts = site.new_key("secret", "production", true).await;
+    for key in [site.key.clone(), drafts] {
+        let answer = site
+            .ask(&key, "/content/article/shelf?include=3", &[])
+            .await;
+        let content = &answer.body["content"];
+        assert_eq!(content["related"][0]["content"]["headline"], "Lamp");
+        assert_eq!(
+            content["sections"][0]["about"]["content"]["headline"],
+            "Lamp"
+        );
+        for hidden in [SECRET, "\"note", "\"source", &contract] {
+            assert!(!answer.text.contains(hidden), "{hidden} {answer:?}");
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn an_old_copy_shows_no_private_value() {
+    let mut site = Site::new().await;
+    let picture = site.picture("harbour").await;
+    let entry = site
+        .article(json!({ "headline": "Lamp", "address": "lamp", "price": 7, "picture": picture }))
+        .await;
+    site.publish(&entry, "en", 1).await;
+    site.publish_to("development", &entry, "en", 1).await;
+    let development = site.new_key("secret", "development", false).await;
+    let live = site.key.clone();
+    let file = format!("/media/{picture}");
+    for key in [&live, &development] {
+        let answer = site.ask(key, "/content/article/lamp", &[]).await;
+        assert_eq!(answer.body["content"]["price"], 7);
+        assert_eq!(site.ask(key, &file, &[]).await.status, 200);
+    }
+    for key in ["price", "picture"] {
+        let answer = site.set("article", key, json!({ "private": true })).await;
+        assert_eq!(answer.status, 200, "{answer:?}");
+    }
+    // The copies are the same as before. Development hides them at once, production with the release.
+    let answer = site.ask(&development, "/content/article/lamp", &[]).await;
+    assert_eq!(
+        answer.body["content"],
+        json!({ "headline": "Lamp", "address": "lamp" })
+    );
+    expect(&site.ask(&development, &file, &[]).await, 404, "not_found");
+    let answer = site.ask(&live, "/content/article/lamp", &[]).await;
+    assert_eq!(answer.body["content"]["price"], 7);
+    site.release_types().await;
+    let answer = site.ask(&live, "/content/article/lamp", &[]).await;
+    assert_eq!(
+        answer.body["content"],
+        json!({ "headline": "Lamp", "address": "lamp" })
+    );
+    expect(&site.ask(&live, &file, &[]).await, 404, "not_found");
+    let found = site.ask(&live, "/content/article?where.price=7", &[]).await;
+    expect(&found, 422, "invalid_fields");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_private_file_is_not_found() {
+    let mut site = Site::new().await;
+    let (entry, contract) = site.with_private_fields().await;
+    let drafts = site.new_key("secret", "production", true).await;
+    let path = format!("/media/{contract}");
+    for key in [site.key.clone(), drafts.clone()] {
+        expect(&site.ask(&key, &path, &[]).await, 404, "not_found");
+    }
+    // The same file in a field that everyone sees.
+    let document =
+        json!({ "headline": "Lamp", "address": "lamp", "contract": contract, "picture": contract });
+    site.save(&entry, "en", 1, document).await;
+    assert_eq!(site.ask(&drafts, &path, &[]).await.status, 200);
+    let live = site.key.clone();
+    expect(&site.ask(&live, &path, &[]).await, 404, "not_found");
+    site.publish(&entry, "en", 2).await;
+    assert_eq!(site.ask(&live, &path, &[]).await.status, 200);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_field_that_is_not_needed_is_not_shown() {
+    let mut site = Site::new().await;
+    let article = text(&site.type_of("article").await["id"]);
+    site.field(&article, "on_sale", json!({ "kind": "yes_no" }), false)
+        .await;
+    let body = json!({ "key": "sale_price", "name": "Sale price", "required": true,
+        "shape": { "kind": "decimal", "places": 2 }, "settings": { "unit": "KES", "visible_when": { "field": "on_sale", "is": true } } });
+    let answer = site.post(&format!("/types/{article}/fields"), body).await;
+    assert_eq!(answer.status, 201, "{answer:?}");
+    site.release_types().await;
+    let entry = site
+        .article(json!({ "headline": "Lamp", "address": "lamp", "sale_price": "19.9" }))
+        .await;
+    site.publish(&entry, "en", 1).await;
+    let drafts = site.new_key("secret", "production", true).await;
+    for key in [site.key.clone(), drafts.clone()] {
+        let answer = site.ask(&key, "/content/article/lamp", &[]).await;
+        assert!(
+            answer.body["content"].get("sale_price").is_none(),
+            "{answer:?}"
+        );
+    }
+    let path = format!("/entries/{entry}/document?language=en");
+    let kept = site.get(&path).await.body["document"]["sale_price"].clone();
+    assert_eq!(kept, "19.90", "the draft keeps what was written");
+
+    let on = json!({ "headline": "Lamp", "address": "lamp", "on_sale": true });
+    site.save(&entry, "en", 1, on).await;
+    let refused = site.publish_to("production", &entry, "en", 2).await;
+    expect(&refused, 422, "invalid_content");
+    let on =
+        json!({ "headline": "Lamp", "address": "lamp", "on_sale": true, "sale_price": "19.9" });
+    site.save(&entry, "en", 2, on).await;
+    site.publish(&entry, "en", 3).await;
+    let answer = site.read("/content/article?where.sale_price=19.900").await;
+    assert_eq!(answer.body["entries"][0]["content"]["sale_price"], "19.90");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_picture_block_follows_its_field() {
+    let mut site = Site::new().await;
+    let article = text(&site.type_of("article").await["id"]);
+    for (key, form) in [("body", "blocks"), ("page", "html"), ("secret", "blocks")] {
+        let shape =
+            json!({ "kind": "rich_text", "form": form, "blocks": ["image", "header", "table"] });
+        let settings = json!({ "private": key == "secret" });
+        let body = json!({ "key": key, "name": key, "shape": shape, "settings": settings });
+        let answer = site.post(&format!("/types/{article}/fields"), body).await;
+        assert_eq!(answer.status, 201, "{answer:?}");
+    }
+    site.field(&article, "old", json!({ "kind": "rich_text" }), false)
+        .await;
+    site.release_types().await;
+    let (shown, hidden) = (
+        site.picture("harbour").await,
+        site.picture("contract").await,
+    );
+    let with = |file: &str| {
+        json!({ "blocks": [
+            { "id": "p1", "type": "paragraph", "data": { "text": [{ "text": "<b>a</b>", "italic": true }] } },
+            { "id": "i1", "type": "image", "data": { "media": file, "caption": [{ "text": "Boats" }] } },
+        ] })
+    };
+    let old = json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Hello" }] }] });
+    let entry = site
+        .article(json!({ "headline": "Lamp", "address": "lamp", "body": with(&shown), "page": with(&shown),
+                         "secret": with(&hidden), "old": old }))
+        .await;
+    site.publish(&entry, "en", 1).await;
+    let answer = site.read("/content/article/lamp").await;
+    let content = &answer.body["content"];
+    let body = &content["body"]["blocks"];
+    assert_eq!(
+        body[0]["data"]["text"],
+        json!([{ "text": "<b>a</b>", "italic": true }])
+    );
+    assert_eq!(body[1]["data"]["file"]["id"], shown);
+    assert!(text(&body[1]["data"]["file"]["url"]).starts_with("https://media.example.com/files/"));
+    assert!(body[1]["data"].get("media").is_none());
+    let page = &content["page"]["blocks"];
+    assert_eq!(page[0]["data"]["text"], "<i>&lt;b&gt;a&lt;/b&gt;</i>");
+    assert_eq!(
+        (&page[1]["data"]["caption"], &page[1]["data"]["file"]["id"]),
+        (&json!("Boats"), &json!(shown))
+    );
+    assert_eq!(content["old"], old, "as websites know it");
+    assert!(!answer.text.contains(&hidden) && !answer.text.contains("secret"));
+    assert_eq!(site.read(&format!("/media/{shown}")).await.status, 200);
+    expect(
+        &site.read(&format!("/media/{hidden}")).await,
+        404,
+        "not_found",
+    );
+
+    // A picture in a text is in use, so nobody deletes the file.
+    let refused = site
+        .write("DELETE", &format!("/media/{hidden}"), json!({}))
+        .await;
+    expect(&refused, 409, "in_use");
+    let gone = json!({ "headline": "Lamp", "address": "lamp", "body": with("00000000-0000-0000-0000-000000000001") });
+    let body = json!({ "language": "en", "number": 1, "document": gone });
+    let refused = site.post(&format!("/entries/{entry}/document"), body).await;
+    expect(&refused, 422, "invalid_content");
+    assert_eq!(
+        refused.body["error"]["problems"],
+        json!([{ "path": "body/i1", "problem": "unknown_file" }])
+    );
 }

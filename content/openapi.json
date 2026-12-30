@@ -3489,6 +3489,97 @@
         }
       }
     },
+    "/api/v1/projects/{project}/entries/check": {
+      "post": {
+        "tags": [
+          "Entries"
+        ],
+        "summary": "Check values against their type. Nothing is saved.",
+        "description": "Needs `content.create` or `content.update`.",
+        "operationId": "check_entry",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckEntry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The problems, at most 50. None means that it fits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`too_many`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project}/entries/{entry_id}": {
       "get": {
         "tags": [
@@ -3655,6 +3746,15 @@
             "schema": {
               "type": "integer",
               "format": "int32"
+            }
+          },
+          {
+            "name": "blocks",
+            "in": "query",
+            "description": "Every rich text as blocks, also where websites still get the earlier form.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -5274,6 +5374,56 @@
           },
           "429": {
             "description": "`too_many`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/field-kinds": {
+      "get": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "The kinds of fields, with their rules and settings.",
+        "description": "Needs `content.read` or `types.manage`.",
+        "operationId": "field_kinds",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldKinds"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -8440,6 +8590,65 @@
         }
       }
     },
+    "/api/v1/projects/{project}/types/{type_id}/schema": {
+      "get": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "What websites get of a type, as a JSON Schema (draft 2020-12). Private fields are not in it.",
+        "description": "Needs `content.read` or `types.manage`.",
+        "operationId": "read_schema",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TypeId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The schema of `content` in an answer of the Delivery API",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project}/usage": {
       "get": {
         "tags": [
@@ -10630,6 +10839,9 @@
           "required": {
             "type": "boolean"
           },
+          "settings": {
+            "$ref": "#/components/schemas/Settings"
+          },
           "shape": {
             "$ref": "#/components/schemas/Shape"
           }
@@ -10747,6 +10959,20 @@
         },
         "additionalProperties": false
       },
+      "BlockKind": {
+        "type": "string",
+        "description": "What a text may hold beside paragraphs, which are always allowed.",
+        "enum": [
+          "header",
+          "list",
+          "checklist",
+          "quote",
+          "image",
+          "table",
+          "code",
+          "delimiter"
+        ]
+      },
       "ChangeEmail": {
         "type": "object",
         "required": [
@@ -10795,6 +11021,17 @@
           },
           "required": {
             "type": "boolean"
+          },
+          "settings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Settings",
+                "description": "They stay as they are when this is missing."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "shape": {
             "$ref": "#/components/schemas/Shape",
@@ -11166,6 +11403,33 @@
         },
         "additionalProperties": false
       },
+      "CheckEntry": {
+        "type": "object",
+        "required": [
+          "type",
+          "language",
+          "document"
+        ],
+        "properties": {
+          "document": {
+            "type": "object"
+          },
+          "language": {
+            "type": "string",
+            "example": "en"
+          },
+          "publish": {
+            "type": "boolean",
+            "description": "Ask whether it could be published. Otherwise only whether it could be saved."
+          },
+          "type": {
+            "type": "string",
+            "description": "The key of a content type.",
+            "example": "article"
+          }
+        },
+        "additionalProperties": false
+      },
       "CheckRelease": {
         "type": "object",
         "required": [
@@ -11233,6 +11497,24 @@
         "properties": {
           "code": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Condition": {
+        "type": "object",
+        "required": [
+          "field",
+          "is"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "The API name of a yes or no, or of a choice, in the same type.",
+            "example": "on_sale"
+          },
+          "is": {
+            "$ref": "#/components/schemas/Holds"
           }
         },
         "additionalProperties": false
@@ -12429,6 +12711,9 @@
             "format": "date-time",
             "description": "Hidden from editors and websites since then. Its values are kept."
           },
+          "settings": {
+            "$ref": "#/components/schemas/Settings"
+          },
           "shape": {
             "$ref": "#/components/schemas/Shape"
           }
@@ -12450,6 +12735,72 @@
         "type": "string",
         "format": "uuid"
       },
+      "FieldKind": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name",
+          "explanation",
+          "group",
+          "start",
+          "rules",
+          "settings"
+        ],
+        "properties": {
+          "explanation": {
+            "type": "string"
+          },
+          "group": {
+            "type": "string",
+            "description": "Kinds with the same one belong together.",
+            "example": "Text"
+          },
+          "kind": {
+            "type": "string",
+            "example": "text"
+          },
+          "name": {
+            "type": "string",
+            "example": "Text"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The rules of its shape that can be set.",
+            "example": [
+              "shortest",
+              "longest",
+              "pattern"
+            ]
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Setting"
+            }
+          },
+          "start": {
+            "$ref": "#/components/schemas/Shape",
+            "description": "What a new field starts with. A choice, a reference and a component still need theirs filled in."
+          }
+        }
+      },
+      "FieldKinds": {
+        "type": "object",
+        "required": [
+          "kinds"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldKind"
+            }
+          }
+        }
+      },
       "Found": {
         "type": "string",
         "enum": [
@@ -12470,6 +12821,22 @@
           }
         },
         "additionalProperties": false
+      },
+      "Holds": {
+        "oneOf": [
+          {
+            "type": "boolean",
+            "description": "For a yes or no. An empty one counts as no."
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "For a choice: one of these options."
+          }
+        ],
+        "description": "What the other field has to hold."
       },
       "Invitation": {
         "type": "object",
@@ -13600,6 +13967,26 @@
           }
         }
       },
+      "Pattern": {
+        "type": "object",
+        "required": [
+          "matches",
+          "help"
+        ],
+        "properties": {
+          "help": {
+            "type": "string",
+            "description": "What editors read when a value does not match.",
+            "example": "Two capital letters, a hyphen and four digits, such as LA-0042."
+          },
+          "matches": {
+            "type": "string",
+            "description": "A regular expression in the syntax of the Rust crate `regex`. The whole value has to match.",
+            "example": "[A-Z]{2}-[0-9]{4}"
+          }
+        },
+        "additionalProperties": false
+      },
       "PeopleOverview": {
         "type": "object",
         "required": [
@@ -13857,6 +14244,13 @@
           "problem"
         ],
         "properties": {
+          "expected": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The rule that it breaks, such as 3 for the shortest length. Missing where the word says it all."
+          },
           "path": {
             "type": "string",
             "description": "Keys of fields and blocks with `/` between them.",
@@ -13864,7 +14258,21 @@
           },
           "problem": {
             "type": "string",
-            "example": "required"
+            "example": "too_short"
+          }
+        }
+      },
+      "Problems": {
+        "type": "object",
+        "required": [
+          "problems"
+        ],
+        "properties": {
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Problem"
+            }
           }
         }
       },
@@ -14833,6 +15241,10 @@
           "document"
         ],
         "properties": {
+          "blocks": {
+            "type": "boolean",
+            "description": "Answer with every rich text as blocks, also where websites still get the earlier form."
+          },
           "document": {
             "type": "object"
           },
@@ -15154,20 +15566,77 @@
         "type": "string",
         "format": "uuid"
       },
+      "Setting": {
+        "type": "string",
+        "description": "A setting that only some kinds take. Section, width, condition and private are for all but the address.",
+        "enum": [
+          "default",
+          "placeholder",
+          "unit",
+          "section",
+          "width",
+          "visible_when",
+          "private"
+        ]
+      },
       "Settings": {
         "type": "object",
-        "required": [
-          "website",
-          "content"
-        ],
         "properties": {
-          "content": {
-            "$ref": "#/components/schemas/Saved_ContentDefaults"
+          "default": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The value of a new entry, in the form of this field."
           },
-          "website": {
-            "$ref": "#/components/schemas/Saved_WebsiteDefaults"
+          "placeholder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An example inside the empty field.",
+            "default": null
+          },
+          "private": {
+            "type": "boolean",
+            "description": "Websites, keys, apps and webhooks never get it. Everyone who may read content in the Studio does.",
+            "default": false
+          },
+          "section": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Fields with the same one stand together below this heading.",
+            "default": null
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Beside the value, such as `kg`.",
+            "default": null,
+            "example": "kg"
+          },
+          "visible_when": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Condition",
+                "description": "While it is hidden, it is not needed, and publishing leaves its value out."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "width": {
+            "$ref": "#/components/schemas/Width",
+            "default": "full"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "Setup": {
         "type": "object",
@@ -15217,6 +15686,24 @@
                 ],
                 "format": "int32",
                 "minimum": 0
+              },
+              "pattern": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Pattern"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "shortest": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
               }
             }
           },
@@ -15240,23 +15727,39 @@
                 ],
                 "format": "int32",
                 "minimum": 0
+              },
+              "shortest": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
               }
             }
           },
           {
-            "type": "object",
-            "description": "Headings, lists, links and emphasis, stored as JSON.",
-            "required": [
-              "kind"
-            ],
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "rich_text"
-                ]
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TextRules",
+                "description": "Paragraphs, headings, lists, links and emphasis, stored as blocks."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "rich_text"
+                    ]
+                  }
+                }
               }
-            }
+            ],
+            "description": "Paragraphs, headings, lists, links and emphasis, stored as blocks."
           },
           {
             "type": "object",
@@ -15269,6 +15772,21 @@
                 "type": "string",
                 "enum": [
                   "slug"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "One email address, in small letters. Nothing is ever sent to it.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "email"
                 ]
               }
             }
@@ -15301,6 +15819,42 @@
               },
               "whole": {
                 "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A number that keeps every digit, such as a price. It is text in JSON, because JavaScript would round it.",
+            "required": [
+              "places",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "decimal"
+                ]
+              },
+              "least": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "example": "0.00"
+              },
+              "most": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "places": {
+                "type": "integer",
+                "format": "int32",
+                "description": "How many digits come after the point, up to 6.",
+                "maximum": 6,
+                "minimum": 0
               }
             }
           },
@@ -15355,6 +15909,14 @@
               "kind"
             ],
             "properties": {
+              "fewest": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -15363,6 +15925,14 @@
               },
               "many": {
                 "type": "boolean"
+              },
+              "most": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
               },
               "options": {
                 "type": "array",
@@ -15395,6 +15965,14 @@
               "kind"
             ],
             "properties": {
+              "fewest": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -15403,6 +15981,14 @@
               },
               "many": {
                 "type": "boolean"
+              },
+              "most": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
               },
               "types": {
                 "type": "array",
@@ -15420,6 +16006,14 @@
               "kind"
             ],
             "properties": {
+              "fewest": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -15434,6 +16028,14 @@
               },
               "many": {
                 "type": "boolean"
+              },
+              "most": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
               }
             }
           },
@@ -15448,6 +16050,14 @@
               "component": {
                 "type": "string"
               },
+              "fewest": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -15456,6 +16066,14 @@
               },
               "many": {
                 "type": "boolean"
+              },
+              "most": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
               }
             }
           },
@@ -15473,10 +16091,41 @@
                   "type": "string"
                 }
               },
+              "fewest": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
               "kind": {
                 "type": "string",
                 "enum": [
                   "blocks"
+                ]
+              },
+              "most": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Data for programs, at most 20 KB. Rushwork never runs it and never shows it as HTML.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "json"
                 ]
               }
             }
@@ -15768,6 +16417,64 @@
             }
           }
         }
+      },
+      "TextForm": {
+        "type": "string",
+        "description": "What websites get.",
+        "enum": [
+          "blocks",
+          "html",
+          "earlier"
+        ]
+      },
+      "TextRules": {
+        "type": "object",
+        "properties": {
+          "blocks": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/BlockKind"
+            },
+            "description": "The blocks that editors may use beside paragraphs. When it is missing, all that the earlier form has.",
+            "default": null
+          },
+          "form": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TextForm",
+                "description": "What websites get. When it is missing, the earlier form."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "largest_heading": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "2, 3 or 4.",
+            "default": null,
+            "minimum": 0
+          },
+          "longest": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The most characters in all blocks together.",
+            "default": null,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "TokenAndPassword": {
         "type": "object",
@@ -16245,6 +16952,13 @@
             "format": "int64"
           }
         }
+      },
+      "Width": {
+        "type": "string",
+        "enum": [
+          "full",
+          "half"
+        ]
       }
     },
     "securitySchemes": {

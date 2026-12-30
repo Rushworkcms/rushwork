@@ -1271,6 +1271,11 @@ fn changes() -> Vec<(&'static str, &'static str, Value)> {
             "/entries",
             json!({ "type": "article", "document": {} }),
         ),
+        (
+            "POST",
+            "/entries/check",
+            json!({ "type": "article", "language": "en", "document": {} }),
+        ),
         ("DELETE", "/entries/{entry_id}", nothing.clone()),
         (
             "POST",

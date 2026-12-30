@@ -9,14 +9,17 @@ use serde_json::Map;
 use uuid::Uuid;
 
 use super::{
-    document::{self, Problem, Purpose},
+    document::{self, Checked, Problem, Purpose},
     dto::{
-        AddField, AddLanguage, AddType, ChangeField, ChangeType, ContentType, ContentTypes,
-        CreateEntry, Document, DocumentQuery, Entries, EntriesQuery, Entry, Languages, Order,
-        SaveDocument, TypeKind, TypesQuery, Versions, VersionsQuery,
+        AddField, AddLanguage, AddType, ChangeField, ChangeType, CheckEntry, ContentType,
+        ContentTypes, CreateEntry, Document, DocumentQuery, Entries, EntriesQuery, Entry, Field,
+        Languages, Order, Problems, SaveDocument, TypeKind, TypesQuery, Versions, VersionsQuery,
     },
     entries::{self, NewVersion},
+    json_schema,
+    kinds::{self, FieldKinds},
     plans, preview, publishing, reviews,
+    settings::{self as field_settings, Settings},
     shape::{self, Schema, Shape},
     stored::Stored,
     types::{self, FieldValues},
@@ -115,7 +118,7 @@ pub async fn add_type(
 ) -> Result<(StatusCode, Json<ContentType>), Error> {
     access.may_change(Permission::TypesManage).await?;
     let mut form = Form::default();
-    let key = form.read("key", shape::key(&input.key));
+    let key = form.read("key", shape::type_key(&input.key));
     let name = form.read("name", fields::name(&input.name));
     let description = form.read("description", sentence(&input.description));
     let (Some(key), Some(name), Some(description)) = (key, name, description) else {
@@ -195,6 +198,38 @@ pub async fn change_type(
     done(db, id).await
 }
 
+/// The kinds of fields, with their rules and settings.
+///
+/// Needs `content.read` or `types.manage`.
+#[utoipa::path(get, path = "/api/v1/projects/{project}/field-kinds", tag = "Content types", params(("project" = String, Path)), responses(
+    (status = 200, body = FieldKinds),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody)
+))]
+pub async fn field_kinds(access: ProjectAccess) -> Result<Json<FieldKinds>, Error> {
+    may_see_types(&access).await?;
+    Ok(Json(kinds::all()))
+}
+
+/// What websites get of a type, as a JSON Schema (draft 2020-12). Private fields are not in it.
+///
+/// Needs `content.read` or `types.manage`.
+#[utoipa::path(get, path = "/api/v1/projects/{project}/types/{type_id}/schema", tag = "Content types", params(("project" = String, Path), ("type_id" = TypeId, Path)), responses(
+    (status = 200, body = Object, description = "The schema of `content` in an answer of the Delivery API"),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody)
+))]
+pub async fn read_schema(
+    access: ProjectAccess,
+    Id(id): Id<TypeId>,
+) -> Result<Json<serde_json::Value>, Error> {
+    may_see_types(&access).await?;
+    let mut db = access.db().await?;
+    let schema = types::schema(&mut db).await?;
+    let of = schema.by_id(id).ok_or(Error::NotFound)?;
+    Ok(Json(json_schema::of_type(&schema, of)))
+}
+
 /// Delete a type that nothing uses.
 ///
 /// Needs `types.manage`.
@@ -242,6 +277,21 @@ fn read_field(form: &mut Form, key: Option<&str>, name: &str, help: &str) -> Rea
         name: form.read("name", fields::name(name)),
         help: form.read("help", sentence(help)),
     }
+}
+
+/// Settings that need no other field. `None` when something is wrong with them.
+fn read_settings(
+    form: &mut Form,
+    schema: &Schema,
+    shape: &Shape,
+    mut settings: Settings,
+) -> Option<Settings> {
+    let wrong = settings.check(schema, shape);
+    let fine = wrong.is_empty();
+    for (name, problem) in wrong {
+        form.read(name, Err::<(), _>(problem));
+    }
+    fine.then_some(settings)
 }
 
 /// Everything that depends on the other fields and types.
@@ -295,7 +345,10 @@ pub async fn add_field(
         form.read("key", free)
     });
     let shape = form.read("shape", fits(&schema, of, &input.shape));
-    let (Some(key), Some(name), Some(help), Some(())) = (key, read.name, read.help, shape) else {
+    let settings = read_settings(&mut form, &schema, &input.shape, input.settings);
+    let (Some(key), Some(name), Some(help), Some(()), Some(settings)) =
+        (key, read.name, read.help, shape, settings)
+    else {
         return Err(form.refuse());
     };
     let component = of.kind == TypeKind::Component;
@@ -306,9 +359,10 @@ pub async fn add_field(
         required: input.required,
         // The field that holds the component decides for all of it.
         localized: input.localized && !component,
+        settings: &settings,
     };
     let field = types::add_field(&mut db, of, &key, values).await?;
-    nests_well(&mut db).await?;
+    fit_together(&mut db).await?;
     types::keep_version(&mut db, id, access.user()).await?;
     access
         .record(&mut db, Action::FieldAdded, ("field", field.0))
@@ -316,10 +370,13 @@ pub async fn add_field(
     Ok((StatusCode::CREATED, done(db, id).await?))
 }
 
-async fn nests_well(db: &mut ProjectDb) -> Result<(), Error> {
+/// What only all fields together can show.
+async fn fit_together(db: &mut ProjectDb) -> Result<(), Error> {
     let schema = types::schema(db).await?;
     let nests = schema.nests_well();
-    nests.map_err(|problem| Error::InvalidFields(vec![("shape", problem)]))
+    nests.map_err(|problem| Error::InvalidFields(vec![("shape", problem)]))?;
+    let conditions = schema.0.values().try_for_each(field_settings::conditions);
+    conditions.map_err(|(_, problem)| Error::InvalidFields(vec![("visible_when", problem)]))
 }
 
 /// The type of a field, and where in it the field is.
@@ -364,7 +421,11 @@ pub async fn change_field(
     // The values of other languages would be left over, or the shared one would be missing.
     let moves = localized != field.localized && of.entries > 0;
     let place = form.read("localized", if moves { Err("has_entries") } else { Ok(()) });
-    let (Some(name), Some(help), Some(()), Some(())) = (read.name, read.help, shape, place) else {
+    let settings = input.settings.unwrap_or_else(|| field.settings.clone());
+    let settings = read_settings(&mut form, &schema, &input.shape, settings);
+    let (Some(name), Some(help), Some(()), Some(()), Some(settings)) =
+        (read.name, read.help, shape, place, settings)
+    else {
         return Err(form.refuse());
     };
     let values = FieldValues {
@@ -373,9 +434,10 @@ pub async fn change_field(
         shape: &input.shape,
         required: input.required,
         localized,
+        settings: &settings,
     };
     types::change_field(&mut db, id, values).await?;
-    nests_well(&mut db).await?;
+    fit_together(&mut db).await?;
     types::keep_version(&mut db, of.id, access.user()).await?;
     access
         .record(&mut db, Action::FieldChanged, ("field", id.0))
@@ -394,6 +456,17 @@ async fn set_retired(
     let schema = types::schema(&mut db).await?;
     let (of, _) = holder(&schema, id)?;
     if types::retire_field(&mut db, id, retired).await? {
+        let schema = types::schema(&mut db).await?;
+        if schema
+            .0
+            .values()
+            .any(|of| field_settings::conditions(of).is_err())
+        {
+            return Err(Error::Conflict(
+                "in_use",
+                "A field is shown only when another one has a value, and that one would be missing.",
+            ));
+        }
         types::keep_version(&mut db, of.id, access.user()).await?;
         let action = if retired {
             Action::FieldRetired
@@ -681,6 +754,23 @@ struct Draft<'a> {
     document: &'a Map<String, serde_json::Value>,
 }
 
+/// The entries and files of a document that do not exist, or that a field does not take.
+async fn missing(db: &mut ProjectDb, checked: &Checked) -> Result<Vec<Problem>, Error> {
+    let entries = entries::types_of(db, &checked.targets()).await?;
+    let files = media::store::kinds_of(db, &checked.files()).await?;
+    let unknown = checked.references.iter().filter(|found| {
+        let of = entries.get(&found.target);
+        !of.is_some_and(|of| found.types.contains(of))
+    });
+    let unknown = unknown.map(|found| Problem::new(found.path.as_str(), "unknown_entry"));
+    let gone = checked.media.iter().filter(|shown| {
+        let kind = files.get(&shown.target);
+        !kind.is_some_and(|kind| shown.kinds.contains(kind))
+    });
+    let gone = gone.map(|shown| Problem::new(shown.path.as_str(), "unknown_file"));
+    Ok(unknown.chain(gone).collect())
+}
+
 /// Checks the document and adds it as the newest version. Webhooks hear about it as `event`.
 async fn save(
     access: &ProjectAccess,
@@ -692,41 +782,7 @@ async fn save(
 ) -> Result<(), Error> {
     let checked = document::check(schema, of, draft.document, draft.main, Purpose::Save)
         .map_err(Error::InvalidContent)?;
-    let mut targets: Vec<Uuid> = checked
-        .references
-        .iter()
-        .map(|found| found.target)
-        .collect();
-    targets.sort_unstable();
-    targets.dedup();
-    let known = entries::types_of(db, &targets).await?;
-    let missing: Vec<Problem> = checked
-        .references
-        .into_iter()
-        .filter(|found| {
-            !known
-                .get(&found.target)
-                .is_some_and(|of| found.types.contains(of))
-        })
-        .map(|found| Problem {
-            path: found.path,
-            problem: "unknown_entry",
-        })
-        .collect();
-    let mut files: Vec<Uuid> = checked.media.iter().map(|shown| shown.target).collect();
-    files.sort_unstable();
-    files.dedup();
-    let known = media::store::kinds_of(db, &files).await?;
-    let unknown = checked.media.into_iter().filter(|shown| {
-        !known
-            .get(&shown.target)
-            .is_some_and(|kind| shown.kinds.contains(kind))
-    });
-    let mut missing = missing;
-    missing.extend(unknown.map(|shown| Problem {
-        path: shown.path,
-        problem: "unknown_file",
-    }));
+    let missing = missing(db, &checked).await?;
     if !missing.is_empty() {
         return Err(Error::InvalidContent(missing));
     }
@@ -736,7 +792,15 @@ async fn save(
     let number = number.unwrap_or(0);
     let document = Stored::write(schema, of, &checked.document);
     // Saving the same again is no new version, also when it was sent twice by accident.
-    if before.as_ref() == Some(&document) {
+    // One that was stored before texts had blocks says the same in other words.
+    let same = |before: Stored| {
+        before == document || {
+            let before = before.read(schema, of);
+            document::check(schema, of, &before, draft.main, Purpose::Save)
+                .is_ok_and(|before| before.document == checked.document)
+        }
+    };
+    if before.is_some_and(same) {
         return Ok(());
     }
     if number != draft.number {
@@ -751,8 +815,8 @@ async fn save(
         document: &document,
         title: checked.title.as_deref(),
         slug: slug.map(|(_, slug)| slug.as_str()),
-        references: &targets,
-        media: &files,
+        references: &checked.targets(),
+        media: &checked.files(),
         user: access.user(),
     };
     if entries::save(db, new).await? {
@@ -765,10 +829,8 @@ async fn save(
         };
         return webhooks::store::tell(db, event, data).await;
     }
-    Err(Error::InvalidContent(vec![Problem {
-        path: checked.slug.map(|(path, _)| path).unwrap_or_default(),
-        problem: "taken",
-    }]))
+    let path = checked.slug.map(|(path, _)| path).unwrap_or_default();
+    Err(Error::InvalidContent(vec![Problem::new(path, "taken")]))
 }
 
 /// Create an entry in the main language.
@@ -810,7 +872,7 @@ pub async fn create(
         language: &main.ok_or(Error::Internal)?.code,
         main: true,
         number: 0,
-        document: &input.document,
+        document: &document::with_defaults(&schema, of, &input.document),
     };
     save(&access, &mut db, of, &schema, draft, Event::EntryCreated).await?;
     access
@@ -837,15 +899,22 @@ pub async fn read_document(
     access.may(Permission::ContentRead).await?;
     let mut db = access.db().await?;
     let entry = entries::read(&mut db, id).await?.ok_or(Error::NotFound)?;
-    types::is_main(&mut db, &query.language)
-        .await?
-        .ok_or(Error::NotFound)?;
+    let main = types::is_main(&mut db, &query.language).await?;
+    let main = main.ok_or(Error::NotFound)?;
     let found = entries::document(&mut db, id, &query.language, query.number).await?;
     let (number, document) = match found {
         Some((number, document)) => {
             let schema = types::schema(&mut db).await?;
             let of = schema.get(&entry.r#type).ok_or(Error::Internal)?;
-            (number, document.read(&schema, of))
+            let mut document = document.read(&schema, of);
+            if !main {
+                document.retain(|key, _| {
+                    let shared = |field: &Field| field.key == *key && !field.localized;
+                    !of.fields.iter().any(shared)
+                });
+            }
+            document::in_form(&schema, of, &mut document, query.blocks);
+            (number, document)
         }
         None if query.number.is_none() => (0, Map::new()),
         None => return Err(Error::NotFound),
@@ -855,6 +924,47 @@ pub async fn read_document(
         number,
         document,
     }))
+}
+
+/// Check values against their type. Nothing is saved.
+///
+/// Needs `content.create` or `content.update`.
+#[utoipa::path(post, path = "/api/v1/projects/{project}/entries/check", tag = "Entries", params(("project" = String, Path)), request_body = CheckEntry, responses(
+    (status = 200, body = Problems, description = "The problems, at most 50. None means that it fits."),
+    (status = 403, body = ErrorBody, description = "`permission_denied`"),
+    (status = 404, body = ErrorBody),
+    (status = 409, body = ErrorBody, description = "`project_archived`"),
+    (status = 422, body = ErrorBody, description = "`invalid_fields`"),
+    (status = 429, body = ErrorBody, description = "`too_many`")
+))]
+pub async fn check_entry(
+    State(app): State<App>,
+    access: ProjectAccess,
+    Json(input): Json<CheckEntry>,
+) -> Result<Json<Problems>, Error> {
+    if !access.has(Permission::ContentCreate) {
+        access.may(Permission::ContentUpdate).await?;
+    }
+    app.limit("check-entry", &access.user().0.to_string(), 60, MINUTE)
+        .await?;
+    let mut db = access.db_to_change().await?;
+    let schema = types::schema(&mut db).await?;
+    let of = schema
+        .get(&input.r#type)
+        .filter(|of| of.kind != TypeKind::Component)
+        .ok_or_else(|| Error::InvalidFields(vec![("type", "unknown")]))?;
+    let main = types::is_main(&mut db, &input.language).await?;
+    let main = main.ok_or_else(|| Error::InvalidFields(vec![("language", "unknown")]))?;
+    let purpose = if input.publish {
+        Purpose::Publish
+    } else {
+        Purpose::Save
+    };
+    let problems = match document::check(&schema, of, &input.document, main, purpose) {
+        Ok(checked) => missing(&mut db, &checked).await?,
+        Err(problems) => problems,
+    };
+    Ok(Json(Problems { problems }))
 }
 
 /// Save the values of one language as a new version.
@@ -897,7 +1007,8 @@ pub async fn save_document(
     save(&access, &mut db, of, &schema, draft, Event::EntrySaved).await?;
     let saved = entries::document(&mut db, id, &input.language, None).await?;
     let (number, document) = saved.ok_or(Error::Internal)?;
-    let document = document.read(&schema, of);
+    let mut document = document.read(&schema, of);
+    document::in_form(&schema, of, &mut document, input.blocks);
     db.commit().await?;
     Ok(Json(Document {
         language: input.language,

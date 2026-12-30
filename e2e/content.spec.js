@@ -483,7 +483,7 @@ test("entries are filtered in the address", async ({ page }) => {
 
 test("a wrong number says which ones are allowed", async ({ page }) => {
   await signInAs(page, "owner");
-  const problems = [{ path: "price", problem: "too_small" }];
+  const problems = [{ path: "price", problem: "too_small", expected: 0 }];
   await answerApi(page, { ...ENTRIES, [DOCUMENT]: [422, { code: "invalid_content", problems }] });
   await openStory(page);
   await page.getByLabel("Price").fill("-5");

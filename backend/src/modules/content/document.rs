@@ -9,23 +9,65 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{
+    decimal,
     dto::{ContentType, Field},
-    rich_text,
-    shape::{LONGEST_LONG_TEXT, LONGEST_TEXT, Schema, Shape},
+    rich_text::{self, Text, TextForm, TextRules},
+    shape::{LONGEST_LONG_TEXT, LONGEST_TEXT, MOST_IN_A_LIST, Schema, Shape},
+    stored,
 };
-use crate::modules::media::dto::MediaKind;
+use crate::modules::{auth::domain::fields::Email, media::dto::MediaKind};
 
-const MOST_IN_A_LIST: usize = 200;
 const TITLE: usize = 200;
 const MOST_PROBLEMS: usize = 50;
+const LARGEST_JSON: usize = 20 * 1024;
+const DEEPEST_JSON: usize = 10;
+
+/// What is wrong with one value, and the rule that it breaks. The value itself never comes back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fault {
+    pub problem: &'static str,
+    pub expected: Option<Value>,
+}
+
+impl Fault {
+    pub fn new(problem: &'static str, expected: impl Into<Value>) -> Self {
+        Self {
+            problem,
+            expected: Some(expected.into()),
+        }
+    }
+}
+
+impl From<&'static str> for Fault {
+    fn from(problem: &'static str) -> Self {
+        Self {
+            problem,
+            expected: None,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
 pub struct Problem {
     /// Keys of fields and blocks with `/` between them.
     #[schema(example = "sections/a1b2c3/headline")]
     pub path: String,
-    #[schema(example = "required")]
+    #[schema(example = "too_short")]
     pub problem: &'static str,
+    /// The rule that it breaks, such as 3 for the shortest length. Missing where the word says it all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>, example = 3)]
+    pub expected: Option<Value>,
+}
+
+impl Problem {
+    pub fn new(path: impl Into<String>, problem: &'static str) -> Self {
+        Self {
+            path: path.into(),
+            problem,
+            expected: None,
+        }
+    }
 }
 
 /// An entry that a document points to, and the types it may have there.
@@ -49,6 +91,19 @@ pub struct Checked {
     pub title: Option<String>,
     /// The path of the address field, and its value.
     pub slug: Option<(String, String)>,
+}
+
+impl Checked {
+    /// The entries that it points to, each once and in order, so that two saves never wait for each other.
+    pub fn targets(&self) -> Vec<Uuid> {
+        let all = self.references.iter().map(|found| found.target);
+        all.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    pub fn files(&self) -> Vec<Uuid> {
+        let all = self.media.iter().map(|shown| shown.target);
+        all.collect::<BTreeSet<_>>().into_iter().collect()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -118,10 +173,12 @@ pub fn check(
 }
 
 impl Check<'_> {
-    fn problem(&mut self, problem: &'static str) {
+    fn problem(&mut self, fault: impl Into<Fault>) {
+        let Fault { problem, expected } = fault.into();
         self.problems.push(Problem {
             path: self.path.join("/"),
             problem,
+            expected,
         });
     }
 
@@ -141,25 +198,37 @@ impl Check<'_> {
         for name in given.keys().filter(|name| !name.starts_with('_')) {
             match of.fields.iter().find(|field| field.key == *name) {
                 None => self.at(name, |check| check.problem("unknown_field")),
-                Some(field) if !here(field) => {
+                // A field that became shared can still have texts from before in other languages. Nobody shows them.
+                Some(field) if !here(field) && self.purpose == Purpose::Save => {
                     self.at(name, |check| check.problem("main_language_only"));
                 }
                 Some(_) => {}
             }
         }
         let mut done = Map::new();
+        let publish = self.purpose == Purpose::Publish;
         for field in of.fields.iter().filter(|field| here(field)) {
+            if publish && !field.is_shown(of, given, |field| &field.key) {
+                continue;
+            }
+            let (references, media) = (self.references.len(), self.media.len());
             let value = self.at(&field.key, |check| {
                 let value = given
                     .get(&field.key)
                     .and_then(|value| check.value(&field.shape, value));
-                let needed = field.required && field.active() && check.purpose == Purpose::Publish;
+                let needed = field.required && field.active() && publish;
                 // Only what is empty is missing. What is wrong has its own problem already.
                 if needed && value.is_none() && !check.reported() {
                     check.problem("required");
                 }
                 value
             });
+            // No copy for websites holds it, nor says which files and entries it names.
+            if publish && field.settings.private {
+                self.references.truncate(references);
+                self.media.truncate(media);
+                continue;
+            }
             if let Some(value) = value {
                 done.insert(field.key.clone(), value);
             }
@@ -181,51 +250,92 @@ impl Check<'_> {
         }
         match self.known(shape, value) {
             Ok(value) => value,
-            Err(problem) => {
-                self.problem(problem);
+            Err(fault) => {
+                self.problem(fault);
                 None
             }
         }
     }
 
-    fn known(&mut self, shape: &Shape, value: &Value) -> Result<Option<Value>, &'static str> {
+    fn known(&mut self, shape: &Shape, value: &Value) -> Result<Option<Value>, Fault> {
         const WRONG: &str = "wrong_kind";
         let text = || value.as_str().map(str::trim).ok_or(WRONG);
         let filled = |text: String| (!text.is_empty()).then(|| Value::from(text));
-        Ok(match shape {
-            Shape::Text { longest } => {
+        let known = match shape {
+            Shape::Text {
+                shortest,
+                longest,
+                pattern,
+            } => {
                 let text = text()?;
-                limit(text, longest.unwrap_or(LONGEST_TEXT))?;
-                writable(text, false)
-                    .then(|| filled(text.to_owned()))
-                    .ok_or("invalid_characters")?
+                limit(text, *shortest, longest.unwrap_or(LONGEST_TEXT))?;
+                if !writable(text, false) {
+                    return Err("invalid_characters".into());
+                }
+                if let Some(pattern) = pattern.as_ref().filter(|_| !text.is_empty())
+                    && !pattern.fits(text)
+                {
+                    return Err(Fault::new("pattern", pattern.help.as_str()));
+                }
+                filled(text.to_owned())
             }
-            Shape::LongText { longest } => {
+            Shape::LongText { shortest, longest } => {
                 let text = value.as_str().ok_or(WRONG)?.replace("\r\n", "\n");
                 let text = text.trim_end();
-                limit(text, longest.unwrap_or(LONGEST_LONG_TEXT))?;
-                writable(text, true)
-                    .then(|| filled(text.to_owned()))
-                    .ok_or("invalid_characters")?
+                limit(text, *shortest, longest.unwrap_or(LONGEST_LONG_TEXT))?;
+                if !writable(text, true) {
+                    return Err("invalid_characters".into());
+                }
+                filled(text.to_owned())
             }
-            Shape::RichText {} => rich_text::clean(value)?,
+            Shape::RichText(rules) => self.text(rules, value),
             Shape::Slug {} => match text()? {
                 "" => None,
                 text => Some(slug(text)?.into()),
             },
+            Shape::Email {} => match text()? {
+                "" => None,
+                text => Some(Email::parse(text)?.normalized.into()),
+            },
             Shape::Number { whole, least, most } => {
                 let number = value.as_f64().ok_or(WRONG)?;
                 if *whole && number.fract() != 0.0 {
-                    return Err("not_whole");
+                    return Err("not_whole".into());
                 }
-                if least.is_some_and(|least| number < least) {
-                    return Err("too_small");
+                if let Some(least) = least.filter(|least| number < *least) {
+                    return Err(Fault::new("too_small", least));
                 }
-                if most.is_some_and(|most| number > most) {
-                    return Err("too_big");
+                if let Some(most) = most.filter(|most| number > *most) {
+                    return Err(Fault::new("too_big", most));
                 }
                 Some(value.clone())
             }
+            Shape::Decimal {
+                places,
+                least,
+                most,
+            } => match text()? {
+                "" => None,
+                text => {
+                    let number =
+                        decimal::parse(text, *places).map_err(|problem| match problem {
+                            "too_many_places" => Fault::new(problem, *places),
+                            problem => problem.into(),
+                        })?;
+                    let end = |end: &Option<String>| {
+                        end.as_deref()
+                            .and_then(|end| decimal::parse(end, *places).ok())
+                    };
+                    if end(least).is_some_and(|least| number < least) {
+                        return Err(Fault::new("too_small", least.as_deref()));
+                    }
+                    if end(most).is_some_and(|most| number > most) {
+                        return Err(Fault::new("too_big", most.as_deref()));
+                    }
+                    Some(decimal::write(number, *places).into())
+                }
+            },
+            Shape::Json {} => Some(json(value)?),
             Shape::YesNo {} => Some(value.as_bool().ok_or(WRONG)?.into()),
             Shape::Date {} => match text()? {
                 "" => None,
@@ -235,7 +345,7 @@ impl Check<'_> {
                 "" => None,
                 text => Some(moment(text).ok_or("invalid_date")?.into()),
             },
-            Shape::Choice { options, many } => self.words(value, *many, &mut |_, word| {
+            Shape::Choice { options, many, .. } => self.words(value, *many, &mut |_, word| {
                 options
                     .iter()
                     .any(|option| option.key == word)
@@ -246,17 +356,19 @@ impl Check<'_> {
                 "" => None,
                 text => Some(rich_text::link(text)?.into()),
             },
-            Shape::Reference { types, many } => self.words(value, *many, &mut |check, word| {
-                let target: Uuid = word.parse().map_err(|_| "unknown_entry")?;
-                let path = check.path.join("/");
-                check.references.push(Reference {
-                    path,
-                    target,
-                    types: types.clone(),
-                });
-                Ok(target.to_string())
-            })?,
-            Shape::Media { kinds, many } => self.words(value, *many, &mut |check, word| {
+            Shape::Reference { types, many, .. } => {
+                self.words(value, *many, &mut |check, word| {
+                    let target: Uuid = word.parse().map_err(|_| "unknown_entry")?;
+                    let path = check.path.join("/");
+                    check.references.push(Reference {
+                        path,
+                        target,
+                        types: types.clone(),
+                    });
+                    Ok(target.to_string())
+                })?
+            }
+            Shape::Media { kinds, many, .. } => self.words(value, *many, &mut |check, word| {
                 let target: Uuid = word.parse().map_err(|_| "unknown_file")?;
                 let path = check.path.join("/");
                 check.media.push(Shown {
@@ -266,7 +378,9 @@ impl Check<'_> {
                 });
                 Ok(target.to_string())
             })?,
-            Shape::Component { component, many } => {
+            Shape::Component {
+                component, many, ..
+            } => {
                 let allowed = std::slice::from_ref(component);
                 if *many {
                     self.list(allowed, value)?
@@ -274,8 +388,35 @@ impl Check<'_> {
                     Some(self.component(allowed, value, false)?.1)
                 }
             }
-            Shape::Blocks { components } => self.list(components, value)?,
-        })
+            Shape::Blocks { components, .. } => self.list(components, value)?,
+        };
+        known.map(|value| count(shape, value)).transpose()
+    }
+
+    /// Its faults stand at the blocks that have them.
+    fn text(&mut self, rules: &TextRules, value: &Value) -> Option<Value> {
+        match rich_text::clean(value, rules, self.purpose == Purpose::Publish) {
+            Ok(None) => None,
+            Ok(Some(text)) => {
+                let path = self.path.join("/");
+                let pictures = text.pictures().map(|(block, target)| Shown {
+                    path: format!("{path}/{block}"),
+                    target,
+                    kinds: vec![MediaKind::Image],
+                });
+                self.media.extend(pictures);
+                Some(text.to_value())
+            }
+            Err(faults) => {
+                for (block, fault) in faults {
+                    match block {
+                        Some(block) => self.at(&block, |check| check.problem(fault)),
+                        None => self.problem(fault),
+                    }
+                }
+                None
+            }
+        }
     }
 
     /// One word, or a list of different words.
@@ -284,7 +425,7 @@ impl Check<'_> {
         value: &Value,
         many: bool,
         read: &mut dyn FnMut(&mut Self, &str) -> Result<String, &'static str>,
-    ) -> Result<Option<Value>, &'static str> {
+    ) -> Result<Option<Value>, Fault> {
         let word = |value: &Value| value.as_str().map(str::to_owned).ok_or("wrong_kind");
         if !many {
             let word = word(value)?;
@@ -295,8 +436,8 @@ impl Check<'_> {
             };
         }
         let given = value.as_array().ok_or("wrong_kind")?;
-        if given.len() > MOST_IN_A_LIST {
-            return Err("too_many");
+        if given.len() > MOST_IN_A_LIST as usize {
+            return Err(Fault::new("too_many", MOST_IN_A_LIST));
         }
         let mut seen = BTreeSet::new();
         let mut done = Vec::new();
@@ -309,17 +450,17 @@ impl Check<'_> {
         Ok((!done.is_empty()).then(|| done.into()))
     }
 
-    fn list(&mut self, allowed: &[String], value: &Value) -> Result<Option<Value>, &'static str> {
+    fn list(&mut self, allowed: &[String], value: &Value) -> Result<Option<Value>, Fault> {
         let given = value.as_array().ok_or("wrong_kind")?;
-        if given.len() > MOST_IN_A_LIST {
-            return Err("too_many");
+        if given.len() > MOST_IN_A_LIST as usize {
+            return Err(Fault::new("too_many", MOST_IN_A_LIST));
         }
         let mut keys = BTreeSet::new();
         let mut done = Vec::new();
         for value in given {
             let (key, value) = self.component(allowed, value, true)?;
             if !keys.insert(key) {
-                return Err("same_key");
+                return Err("same_key".into());
             }
             done.push(value);
         }
@@ -332,13 +473,13 @@ impl Check<'_> {
         allowed: &[String],
         value: &Value,
         listed: bool,
-    ) -> Result<(String, Value), &'static str> {
+    ) -> Result<(String, Value), Fault> {
         let given = value.as_object().ok_or("wrong_kind")?;
         let schema = self.schema;
         let name = match (given.get("_type").and_then(Value::as_str), allowed) {
             (Some(name), _) if allowed.iter().any(|known| known == name) => name,
             (None, [only]) => only,
-            _ => return Err("unknown_type"),
+            _ => return Err("unknown_type".into()),
         };
         let of = schema.get(name).ok_or("unknown_type")?;
         let key = match given.get("_key").and_then(Value::as_str) {
@@ -359,6 +500,130 @@ impl Check<'_> {
     }
 }
 
+/// How many there may be. An empty list is no value, and only `required` asks for one.
+fn count(shape: &Shape, value: Value) -> Result<Value, Fault> {
+    let (fewest, most) = shape.counts();
+    if let Some(list) = value.as_array() {
+        let count = u32::try_from(list.len()).unwrap_or(u32::MAX);
+        if let Some(fewest) = fewest.filter(|fewest| count < *fewest) {
+            return Err(Fault::new("too_few", fewest));
+        }
+        if let Some(most) = most.filter(|most| count > *most) {
+            return Err(Fault::new("too_many", most));
+        }
+    }
+    Ok(value)
+}
+
+/// Any value for the programs of the people who use it, within limits.
+fn json(value: &Value) -> Result<Value, Fault> {
+    // PostgreSQL cannot keep this sign.
+    let fine = |text: &str| !text.contains('\0');
+    fn look(value: &Value, depth: usize, fine: &dyn Fn(&str) -> bool) -> Result<(), Fault> {
+        if depth > DEEPEST_JSON {
+            return Err(Fault::new("too_deep", DEEPEST_JSON));
+        }
+        match value {
+            Value::Array(values) => values
+                .iter()
+                .try_for_each(|value| look(value, depth + 1, fine)),
+            Value::Object(values) => values.iter().try_for_each(|(name, value)| {
+                if !fine(name) {
+                    return Err("invalid_characters".into());
+                }
+                look(value, depth + 1, fine)
+            }),
+            Value::String(text) if !fine(text) => Err("invalid_characters".into()),
+            _ => Ok(()),
+        }
+    }
+    look(value, 0, &fine)?;
+    if value.to_string().len() > LARGEST_JSON {
+        return Err(Fault::new("json_too_large", LARGEST_JSON));
+    }
+    Ok(value.clone())
+}
+
+/// One value on its own, in its fixed form, held to all rules of its field.
+pub fn value(schema: &Schema, shape: &Shape, value: &Value) -> Result<Option<Value>, &'static str> {
+    let mut check = Check {
+        schema,
+        purpose: Purpose::Publish,
+        path: Vec::new(),
+        problems: Vec::new(),
+        references: Vec::new(),
+        media: Vec::new(),
+    };
+    let value = check.value(shape, value);
+    match check.problems.first() {
+        Some(found) => Err(found.problem),
+        // A file can be deleted while the setting still names it.
+        None if !check.media.is_empty() => Err("not_possible"),
+        None => Ok(value),
+    }
+}
+
+/// Does the same with every component that a field holds.
+fn inside(
+    schema: &Schema,
+    field: &Field,
+    value: &mut Value,
+    work: &dyn Fn(&ContentType, &mut Map<String, Value>),
+) {
+    let allowed = field.shape.components();
+    let parts = match value {
+        _ if allowed.is_empty() => return,
+        Value::Array(parts) => parts.iter_mut().collect(),
+        part => vec![part],
+    };
+    for part in parts {
+        let of = stored::component(&allowed, part).and_then(|name| schema.get(name));
+        if let (Some(of), Some(values)) = (of, part.as_object_mut()) {
+            work(of, values);
+        }
+    }
+}
+
+/// Texts in the form that their field gives to websites, or all of them as blocks.
+pub fn in_form(schema: &Schema, of: &ContentType, document: &mut Map<String, Value>, blocks: bool) {
+    for field in &of.fields {
+        let Some(value) = document.get_mut(&field.key) else {
+            continue;
+        };
+        if let Shape::RichText(rules) = &field.shape {
+            let earlier = rules.form() == TextForm::Earlier && !blocks;
+            let text = Text::read(value);
+            *value = if earlier {
+                text.earlier(value)
+            } else {
+                text.to_value()
+            };
+        }
+        inside(schema, field, value, &|of, values| {
+            in_form(schema, of, values, blocks)
+        });
+    }
+}
+
+/// Fills in the values that fields start with. One that is given stays, also an empty one.
+pub fn with_defaults(
+    schema: &Schema,
+    of: &ContentType,
+    document: &Map<String, Value>,
+) -> Map<String, Value> {
+    let mut done = document.clone();
+    for field in of.fields.iter().filter(|field| field.active()) {
+        if let Some(value) = done.get_mut(&field.key) {
+            inside(schema, field, value, &|of, values| {
+                *values = with_defaults(schema, of, values);
+            });
+        } else if let Some(value) = &field.settings.default {
+            done.insert(field.key.clone(), value.clone());
+        }
+    }
+    done
+}
+
 fn block_key(key: &str) -> Result<String, &'static str> {
     let fits = (1..=40).contains(&key.len())
         && key
@@ -372,21 +637,30 @@ fn fresh_key() -> String {
     id.chars().skip(20).collect()
 }
 
-fn limit(text: &str, longest: u32) -> Result<(), &'static str> {
-    let fits = u32::try_from(text.chars().count()).is_ok_and(|length| length <= longest);
-    fits.then_some(()).ok_or("too_long")
+/// An empty text is no value, so it is never too short.
+pub fn limit(text: &str, shortest: Option<u32>, longest: u32) -> Result<(), Fault> {
+    let length = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
+    if length > longest {
+        return Err(Fault::new("too_long", longest));
+    }
+    match shortest.filter(|shortest| (1..*shortest).contains(&length)) {
+        Some(shortest) => Err(Fault::new("too_short", shortest)),
+        None => Ok(()),
+    }
 }
 
 /// Small letters of any alphabet and digits, with single hyphens between them.
-fn slug(text: &str) -> Result<String, &'static str> {
-    limit(text, 100)?;
+fn slug(text: &str) -> Result<String, Fault> {
+    limit(text, None, 100)?;
     let parts = text.split('-').all(|part| {
         !part.is_empty()
             && part
                 .chars()
                 .all(|letter| letter.is_alphanumeric() && !letter.is_uppercase())
     });
-    parts.then(|| text.to_owned()).ok_or("invalid_slug")
+    parts
+        .then(|| text.to_owned())
+        .ok_or_else(|| "invalid_slug".into())
 }
 
 /// One value from the address of a request, in the form that documents hold. `None` when it cannot be one.
@@ -396,6 +670,10 @@ pub fn typed(shape: &Shape, text: &str) -> Option<Value> {
         Shape::YesNo {} => text.parse::<bool>().ok()?.into(),
         Shape::Date {} => date(text)?.into(),
         Shape::DateTime {} => moment(text)?.into(),
+        Shape::Decimal { places, .. } => {
+            decimal::write(decimal::parse(text, *places).ok()?, *places).into()
+        }
+        Shape::Email {} => text.to_ascii_lowercase().into(),
         Shape::Text { .. }
         | Shape::Slug {}
         | Shape::Link {}
@@ -403,7 +681,8 @@ pub fn typed(shape: &Shape, text: &str) -> Option<Value> {
         | Shape::Reference { .. }
         | Shape::Media { .. } => text.into(),
         Shape::LongText { .. }
-        | Shape::RichText {}
+        | Shape::RichText(_)
+        | Shape::Json {}
         | Shape::Component { .. }
         | Shape::Blocks { .. } => return None,
     })
@@ -434,7 +713,11 @@ mod tests {
     use super::*;
 
     fn example() -> Schema {
-        let text = || Shape::Text { longest: Some(10) };
+        let text = || Shape::Text {
+            shortest: None,
+            longest: Some(10),
+            pattern: None,
+        };
         let mut headline = field("headline", text());
         headline.required = true;
         headline.localized = true;
@@ -449,13 +732,19 @@ mod tests {
                 name: "Strong".to_owned(),
             }],
             many: false,
+            fewest: None,
+            most: None,
         };
         let related = Shape::Reference {
             types: vec!["article".to_owned()],
             many: true,
+            fewest: None,
+            most: None,
         };
         let sections = Shape::Blocks {
             components: vec!["quote".to_owned()],
+            fewest: None,
+            most: None,
         };
         schema(vec![
             (

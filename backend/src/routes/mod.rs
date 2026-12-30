@@ -185,6 +185,11 @@ pub fn router(app: App) -> Router {
             "/projects/{project}/types/{type_id}",
             patch(content::change_type).delete(content::delete_type),
         )
+        .route("/projects/{project}/field-kinds", get(content::field_kinds))
+        .route(
+            "/projects/{project}/types/{type_id}/schema",
+            get(content::read_schema),
+        )
         .route(
             "/projects/{project}/types/{type_id}/fields",
             post(content::add_field),
@@ -210,6 +215,10 @@ pub fn router(app: App) -> Router {
             get(content::list)
                 .post(content::create)
                 .layer(DefaultBodyLimit::max(MAX_DOCUMENT)),
+        )
+        .route(
+            "/projects/{project}/entries/check",
+            post(content::check_entry).layer(DefaultBodyLimit::max(MAX_DOCUMENT)),
         )
         .route(
             "/projects/{project}/entries/{entry_id}",
@@ -553,6 +562,8 @@ pub fn with_layers(routes: Router) -> Router {
         content::remove_language,
         content::list_types,
         content::add_type,
+        content::field_kinds,
+        content::read_schema,
         content::change_type,
         content::delete_type,
         content::add_field,
@@ -564,6 +575,7 @@ pub fn with_layers(routes: Router) -> Router {
         content::create,
         content::read,
         content::read_document,
+        content::check_entry,
         content::save_document,
         content::versions,
         content::uses,

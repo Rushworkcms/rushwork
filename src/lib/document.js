@@ -1,16 +1,19 @@
 // A document is plain JSON. A path is a list of field keys, and inside a list the `_key` of a block.
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-const step = (value, part) => (Array.isArray(value) ? value.find(({ _key }) => _key === part) : value?.[part]);
+/** Only what the document itself holds. A field may be called "constructor", and every object has one. */
+const own = (value, key) => (isObject(value) && Object.hasOwn(value, key) ? value[key] : undefined);
+const step = (value, part) => (Array.isArray(value) ? value.find(({ _key }) => _key === part) : own(value, part));
 
 export const readAt = (document, path) => path.reduce(step, document);
+export { own as valueOf };
 
 /** A copy with another value at this path. `undefined` takes the value away. */
 export function writeAt(document, [part, ...rest], value) {
   if (Array.isArray(document)) {
     return document.map((block) => (block._key === part ? writeAt(block, rest, value) : block));
   }
-  const next = rest.length ? writeAt(document?.[part] ?? {}, rest, value) : value;
+  const next = rest.length ? writeAt(own(document, part) ?? {}, rest, value) : value;
   const { [part]: _, ...others } = document ?? {};
   return next === undefined ? others : { ...others, [part]: next };
 }
@@ -53,8 +56,9 @@ export const plainText = (node) =>
 export function summary(type, value) {
   for (const { key, shape, retired_at } of type?.fields ?? []) {
     if (retired_at) continue;
-    if (["text", "long_text", "link"].includes(shape.kind) && value?.[key]) return value[key];
-    if (shape.kind === "rich_text" && value?.[key]) return plainText(value[key]);
+    const here = own(value, key);
+    if (["text", "long_text", "link", "email"].includes(shape.kind) && here) return here;
+    if (shape.kind === "rich_text" && here) return plainText(here);
   }
   return "";
 }
@@ -67,7 +71,6 @@ const words = (value) => {
   return Array.isArray(value) ? value.join(", ") : String(value);
 };
 const isBlocks = (value) => Array.isArray(value) && isObject(value[0]);
-const isComponent = (value) => isObject(value) && value.type !== "doc";
 
 /**
  * What differs between two documents of the same type, as `{ path, name, before, after }`.
@@ -76,12 +79,12 @@ const isComponent = (value) => isObject(value) && value.type !== "doc";
  */
 export function compare(types, type, before, after, path = [], names = []) {
   return (type?.fields ?? []).flatMap(({ key, name, shape }) => {
-    const [old, now] = [before?.[key], after?.[key]];
+    const [old, now] = [own(before, key), own(after, key)];
     if (JSON.stringify(old) === JSON.stringify(now)) return [];
     const at = [...path, key];
     const called = [...names, name];
     if (isBlocks(old) || isBlocks(now)) return compareBlocks(types, old ?? [], now ?? [], at, called);
-    if (isComponent(old) || isComponent(now)) return compare(types, types[shape.component], old, now, at, called);
+    if (shape.kind === "component") return compare(types, types[shape.component], old, now, at, called);
     const change = { path: at.join("/"), name: called.join(", "), before: words(old), after: words(now) };
     // The page asks the server what these IDs are called.
     const list = { reference: "entries", media: "media" }[shape.kind];

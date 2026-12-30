@@ -4,8 +4,10 @@ use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 
 use super::{
+    document::Problem,
     plans::{Plan, PlannedAction},
     reviews::{Decision, Review},
+    settings::Settings,
     shape::Shape,
 };
 use crate::modules::{
@@ -44,6 +46,8 @@ pub struct Field {
     pub required: bool,
     /// Each language has its own value. Otherwise the value of the main language counts for all.
     pub localized: bool,
+    #[serde(default)]
+    pub settings: Settings,
     /// Hidden from editors and websites since then. Its values are kept.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
@@ -138,6 +142,8 @@ pub struct AddField {
     pub required: bool,
     #[serde(default)]
     pub localized: bool,
+    #[serde(default)]
+    pub settings: Settings,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -152,6 +158,9 @@ pub struct ChangeField {
     pub required: bool,
     #[serde(default)]
     pub localized: bool,
+    /// They stay as they are when this is missing.
+    #[serde(default)]
+    pub settings: Option<Settings>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -423,6 +432,9 @@ pub struct DocumentQuery {
     /// The newest version when it is missing.
     #[serde(default)]
     pub number: Option<i32>,
+    /// Every rich text as blocks, also where websites still get the earlier form.
+    #[serde(default)]
+    pub blocks: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -446,6 +458,30 @@ pub struct SaveDocument {
     pub number: i32,
     #[schema(value_type = Object)]
     pub document: Map<String, Value>,
+    /// Answer with every rich text as blocks, also where websites still get the earlier form.
+    #[serde(default)]
+    pub blocks: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CheckEntry {
+    /// The key of a content type.
+    #[serde(rename = "type")]
+    #[schema(example = "article")]
+    pub r#type: String,
+    #[schema(example = "en")]
+    pub language: String,
+    #[schema(value_type = Object)]
+    pub document: Map<String, Value>,
+    /// Ask whether it could be published. Otherwise only whether it could be saved.
+    #[serde(default)]
+    pub publish: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Problems {
+    pub problems: Vec<Problem>,
 }
 
 #[derive(Serialize, ToSchema, sqlx::FromRow)]

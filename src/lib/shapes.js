@@ -4,7 +4,9 @@ export const KINDS = {
   long_text: ["Long text", "Several lines without formatting."],
   rich_text: ["Rich text", "Headings, lists, links and emphasis."],
   slug: ["Address", "The last part of a page address. No two entries of a type share one."],
-  number: ["Number", "A price, a count or an order."],
+  email: ["Email", "One email address. Rushwork never writes to it."],
+  number: ["Number", "A count, a size or an order."],
+  decimal: ["Decimal", "A price or a measure that keeps every digit."],
   yes_no: ["Yes or no", "One box to tick."],
   date: ["Date", "A day without a time."],
   date_time: ["Date and time", "A moment, stored in UTC."],
@@ -14,6 +16,7 @@ export const KINDS = {
   reference: ["Reference", "Other entries, such as the author of an article."],
   component: ["Component", "A group of fields that several types share."],
   blocks: ["Blocks", "Components of different kinds, in the order the editor chooses."],
+  json: ["JSON", "Data for the programs of your website, at most 20 KB."],
 };
 
 export const TYPE_KINDS = {
@@ -26,10 +29,17 @@ export const TYPE_KINDS = {
 export const PROBLEMS = {
   required: "Fill this in before you publish.",
   too_long: "This is too long. Shorten it.",
-  too_many: "These are too many. Keep at most 200.",
+  too_short: "This is too short. Write more.",
+  too_many: "These are too many. Remove some.",
+  too_few: "These are too few. Add more.",
   too_small: "This number is too small.",
   too_big: "This number is too big.",
   not_whole: "Use a whole number.",
+  too_many_places: "This has too many digits after the point.",
+  too_many_digits: "This number is too long to be kept exactly.",
+  pattern: "This does not have the form that the field asks for.",
+  invalid_email: "This is no email address.",
+  json_too_large: "This is too large. Shorten it.",
   wrong_kind: "This value does not fit the field. Clear it and enter it again.",
   invalid_characters: "This has characters that cannot be shown. Type it by hand instead of pasting it.",
   invalid_date: "This is no date.",
@@ -45,17 +55,38 @@ export const PROBLEMS = {
   not_released: "This fits only the newest content type. Release the type first, or change the value.",
   main_language_only: "This value belongs to the main language.",
   not_allowed: "This text has formatting that cannot be stored. Paste it again without formatting.",
-  too_deep: "Lists and quotes are nested too deeply.",
+  too_deep: "This is nested too deeply.",
+  too_many_blocks: "This text has too many blocks. Remove some.",
+  block_not_allowed: "This field does not take this kind of block. Remove it.",
+  heading_too_large: "This field does not take a heading of this size. Use a smaller one.",
+  table_too_large: "This table is too large. Remove rows or columns.",
+  uneven_table: "The rows of this table differ in length. Give each row the same number of cells.",
+  wrong_block: "This block cannot be read. Remove it and write it again.",
+  same_key: "Two parts have the same ID. Remove one of them.",
   unknown_field: "This field no longer exists. Reload the page.",
 };
-/** With the shape of the field, a number says which ones it takes. */
-export function problemText(code, { least, most } = {}) {
-  if (code === "too_big" && Number.isFinite(most)) return `Use ${most} or less.`;
-  if (code === "too_small" && Number.isFinite(least)) return `Use ${least} or more.`;
-  return PROBLEMS[code] ?? "This value was not accepted. Check it.";
+const count = (number, one, many) => `${number} ${number === 1 ? one : many}`;
+/** With what the field asks for, the words can say it. */
+const EXPECTED = {
+  too_big: (most) => `Use ${most} or less.`,
+  too_small: (least) => `Use ${least} or more.`,
+  too_long: (most) => `Use at most ${count(most, "character", "characters")}.`,
+  too_short: (least) => `Use at least ${count(least, "character", "characters")}.`,
+  too_many: (most) => `Keep at most ${most}.`,
+  too_few: (least) => `Add more, until there are at least ${least}.`,
+  too_many_places: (places) =>
+    places ? `Use at most ${count(places, "digit", "digits")} after the point.` : "Use a whole number.",
+  // The words of whoever made the field.
+  pattern: (help) => help,
+};
+/** The words for a problem as the server tells it: `{ problem, expected }`. */
+export function problemText({ problem, expected }) {
+  if (expected != null && Object.hasOwn(EXPECTED, problem)) return EXPECTED[problem](expected);
+  return Object.hasOwn(PROBLEMS, problem) ? PROBLEMS[problem] : "This value was not accepted. Check it.";
 }
 
-export const byKey = (types) => Object.fromEntries(types.map((type) => [type.key, type]));
+/** Without what every object has, because a type may be called "constructor". */
+export const byKey = (types) => Object.assign(Object.create(null), ...types.map((type) => ({ [type.key]: type })));
 export const active = ({ retired_at }) => !retired_at;
 
 /** A name as it could be called in the API: small letters, digits and `_`. */
@@ -106,6 +137,10 @@ export const formWords = (what) => ({
     contains_itself: ["A component cannot contain itself, also not through another one.", "Choose another component"],
     too_deep: ["Components can sit inside each other up to 5 levels deep.", "Choose another component"],
     invalid_limit: ["This limit is not possible.", "Change the limit"],
+    invalid_pattern: ["This pattern cannot be read.", "Change the pattern"],
+    pattern_too_large: ["This pattern is too large.", "Use a shorter pattern"],
+    invalid_pattern_help: ["Say in one sentence what the pattern asks for.", "Explain the pattern"],
+    not_in_earlier_form: ["The earlier form has no pictures, tables or checklists.", "Choose other blocks"],
     too_many: ["Use at most 100 options.", "Remove some options"],
   },
   localized: {

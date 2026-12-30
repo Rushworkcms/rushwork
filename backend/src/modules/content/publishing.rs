@@ -1,5 +1,7 @@
 //! What is live, and in which environment. Scheduled work and people come through the same functions.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value};
 use sqlx::types::Json;
 use uuid::Uuid;
@@ -121,10 +123,22 @@ impl Released {
         let mut named = own.clone();
         for of in named.0.values_mut() {
             let fields = newest.by_id(of.id).map(|of| &of.fields);
+            let names: BTreeMap<String, String> = of
+                .fields
+                .iter()
+                .filter_map(|field| {
+                    let now = fields?.iter().find(|now| now.id == field.id)?;
+                    Some((field.key.clone(), now.key.clone()))
+                })
+                .collect();
             for field in &mut of.fields {
-                let now = fields.and_then(|all| all.iter().find(|now| now.id == field.id));
-                if let Some(now) = now {
-                    field.key.clone_from(&now.key);
+                if let Some(now) = names.get(&field.key) {
+                    field.key.clone_from(now);
+                }
+                if let Some(condition) = &mut field.settings.visible_when
+                    && let Some(now) = names.get(&condition.field)
+                {
+                    condition.field.clone_from(now);
                 }
             }
         }
@@ -222,6 +236,7 @@ pub fn fit(
             for problem in &mut problems {
                 if !own.contains(problem) {
                     problem.problem = "not_released";
+                    problem.expected = None;
                 }
             }
             Err(Error::InvalidContent(problems))
@@ -350,10 +365,10 @@ pub async fn publish(
         .fetch_one(&mut **db)
         .await?;
         if taken {
-            return Err(Error::InvalidContent(vec![Problem {
-                path: path.clone(),
-                problem: "taken_live",
-            }]));
+            return Err(Error::InvalidContent(vec![Problem::new(
+                path.as_str(),
+                "taken_live",
+            )]));
         }
     }
     let of = types.newest.by_id(of).ok_or(Error::Internal)?;

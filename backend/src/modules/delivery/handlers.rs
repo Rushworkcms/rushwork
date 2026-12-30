@@ -340,7 +340,18 @@ pub async fn media(
     let language = query::in_language(query.as_deref())?.language;
     let language = asked.language(language.as_deref())?;
     let id: Uuid = id.parse().map_err(|_| Error::NotFound)?;
-    if !store::uses(&mut asked.db, &asked.scope, id).await? {
+    let mut shown = false;
+    for page in 0..store::MOST_NAMING_PAGES {
+        let naming = store::naming(&mut asked.db, &asked.scope, &asked.main, id, page).await?;
+        shown = naming.iter().any(|(of, document)| {
+            let of = asked.schema.get(of);
+            of.is_some_and(|of| render::shows(&asked.schema, of, document.by_slot(), id))
+        });
+        if shown || naming.is_empty() {
+            break;
+        }
+    }
+    if !shown {
         return Err(Error::NotFound);
     }
     let row = files::store::delivered(&mut asked.db, &[id]).await?.pop();

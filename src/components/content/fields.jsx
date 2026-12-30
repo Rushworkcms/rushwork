@@ -12,7 +12,7 @@ import { MomentField } from "@/components/ui/moment-field";
 import { moved, OrderedRows } from "@/components/ui/order";
 import { Select } from "@/components/ui/select";
 import { TextArea } from "@/components/ui/text-area";
-import { addressOf, newKey, summary } from "@/lib/document";
+import { addressOf, newKey, summary, valueOf } from "@/lib/document";
 import { active, problemText } from "@/lib/shapes";
 
 // Loaded with the first rich text on a page, because it is larger than the rest together.
@@ -149,12 +149,50 @@ function Blocks({ id, path, shape, value, nested, ...group }) {
   );
 }
 
+/** Holds the text as it was typed, because half a document is no JSON yet. */
+function JsonField({ id, value, disabled, onChange, problem, ...common }) {
+  const written = (value) => (value === undefined ? "" : JSON.stringify(value, null, 2));
+  const [text, setText] = useState(() => written(value));
+  const [known, setKnown] = useState(value);
+  const [wrong, setWrong] = useState(null);
+  // The value changed from outside: it was saved, or a newer one was loaded.
+  if (value !== known) {
+    setKnown(value);
+    setText(written(value));
+    setWrong(null);
+  }
+  function type(next) {
+    setText(next);
+    try {
+      const read = next.trim() ? JSON.parse(next) : undefined;
+      setKnown(read);
+      setWrong(null);
+      onChange(read);
+    } catch {
+      setWrong("This is not finished JSON. The last version that was fine stays.");
+    }
+  }
+  return (
+    <TextArea
+      {...common}
+      id={id}
+      rows={8}
+      spellCheck={false}
+      readOnly={disabled}
+      value={text}
+      problem={wrong ?? problem}
+      onChange={({ target }) => type(target.value)}
+    />
+  );
+}
+
 function Input({ field, path, value, nested, siblings }) {
   const { base, types, disabled, mayUpload, change, enter, problems } = useContext(Editing);
   const { shape, name: label, help, required } = field;
   const id = path.join("/");
-  const code = problems.find((problem) => problem.path === id)?.problem;
-  const problem = code && problemText(code, shape);
+  const inText = (path) => shape.kind === "rich_text" && path.startsWith(`${id}/`);
+  const found = problems.find(({ path }) => path === id || inText(path));
+  const problem = found && problemText(found);
   const onChange = (next) => change(path, next);
   const side = required && <span className="text-sm text-muted">Needed to publish</span>;
   const common = { label, hint: help || undefined, side, problem };
@@ -205,6 +243,12 @@ function Input({ field, path, value, nested, siblings }) {
           onChange={({ target }) => onChange(Number.isNaN(target.valueAsNumber) ? undefined : target.valueAsNumber)}
         />
       );
+    case "decimal":
+      return <Field {...text} inputMode="decimal" className="max-w-60" />;
+    case "email":
+      return <Field {...text} type="email" spellCheck={false} autoCapitalize="none" />;
+    case "json":
+      return <JsonField {...common} id={id} value={value} disabled={disabled} onChange={onChange} />;
     case "yes_no":
       return (
         <div>
@@ -343,9 +387,9 @@ export function Fields({ type, path, value, nested = false, only = () => true })
           key={field.id}
           field={field}
           path={[...path, field.key]}
-          value={value?.[field.key]}
+          value={valueOf(value, field.key)}
           nested={nested}
-          siblings={{ title: title && value?.[title.key] }}
+          siblings={{ title: title && valueOf(value, title.key) }}
         />
       ))}
     </div>
