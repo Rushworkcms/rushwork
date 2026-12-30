@@ -74,6 +74,7 @@ test("a draft is saved with everything that was typed", async ({ page }) => {
   await page.getByRole("textbox", { name: "Body" }).click();
   await page.keyboard.type("Plain ");
   await page.getByRole("button", { name: "Bold" }).click();
+  await expect(page.getByRole("textbox", { name: "Body" })).toBeFocused();
   await page.keyboard.type("bold");
   await page.getByLabel("Featured").check();
   await page.getByLabel("Emphasis").selectOption("Strong");
