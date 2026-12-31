@@ -26,11 +26,20 @@ const PAGES = {
   [`${STORY}/versions?language=en`]: "Earlier versions",
   [`${STORY}/versions?language=en&number=1`]: "Earlier versions",
   [`${SITE}/types`]: "Content types",
-  [`${NEW}/types`]: "Content types",
+  [`${NEW}/types`]: "No content type yet",
   [`${SITE}/types/new`]: "Create a content type",
   [`${SITE}/types/article`]: "Article",
   [`${SITE}/types/quote`]: "Quote",
   [`${SITE}/types/empty`]: "Empty type",
+  [`${SITE}/types/notice`]: "Notice",
+  [`${VIEWER}/types/article`]: "Article",
+  [`${SITE}/types/article/versions`]: "Article",
+  [`${SITE}/types/notice/versions`]: "Notice",
+  [`${SITE}/types/empty/versions`]: "Empty type",
+  [`${SITE}/types/article/versions/compare?older=1&newer=2`]: "Compare",
+  [`${SITE}/types/article/api`]: "Article",
+  [`${SITE}/types/article/settings`]: "Article",
+  [`${SITE}/types/quote/settings`]: "Quote",
   [`${SITE}/languages`]: "Languages",
   [`${NEW}/languages`]: "Languages",
 };
@@ -44,7 +53,7 @@ for (const [path, title] of Object.entries(PAGES)) {
     await page.route("**/api/v1/**/media?**", (route) => route.fulfill({ json: { media: [], more: false } }));
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
-    await expect(page.getByText("Loading the editor...")).toHaveCount(0);
+    await expect(page.getByText(/Loading the editor/)).toHaveCount(0);
     await expectNothingCutOff(page, path);
     for (const theme of ["dark", "light"]) {
       await page.evaluate((theme) => document.documentElement.setAttribute("data-theme", theme), theme);
@@ -59,6 +68,8 @@ const ENTRIES = {
   [`GET ${SITE}/entries`]: [200, { entries: [], more: false }],
   [`GET ${SITE}/media`]: [200, { media: [], more: false }],
 };
+/** The line of the text "Body" that somebody writes in. */
+const body = (page) => page.getByRole("group", { name: "Body", exact: true }).getByRole("textbox").first();
 const writes = (sent) => sent.filter(({ body }) => body).map(({ body }) => body);
 
 test("a draft is saved with everything that was typed", async ({ page }) => {
@@ -71,10 +82,10 @@ test("a draft is saved with everything that was typed", async ({ page }) => {
   await page.getByLabel("Title").fill("Über uns & more");
   await page.getByRole("button", { name: "Make it from the title" }).click();
   await expect(page.getByLabel("Address")).toHaveValue("uber-uns-more");
-  await page.getByRole("textbox", { name: "Body" }).click();
+  await body(page).click();
   await page.keyboard.type("Plain ");
-  await page.getByRole("button", { name: "Bold" }).click();
-  await expect(page.getByRole("textbox", { name: "Body" })).toBeFocused();
+  await page.keyboard.press("Control+b");
+  await expect(body(page)).toBeFocused();
   await page.keyboard.type("bold");
   await page.getByLabel("Featured").check();
   await page.getByLabel("Emphasis").selectOption("Strong");
@@ -91,14 +102,11 @@ test("a draft is saved with everything that was typed", async ({ page }) => {
     title: "Über uns & more",
     address: "uber-uns-more",
     body: {
-      type: "doc",
-      content: [
+      blocks: [
         {
+          id: expect.any(String),
           type: "paragraph",
-          content: [
-            { type: "text", text: "Plain " },
-            { type: "text", marks: [{ type: "bold" }], text: "bold" },
-          ],
+          data: { text: [{ text: "Plain " }, { text: "bold", bold: true }] },
         },
       ],
     },
@@ -112,7 +120,7 @@ test("a link in a text never runs a script", async ({ page }) => {
   await signInAs(page, "owner");
   await answerApi(page, ENTRIES);
   await page.goto(`${SITE}/content/new?type=article`);
-  await page.getByRole("textbox", { name: "Body" }).click();
+  await body(page).click();
   await page.keyboard.type("Read");
   await page.keyboard.press("Shift+Home");
   await page.getByRole("button", { name: "Link", exact: true }).click();
@@ -121,7 +129,7 @@ test("a link in a text never runs a script", async ({ page }) => {
   await expect(page.getByText(/This link does not work/)).toBeVisible();
   await page.getByLabel("Link to").fill("/about");
   await page.keyboard.press("Enter");
-  await expect(page.locator(".rich-text a")).toHaveAttribute("href", "/about");
+  await expect(body(page).locator("a")).toHaveAttribute("href", "/about");
 });
 
 test("a problem inside a closed block leads there", async ({ page }) => {
@@ -208,7 +216,7 @@ test("a block is dragged to another place", async ({ page, isMobile }) => {
   const rows = page.getByRole("list", { name: "Sections" }).getByRole("listitem");
   await expect(rows.first()).toContainText("First quote");
   // The editor appears once the page is ready, and dragging works from then on.
-  await expect(page.getByRole("textbox", { name: "Body" })).toBeVisible();
+  await expect(body(page)).toBeVisible();
   await rows
     .first()
     .locator("[draggable]")
@@ -222,7 +230,8 @@ test("a deleted entry and a viewer change nothing", async ({ page }) => {
   for (const path of [`${SITE}/content/${id(124)}`, `${VIEWER}/content/${id(120)}`]) {
     await page.goto(path);
     await expect(page.getByLabel("Title")).toHaveAttribute("readonly");
-    await expect(page.getByRole("textbox", { name: "Body" })).toHaveAttribute("contenteditable", "false");
+    await expect(page.getByText("Opening hours", { exact: true })).toHaveCount(path.startsWith(VIEWER) ? 1 : 0);
+    await expect(page.locator("[contenteditable]")).toHaveCount(0);
     for (const name of ["Save draft", "Add quote", "Delete entry"]) {
       await expect(page.getByRole("button", { name })).toHaveCount(0);
     }
@@ -247,78 +256,10 @@ test("an earlier version is compared and used again", async ({ page }) => {
   expect(writes(sent)[0]).toMatchObject({ language: "en", number: 3, document: { title: "A story" } });
 });
 
-test("a field is added with the shape that was chosen", async ({ page }) => {
-  await signInAs(page, "owner");
-  const add = `POST ${SITE}/types/${id(100)}/fields`;
-  const sent = await answerApi(page, {
-    [add]: [
-      [422, { code: "invalid_fields", fields: { key: "retired", shape: "same_option" } }],
-      [201, { fields: [] }],
-    ],
-  });
-  await page.goto(`${SITE}/types/article`);
-  await page.getByRole("button", { name: "Add field" }).click();
-  const form = page.locator("form").first();
-  await form.getByLabel("Kind").selectOption("Choice");
-  await form.getByLabel("Name", { exact: true }).fill("Old color");
-  await expect(form.getByLabel("API name")).toHaveValue("old_color");
-  await form.getByRole("button", { name: "Add option" }).click();
-  await expect(form.getByLabel("Option 1", { exact: true })).toBeFocused();
-  await page.keyboard.type("Very strong");
-  await form.getByLabel("More than one").check();
-  await form.getByLabel("Needed to publish").check();
-  await form.getByRole("button", { name: "Add field" }).click();
-  await expect(form.getByText(/A retired field has this API name/)).toBeVisible();
-  await expect(form.getByText("Two options have the same API name.")).toBeVisible();
-  await form.getByLabel("API name").fill("weight");
-  await form.getByRole("button", { name: "Add field" }).click();
-  await expect(page.getByText("Old color is added.")).toBeVisible();
-  expect(writes(sent)[1]).toEqual({
-    key: "weight",
-    name: "Old color",
-    help: "",
-    shape: { kind: "choice", options: [{ key: "very_strong", name: "Very strong" }], many: true },
-    required: true,
-    localized: false,
-  });
-});
-
-test("fields are ordered, retired and brought back", async ({ page }) => {
-  await signInAs(page, "owner");
-  const sent = await answerApi(page, {
-    [`POST ${SITE}/types/${id(100)}/order`]: [200, {}],
-    [`POST ${SITE}/fields/${id(200)}/retire`]: [200, { fields: [] }],
-  });
-  await page.goto(`${SITE}/types/article`);
-  await page.getByRole("button", { name: "Move Address up" }).click();
-  await expect(page.getByRole("list", { name: "Fields" }).getByRole("listitem").first()).toContainText("address");
-  await expect.poll(() => writes(sent).length).toBe(1);
-  expect(writes(sent)[0].fields.slice(0, 2)).toEqual([id(201), id(200)]);
-  expect(writes(sent)[0].fields).toHaveLength(16);
-  await page.getByRole("button", { name: "Retire Title" }).click();
-  await page.getByRole("button", { name: "Retire field" }).click();
-  await expect(page.getByText("Title is retired. You can bring it back below.")).toBeVisible();
-});
-
-test("a type gets its API name from its name until someone writes one", async ({ page }) => {
-  await signInAs(page, "owner");
-  const sent = await answerApi(page, { [`POST ${SITE}/types`]: [201, { key: "article", name: "Article" }] });
-  await page.goto(`${SITE}/types/new`);
-  await page.getByRole("radio", { name: "Single" }).check();
-  await page.getByLabel("Name", { exact: true }).fill("2 Größen & more");
-  await expect(page.getByLabel("API name")).toHaveValue("gro_en_more");
-  await page.getByLabel("API name").fill("sizes");
-  await page.getByLabel("Name", { exact: true }).fill("Sizes of things");
-  await expect(page.getByLabel("API name")).toHaveValue("sizes");
-  await page.getByRole("button", { name: "Create type" }).click();
-  await expect(page).toHaveURL(`${SITE}/types/article`);
-  expect(writes(sent)).toEqual([{ kind: "single", name: "Sizes of things", key: "sizes", description: "" }]);
-});
-
 /** The text editor is loaded last, so buttons work once it is there. */
 async function openStory(page) {
   await page.goto(STORY);
-  await expect(page.getByRole("textbox", { name: "Body" })).toBeVisible();
+  await expect(body(page)).toBeVisible();
 }
 
 const PUBLISH = `POST ${SITE}/entries/${id(120)}/publish`;
@@ -512,4 +453,59 @@ test("unknown words in the address break no page", async ({ page }) => {
   await expect(page.getByRole("link", { name: "A story about weaving", exact: true })).toBeVisible();
   await page.goto(`${SITE}/content?after=xyz`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("There is nothing here");
+});
+
+test("blocks are added, undone and sent without any HTML", async ({ page, isMobile }) => {
+  test.skip(isMobile, "The keys are those of a computer.");
+  const problems = watchForProblems(page);
+  await signInAs(page, "owner");
+  const sent = await answerApi(page, { ...ENTRIES, [DOCUMENT]: [200, { language: "en", number: 4, document: {} }] });
+  await openStory(page);
+  await body(page).click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/quo");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("<b onclick=alert(1)>Calm</b>");
+  await expect(page.getByRole("group", { name: "Block 2 of 4, Quote" })).toBeVisible();
+  await expectNoProblems(page, "blocks");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await page.keyboard.press("Control+s");
+  await expect(page.getByText("Saved as version 4.")).toBeVisible();
+  const { blocks } = writes(sent)[0].document.body;
+  expect(blocks.map(({ type }) => type)).toEqual(["paragraph", "quote", "header", "list"]);
+  expect(blocks[1].data).toEqual({ text: [{ text: "<b onclick=alert(1)>Calm</b>" }], caption: [] });
+  expect(problems).toEqual([]);
+});
+
+test("a type that changed while somebody writes takes the text along", async ({ page }) => {
+  await signInAs(page, "owner");
+  const kept = { settings: {}, help: "", required: false, localized: true, retired_at: null };
+  const renamed = { ...kept, id: id(200), key: "headline", name: "Headline", shape: { kind: "text", longest: 120 } };
+  const type = { id: id(100), kind: "collection", key: "article", name: "Article", version: 3, fields: [renamed] };
+  const sent = await answerApi(page, {
+    ...ENTRIES,
+    [DOCUMENT]: [
+      [409, { code: "type_changed" }],
+      [200, { language: "en", number: 4, document: {} }],
+    ],
+    [`GET ${SITE}/types`]: [200, { types: [type], drafts: [] }],
+  });
+  await openStory(page);
+  await page.getByLabel("Title").fill("Written meanwhile");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByLabel("Headline")).toHaveValue("Written meanwhile");
+  await expectNoProblems(page, "the type changed");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Saved as version 4.")).toBeVisible();
+  expect(writes(sent).map(({ type_version }) => type_version)).toEqual([2, 3]);
+  expect(writes(sent)[1].document.headline).toBe("Written meanwhile");
+});
+
+test("an entry from before the blocks says that nothing changes until it is saved", async ({ page }) => {
+  await signInAs(page, "owner");
+  await answerApi(page, ENTRIES);
+  await page.goto(`${SITE}/content/${id(121)}`);
+  await expect(page.getByText(/written with the earlier editor/)).toBeVisible();
 });

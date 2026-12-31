@@ -389,7 +389,7 @@ function inProject(slug, path) {
   };
   const [, part = "", at, more] = path.split("?")[0].split("/");
   if (!part) return [200, project];
-  const written = content(path, empty);
+  const written = content(path, empty, project.owner);
   if (written) return written;
   if (!project.owner && !["overview", "environments", "usage"].includes(part)) return problem(403, "permission_denied");
   switch (part) {

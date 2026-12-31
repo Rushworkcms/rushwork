@@ -30,9 +30,23 @@ export const test = base.extend({
   },
 });
 
+// Editor.js writes these five styles into its page. The policy refuses them, and globals.css has the same rules.
+const REFUSED_STYLES = [
+  "XJt+VG4GO/3UzuYzfgM8hXd1esyCUc8XFrjROetEixs=",
+  "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+  "jWzOSiuXkc+25P/nXc5zB9eH/lP2wANF6pl026BYphc=",
+  "3xk/4vimQaPGDuOrm0sl2iNXKnKRY3vf/hBJwXH/wjg=",
+  "FhlryUmtfW8PYZ9r/LTpjPahwVmevaJdc0XSm73dJlI=",
+];
+const isRefusedStyle = (text) =>
+  text.startsWith("Applying inline style violates") && REFUSED_STYLES.some((hash) => text.includes(`'sha256-${hash}'`));
+
 export function watchForProblems(page) {
   const problems = [];
-  page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
+  page.on(
+    "console",
+    (message) => message.type() === "error" && !isRefusedStyle(message.text()) && problems.push(message.text()),
+  );
   page.on("pageerror", (error) => problems.push(error.message));
   return problems;
 }

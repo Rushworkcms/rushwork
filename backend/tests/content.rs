@@ -1241,7 +1241,9 @@ async fn an_earlier_text_opens_as_blocks_and_is_not_rewritten() {
     let path = format!("/entries/{entry}/document?language=en");
     let old = site.get(&path).await.body["document"].clone();
     assert_eq!(old["body"]["type"], "doc");
-    let blocks = site.get(&format!("{path}&blocks=true")).await.body["document"].clone();
+    let opened = site.get(&format!("{path}&blocks=true")).await;
+    assert_eq!(opened.body["earlier_texts"], true, "{opened:?}");
+    let blocks = opened.body["document"].clone();
     assert_eq!(
         blocks["body"]["blocks"][0]["data"]["items"][0]["content"][0]["text"],
         "Hello"
@@ -1252,7 +1254,11 @@ async fn an_earlier_text_opens_as_blocks_and_is_not_rewritten() {
     }
     let mut changed = blocks;
     changed["headline"] = json!("Two");
-    assert_eq!(site.save(&entry, "en", 1, changed).await.body["number"], 2);
+    let saved = site.save(&entry, "en", 1, changed).await;
+    assert_eq!(saved.body["number"], 2);
+    assert_eq!(saved.body["earlier_texts"], false);
+    let opened = site.get(&format!("{path}&blocks=true")).await;
+    assert_eq!(opened.body["earlier_texts"], false, "{opened:?}");
     let kept = r#"select count(*) from entry_versions where (number = 1 and document -> 'body' ? 'type') or (number = 2 and document -> 'body' ? 'blocks')"#;
     assert_eq!(site.test.really(kept).await, 2);
 }

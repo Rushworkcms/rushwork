@@ -1,24 +1,3 @@
-/** The words for each kind of field. The server owns the list and checks every value. */
-export const KINDS = {
-  text: ["Text", "One line. The first text field names the entry."],
-  long_text: ["Long text", "Several lines without formatting."],
-  rich_text: ["Rich text", "Headings, lists, links and emphasis."],
-  slug: ["Address", "The last part of a page address. No two entries of a type share one."],
-  email: ["Email", "One email address. Rushwork never writes to it."],
-  number: ["Number", "A count, a size or an order."],
-  decimal: ["Decimal", "A price or a measure that keeps every digit."],
-  yes_no: ["Yes or no", "One box to tick."],
-  date: ["Date", "A day without a time."],
-  date_time: ["Date and time", "A moment, stored in UTC."],
-  choice: ["Choice", "One or more of a fixed list."],
-  link: ["Link", "A web address, an email address, a phone number or a path on your website."],
-  media: ["Media", "Pictures, videos, sound or documents from the media library."],
-  reference: ["Reference", "Other entries, such as the author of an article."],
-  component: ["Component", "A group of fields that several types share."],
-  blocks: ["Blocks", "Components of different kinds, in the order the editor chooses."],
-  json: ["JSON", "Data for the programs of your website, at most 20 KB."],
-};
-
 export const TYPE_KINDS = {
   collection: ["Collection", "Many entries, such as articles or products."],
   single: ["Single", "One entry, such as the settings of your website."],

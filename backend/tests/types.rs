@@ -1134,6 +1134,34 @@ async fn an_archived_type_takes_nothing_new() {
 
 #[tokio::test]
 #[ignore = "needs PostgreSQL"]
+async fn a_draft_has_a_schema_of_its_own() {
+    let mut site = Site::new().await;
+    let id = site.article.clone();
+    let path = format!("/types/{id}/schema");
+    let drafted = format!("{path}?draft=true");
+    expect(&site.get(&drafted).await, 404, "not_found");
+    let mut draft = site.opened(&id).await;
+    of(&mut draft, "price")["key"] = json!("cost");
+    of(&mut draft, "headline")["settings"] = json!({ "private": true });
+    assert_eq!(site.save(&id, &draft).await.status, 200);
+
+    let new = site.get(&drafted).await;
+    assert_eq!(new.status, 200, "{new:?}");
+    assert!(new.text.contains("\"cost\"") && !new.text.contains("\"headline\""));
+    let old = site.get(&path).await;
+    assert!(old.text.contains("\"price\"") && !old.text.contains("\"cost\""));
+    let both = format!("{drafted}&environment=production");
+    expect(&site.get(&both).await, 422, "invalid_fields");
+
+    let mut reader = site.person("reader@example.com", &["content.read"]).await;
+    let base = site.base.clone();
+    assert_eq!(reader.get(&format!("{base}{path}")).await.status, 200);
+    let refused = reader.get(&format!("{base}{drafted}")).await;
+    expect(&refused, 403, "permission_denied");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
 async fn a_draft_closes_the_older_addresses() {
     let mut site = Site::new().await;
     let article = site.article.clone();

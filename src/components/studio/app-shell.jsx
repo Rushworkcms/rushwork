@@ -14,14 +14,20 @@ import { ProjectPicker } from "@/components/studio/project-picker";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 
-function Navigation({ groups, current, narrow = false, onChoose }) {
+/** `still` is for the sidebar: its rows share the height of the window, so it never scrolls. */
+function Navigation({ groups, current, narrow = false, still = false, onChoose }) {
   return (
-    <nav aria-label="Main" className={cn("flex flex-col gap-0.5", narrow && "w-10")}>
+    <nav aria-label="Main" className={cn("flex flex-col", !still && "gap-0.5", narrow && "w-10")}>
       {groups.map((group) => (
         <Fragment key={group.name ?? ""}>
           {group.name && (
-            <p className={cn("px-[11px] pt-4 pb-1.5 text-xs text-muted first:pt-1", narrow && "sr-only")}>
-              {group.name}
+            <p
+              className={cn(
+                "px-[11px] text-xs text-muted",
+                still ? "h-(--group) pt-[calc(var(--group)-19px)] leading-[15px]" : "pt-4 pb-1.5 first:pt-1",
+              )}
+            >
+              <span className={cn(narrow && "sr-only")}>{group.name}</span>
             </p>
           )}
           {group.pages.map(({ href, name, icon: Icon }) => (
@@ -31,7 +37,10 @@ function Navigation({ groups, current, narrow = false, onChoose }) {
               onClick={onChoose}
               aria-current={href === current?.href ? "page" : undefined}
               title={narrow ? name : undefined}
-              className="flex min-h-10 items-center gap-3 rounded-md px-[11px] font-medium text-muted transition-colors duration-[120ms] hover:bg-subtle hover:text-foreground aria-[current=page]:bg-subtle aria-[current=page]:text-foreground max-md:min-h-11 pointer-coarse:min-h-11"
+              className={cn(
+                "flex items-center gap-3 rounded-md px-[11px] font-medium text-muted transition-colors duration-[120ms] hover:bg-subtle hover:text-foreground focus-visible:-outline-offset-2 aria-[current=page]:bg-subtle aria-[current=page]:text-foreground",
+                still ? "h-(--row-height)" : "min-h-11",
+              )}
             >
               <Icon size={18} className="shrink-0" aria-hidden="true" />
               <span className={cn(narrow && "sr-only")}>{name}</span>
@@ -96,7 +105,7 @@ export function AppShell({ startNarrow, startLayout, person, project, projects, 
       data-layout={layout}
       className={cn(
         "grid min-h-dvh",
-        narrow ? "md:grid-cols-[64px_minmax(0,1fr)]" : "md:grid-cols-[248px_minmax(0,1fr)]",
+        narrow ? "sidebar:grid-cols-[64px_minmax(0,1fr)]" : "sidebar:grid-cols-[248px_minmax(0,1fr)]",
       )}
     >
       <a
@@ -108,23 +117,17 @@ export function AppShell({ startNarrow, startLayout, person, project, projects, 
 
       <aside
         className={cn(
-          "sticky top-0 flex h-dvh flex-col border-r bg-sidebar px-3 pb-3 max-md:hidden",
+          "sticky top-0 flex h-dvh flex-col border-r bg-sidebar px-3 pb-2 still-rows no-sidebar:hidden",
           // The open account menu is wider than the folded sidebar.
           narrow && "has-data-[state=open]:z-10",
         )}
       >
-        <Link href="/" className="flex h-14 items-center gap-2.5 rounded-md px-1.5 text-md font-semibold">
+        <Link href="/" className="flex h-14 shrink-0 items-center gap-2.5 rounded-md px-1.5 text-md font-semibold">
           <Logo />
           <span className={cn(narrow && "sr-only")}>Rushwork</span>
         </Link>
-        <div
-          className={cn(
-            "min-h-0 flex-1 overflow-y-auto",
-            // The scrollbar takes the space beside the icons instead of covering them.
-            narrow && "-mr-3 [scrollbar-width:thin] overflow-x-hidden",
-          )}
-        >
-          <Navigation groups={groups} current={current} narrow={narrow} />
+        <div className="flex-1">
+          <Navigation groups={groups} current={current} narrow={narrow} still />
         </div>
         <div>
           <AccountMenu person={person} narrow={narrow} layout={layout} onLayout={chooseLayout} />
@@ -134,11 +137,11 @@ export function AppShell({ startNarrow, startLayout, person, project, projects, 
       <div className="flex min-w-0 flex-col">
         <header>
           <div className="relative flex h-14 items-center gap-2 border-b px-2 md:pr-6 md:pl-3">
-            <Cross className="-bottom-1.5 -left-1.5 max-md:hidden" />
+            <Cross className="-bottom-1.5 -left-1.5 no-sidebar:hidden" />
             <Button
               variant="ghost"
               size="icon"
-              className="max-md:hidden"
+              className="no-sidebar:hidden"
               aria-label="Wide sidebar"
               aria-pressed={!narrow}
               onClick={toggleSidebar}
@@ -149,7 +152,7 @@ export function AppShell({ startNarrow, startLayout, person, project, projects, 
               ref={menuButton}
               variant="ghost"
               size="icon"
-              className="md:hidden"
+              className="sidebar:hidden"
               aria-label="Menu"
               aria-expanded={menu}
               aria-controls="phone-menu"
@@ -185,7 +188,7 @@ export function AppShell({ startNarrow, startLayout, person, project, projects, 
             )}
           </div>
 
-          <div id="phone-menu" hidden={!menu} onKeyDown={closeWithEscape} className="border-b p-2 md:hidden">
+          <div id="phone-menu" hidden={!menu} onKeyDown={closeWithEscape} className="border-b p-2 sidebar:hidden">
             {project && (
               <Link
                 href="/projects"

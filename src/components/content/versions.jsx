@@ -15,6 +15,7 @@ import { compare } from "@/lib/document";
 import { languageName } from "@/lib/languages";
 import { leaveNews } from "@/lib/news";
 import { useQuestions } from "@/lib/questions";
+import { compareWords } from "@/lib/rich-text";
 import { byKey, problemText } from "@/lib/shapes";
 
 function Side({ word, text, className }) {
@@ -25,6 +26,32 @@ function Side({ word, text, className }) {
         {text || <span className="text-muted">Empty</span>}
       </span>
     </div>
+  );
+}
+
+const LOOK = {
+  new: "underline decoration-2 underline-offset-[3px]",
+  removed: "text-muted line-through",
+};
+/** The words of one side. New ones are underlined and removed ones crossed out, and screen readers hear both. */
+const Words = ({ parts }) =>
+  parts.map(({ text, is }, index) => {
+    if (!is || !text.trim()) return <span key={index}>{text}</span>;
+    const Mark = is === "new" ? "ins" : "del";
+    return (
+      <Mark key={index} className={LOOK[is]}>
+        {text}
+      </Mark>
+    );
+  });
+
+function TextSides({ words: [before, after], change }) {
+  const [old, now] = compareWords(change.before, change.after);
+  return (
+    <>
+      <Side word={before} text={change.before && <Words parts={old} />} />
+      <Side word={after} text={change.after && <Words parts={now} />} />
+    </>
   );
 }
 
@@ -68,6 +95,7 @@ export function Versions({ project, base, entry, type, types, language, versions
   const isNewest = chosen.number === newest.number;
   const changes = compare(byKey(types), type, chosen.document, newest.document);
   const inWords = useNames(base, changes);
+  const sides = [`Version ${chosen.number}`, `Version ${newest.number}, the newest`];
   const mayRestore =
     !isNewest && !entry.deleted_at && project.state === "active" && project.permissions.includes("content.update");
 
@@ -130,7 +158,7 @@ export function Versions({ project, base, entry, type, types, language, versions
                 onNo={close}
                 onYes={() =>
                   act("POST", `${base}/entries/${entry.id}/document`, {
-                    body: { language, number: newest.number, document: chosen.document },
+                    body: { language, number: newest.number, document: chosen.document, blocks: true },
                     explain: (error) => {
                       setProblems(error.problems ?? []);
                       if (error.problems) return "This version no longer fits the fields of its type.";
@@ -161,12 +189,22 @@ export function Versions({ project, base, entry, type, types, language, versions
               <p className="text-muted">Choose an earlier version to see what is different.</p>
             ) : changes.length ? (
               <dl className="flex flex-col divide-y border-y">
-                {changes.map(({ path, name, before, after }) => (
-                  <div key={path} className="py-4">
-                    <dt className="mb-2 font-medium">{name}</dt>
+                {changes.map((change) => (
+                  <div key={change.path} className="py-4">
+                    <dt className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
+                      <span className="font-medium">{change.name}</span>
+                      <span className="text-sm text-muted">
+                        {[change.change, change.note].filter(Boolean).join(". ")}
+                      </span>
+                    </dt>
                     <dd className="grid gap-3 md:grid-cols-2">
-                      <Side word={`Version ${chosen.number}`} text={inWords(before)} />
-                      <Side word={`Version ${newest.number}, the newest`} text={inWords(after)} />
+                      {change.text && <TextSides words={sides} change={change} />}
+                      {!change.text && change.before !== undefined && (
+                        <>
+                          <Side word={sides[0]} text={inWords(change.before)} />
+                          <Side word={sides[1]} text={inWords(change.after)} />
+                        </>
+                      )}
                     </dd>
                   </div>
                 ))}

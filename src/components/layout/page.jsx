@@ -52,7 +52,7 @@ export function Tabs({ label, current, tabs }) {
 export function Section({ children }) {
   return (
     <section className="relative border-t">
-      <Cross className="-top-1.5 -left-1.5 max-md:hidden" />
+      <Cross className="-top-1.5 -left-1.5 no-sidebar:hidden" />
       {children}
     </section>
   );
@@ -67,7 +67,7 @@ export function SettingsGroup({ title, description, children }) {
           <h2 className="text-lg leading-[1.4] font-medium">{title}</h2>
           <p className="text-muted">{description}</p>
         </div>
-        <div className="max-w-[960px] divide-y [&>*]:py-3.5 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
+        <div className="max-w-[960px] min-w-0 divide-y [&>*]:py-3.5 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
           {children}
         </div>
       </div>

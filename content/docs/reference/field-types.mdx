@@ -43,33 +43,39 @@ If you write entries through the API and leave `_key` out, the server makes one.
 
 ## Rich text
 
-Rich text is a tree in the format of the Tiptap editor. It never holds HTML.
+Rich text is a list of blocks. It never holds HTML.
 
 ```json
 {
-  "type": "doc",
-  "content": [
-    { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Opening hours" }] },
+  "blocks": [
+    { "id": "h1", "type": "header", "data": { "text": [{ "text": "Opening hours" }], "level": 2 } },
     {
+      "id": "p1",
       "type": "paragraph",
-      "content": [
-        { "type": "text", "text": "See " },
-        { "type": "text", "text": "the map", "marks": [{ "type": "link", "attrs": { "href": "/map" } }] }
-      ]
+      "data": { "text": [{ "text": "See " }, { "text": "the map", "link": "/map", "bold": true }] }
     }
   ]
 }
 ```
 
-| Node                        | Contains                                             |
-| --------------------------- | ---------------------------------------------------- |
-| `paragraph`, `heading`      | `text` and `hardBreak`. A heading has `level` 2 to 4 |
-| `bulletList`, `orderedList` | `listItem`. A numbered list can have `start`         |
-| `listItem`, `blockquote`    | Any node                                             |
-| `codeBlock`                 | `text` without marks. It can have `language`         |
-| `horizontalRule`            | Nothing                                              |
+A text is a list of pieces. Each piece has `text`, and can have `bold`, `italic`, `strike`, `code` and `link`.
 
-A text can have the marks `bold`, `italic`, `strike`, `code` and `link`. The server refuses every other node and mark, and drops attributes it does not know.
+| Block       | Data                                                                    |
+| ----------- | ----------------------------------------------------------------------- |
+| `paragraph` | `text`                                                                  |
+| `header`    | `text` and `level`, 2 to 4                                              |
+| `list`      | `style` and `items`. The style is `unordered`, `ordered` or `checklist` |
+| `quote`     | `text` and `caption`                                                    |
+| `image`     | `media`, the ID of a picture in the media library, and `caption`        |
+| `table`     | `withHeadings` and `content`, the rows with their cells                 |
+| `code`      | `code` and, if you want, `language`                                     |
+| `delimiter` | Nothing                                                                 |
+
+An item of a list has `content` and its own `items`. In a checklist it can have `meta` with `checked`. The server refuses every other block and property.
+
+### The earlier form
+
+A field that was made before the blocks gives websites the earlier tree with `type` and `content`, until you choose another form in its API settings. Texts that were saved in it stay readable in every form.
 
 ## In the delivery API
 

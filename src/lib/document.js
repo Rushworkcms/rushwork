@@ -1,4 +1,5 @@
 // A document is plain JSON. A path is a list of field keys, and inside a list the `_key` of a block.
+import { compareTexts, wordsOf } from "@/lib/rich-text";
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 /** Only what the document itself holds. A field may be called "constructor", and every object has one. */
@@ -44,21 +45,13 @@ export function trail(types, type, document, path) {
 
 export const newKey = () => crypto.randomUUID().replaceAll("-", "").slice(20);
 
-/** The text of a rich text, for one line. */
-export const plainText = (node) =>
-  node?.text ??
-  (node?.content ?? [])
-    .map(plainText)
-    .filter(Boolean)
-    .join(node?.type === "doc" ? " " : "");
-
 /** One line that tells blocks of the same kind apart. */
 export function summary(type, value) {
   for (const { key, shape, retired_at } of type?.fields ?? []) {
     if (retired_at) continue;
     const here = own(value, key);
     if (["text", "long_text", "link", "email"].includes(shape.kind) && here) return here;
-    if (shape.kind === "rich_text" && here) return plainText(here);
+    if (shape.kind === "rich_text" && here) return wordsOf(here);
   }
   return "";
 }
@@ -67,7 +60,7 @@ const words = (value) => {
   if (value === undefined || value === null) return "";
   if (value === true) return "Yes";
   if (value === false) return "No";
-  if (isObject(value)) return value.type === "doc" ? plainText(value) : JSON.stringify(value);
+  if (isObject(value)) return JSON.stringify(value);
   return Array.isArray(value) ? value.join(", ") : String(value);
 };
 const isBlocks = (value) => Array.isArray(value) && isObject(value[0]);
@@ -84,12 +77,29 @@ export function compare(types, type, before, after, path = [], names = []) {
     const at = [...path, key];
     const called = [...names, name];
     if (isBlocks(old) || isBlocks(now)) return compareBlocks(types, old ?? [], now ?? [], at, called);
+    if (shape.kind === "rich_text") return compareText(old, now, at, called);
     if (shape.kind === "component") return compare(types, types[shape.component], old, now, at, called);
     const change = { path: at.join("/"), name: called.join(", "), before: words(old), after: words(now) };
     // The page asks the server what these IDs are called.
     const list = { reference: "entries", media: "media" }[shape.kind];
     return [list ? { ...change, list, before: [old ?? []].flat(), after: [now ?? []].flat() } : change];
   });
+}
+
+/** A text block by block. `text` asks the page to show which words differ. */
+function compareText(old, now, path, names) {
+  const { changes, moved } = compareTexts(old, now);
+  const name = names.join(", ");
+  return [
+    ...changes.map(({ id, name: block, was, ...change }) => ({
+      ...change,
+      path: [...path, id].join("/"),
+      name: `${name}, ${block}`,
+      text: true,
+      ...(was && { note: `It was a ${was} before.` }),
+    })),
+    ...(moved ? [{ path: `${path.join("/")}/order`, name, note: "The blocks stand in another order." }] : []),
+  ];
 }
 
 function compareBlocks(types, old, now, path, names) {

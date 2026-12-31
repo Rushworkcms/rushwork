@@ -9,13 +9,14 @@ use serde_json::Map;
 use uuid::Uuid;
 
 use super::{
-    builder,
+    builder, changes,
     document::{self, Checked, Problem, Purpose},
     drafts,
     dto::{
         AddField, AddLanguage, AddType, ChangeField, ChangeType, CheckEntry, ContentType,
         ContentTypes, CreateEntry, Document, DocumentQuery, Entries, EntriesQuery, Entry, Field,
-        Languages, Order, Problems, SaveDocument, TypeKind, TypesQuery, Versions, VersionsQuery,
+        Languages, Order, Problems, SaveDocument, SchemaQuery, TypeKind, TypesQuery, Versions,
+        VersionsQuery,
     },
     entries::{self, NewVersion},
     json_schema,
@@ -242,18 +243,26 @@ pub async fn field_kinds(access: ProjectAccess) -> Result<Json<FieldKinds>, Erro
 
 /// What websites get of a type, as a JSON Schema (draft 2020-12). Private fields are not in it.
 ///
-/// Needs `content.read` or `types.manage`.
-#[utoipa::path(get, path = "/api/v1/projects/{project}/types/{type_id}/schema", tag = "Content types", params(("project" = String, Path), ("type_id" = TypeId, Path), TypesQuery), responses(
+/// Needs `content.read` or `types.manage`. A draft needs `types.manage`.
+#[utoipa::path(get, path = "/api/v1/projects/{project}/types/{type_id}/schema", tag = "Content types", params(("project" = String, Path), ("type_id" = TypeId, Path), SchemaQuery), responses(
     (status = 200, body = Object, description = "The schema of `content` in an answer of the Delivery API"),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
-    (status = 404, body = ErrorBody)
+    (status = 404, body = ErrorBody, description = "No such type, or it has no draft"),
+    (status = 422, body = ErrorBody, description = "`draft` together with `environment`")
 ))]
 pub async fn read_schema(
     access: ProjectAccess,
     Id(id): Id<TypeId>,
-    Query(query): Query<TypesQuery>,
+    Query(query): Query<SchemaQuery>,
 ) -> Result<Json<serde_json::Value>, Error> {
-    may_see_types(&access).await?;
+    if query.draft {
+        access.may(Permission::TypesManage).await?;
+        if query.environment.is_some() {
+            return Err(Error::InvalidFields(vec![("draft", "not_possible")]));
+        }
+    } else {
+        may_see_types(&access).await?;
+    }
     let mut db = access.db().await?;
     let schema = match query.environment {
         Some(kind) => {
@@ -263,6 +272,12 @@ pub async fn read_schema(
         None => types::schema(&mut db).await?,
     };
     let of = schema.by_id(id).ok_or(Error::NotFound)?;
+    if query.draft {
+        let draft = drafts::read(&mut db, id).await?.ok_or(Error::NotFound)?;
+        let schema = changes::prepare(&schema, of, &draft.definition.fields).schema;
+        let of = schema.by_id(id).ok_or(Error::NotFound)?;
+        return Ok(Json(json_schema::of_type(&schema, of)));
+    }
     Ok(Json(json_schema::of_type(&schema, of)))
 }
 
@@ -965,9 +980,11 @@ pub async fn read_document(
     let found = entries::document(&mut db, id, &query.language, query.number).await?;
     let schema = types::schema(&mut db).await?;
     let of = schema.get(&entry.r#type).ok_or(Error::Internal)?;
+    let mut earlier_texts = false;
     let (number, document) = match found {
         Some((number, document)) => {
             let mut document = document.read(&schema, of);
+            earlier_texts = document::has_earlier_text(&schema, of, &document);
             if !main {
                 document.retain(|key, _| {
                     let shared = |field: &Field| field.key == *key && !field.localized;
@@ -984,6 +1001,7 @@ pub async fn read_document(
         language: query.language,
         number,
         type_version: of.version,
+        earlier_texts,
         document,
     }))
 }
@@ -1076,6 +1094,7 @@ pub async fn save_document(
         language: input.language,
         number,
         type_version: of.version,
+        earlier_texts: false,
         document,
     }))
 }

@@ -1,10 +1,11 @@
 "use client";
 
 import { createContext, useContext, useState } from "react";
-import dynamic from "next/dynamic";
+import { EyeSlashIcon } from "@phosphor-icons/react";
 
 import { MediaField } from "@/components/content/media-field";
 import { ReferenceField } from "@/components/content/reference";
+import { RichText } from "@/components/content/rich-text";
 import { Button } from "@/components/ui/button";
 import { CheckRow } from "@/components/ui/check-row";
 import { Field } from "@/components/ui/field";
@@ -12,15 +13,15 @@ import { MomentField } from "@/components/ui/moment-field";
 import { moved, OrderedRows } from "@/components/ui/order";
 import { Select } from "@/components/ui/select";
 import { TextArea } from "@/components/ui/text-area";
+import { cn } from "@/lib/cn";
 import { addressOf, newKey, summary, valueOf } from "@/lib/document";
 import { active, problemText } from "@/lib/shapes";
+import { inSections, isShown, startValues } from "@/lib/types";
 
-// Loaded with the first rich text on a page, because it is larger than the rest together.
-const RichText = dynamic(() => import("@/components/content/rich-text").then(({ RichText }) => RichText), {
-  loading: () => <p className="text-sm text-muted">Loading the editor...</p>,
-});
-
-/** `{ base, types, problems, disabled, mayUpload, change(path, value), enter(path) }` for every field below. */
+/**
+ * `{ base, types, problems, disabled, mayUpload, change(path, value), enter(path) }` for every field below.
+ * `trying` is the form of a type that is being built. Nothing in it is saved.
+ */
 export const Editing = createContext(null);
 
 /** Several boxes, or a list of blocks, with one name above. */
@@ -58,7 +59,7 @@ function Blocks({ id, path, shape, value, nested, ...group }) {
   function add(type) {
     const key = newKey();
     setRemoved(null);
-    save([...blocks, { _type: type, _key: key }]);
+    save([...blocks, { ...startValues(types[type]), _type: type, _key: key }]);
     open(key);
   }
 
@@ -186,26 +187,89 @@ function JsonField({ id, value, disabled, onChange, problem, ...common }) {
   );
 }
 
-function Input({ field, path, value, nested, siblings }) {
-  const { base, types, disabled, mayUpload, change, enter, problems } = useContext(Editing);
-  const { shape, name: label, help, required } = field;
+/** The input for one field. `path` is its place in the document. */
+export function FieldInput({ field, path, value, nested, siblings = {} }) {
+  const { base, types, disabled, mayUpload, change, enter, problems, trying, startWith } = useContext(Editing);
+  const { shape, name: label, help, required, settings = {} } = field;
   const id = path.join("/");
-  const inText = (path) => shape.kind === "rich_text" && path.startsWith(`${id}/`);
-  const found = problems.find(({ path }) => path === id || inText(path));
+  const found = problems.find(({ path }) => path === id);
   const problem = found && problemText(found);
   const onChange = (next) => change(path, next);
-  const side = required && <span className="text-sm text-muted">Needed to publish</span>;
+  const side = (required || settings.private) && (
+    <span className="flex flex-wrap justify-end gap-x-3 text-sm text-muted">
+      {required && <span>Needed to publish</span>}
+      {settings.private && (
+        <span className="flex items-center gap-1.5">
+          <EyeSlashIcon size={16} aria-hidden="true" />
+          Private, never on websites
+        </span>
+      )}
+    </span>
+  );
   const common = { label, hint: help || undefined, side, problem };
   const input = { ...common, name: id, readOnly: disabled };
-  const text = { ...input, value: value ?? "", onChange: ({ target }) => onChange(target.value || undefined) };
+  const text = {
+    ...input,
+    value: value ?? "",
+    placeholder: settings.placeholder,
+    onChange: ({ target }) => onChange(target.value || undefined),
+  };
+  const unit = settings.unit && {
+    label: (
+      <>
+        {label}
+        <span className="sr-only">, in {settings.unit}</span>
+      </>
+    ),
+    children: (
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 left-0 flex w-full max-w-60 items-center justify-end pr-3.5 text-muted"
+      >
+        {settings.unit}
+      </span>
+    ),
+  };
+  // The unit stands inside of the input, so what is typed must end before it.
+  const numeric = cn("max-w-60", settings.unit && (settings.unit.length > 6 ? "pr-40" : "pr-19"));
+  const only = trying && ["media", "reference"].includes(shape.kind);
+  if (only) {
+    return (
+      <Group {...common} id={id}>
+        <p className="text-muted">Can be chosen in an entry, not in this preview.</p>
+      </Group>
+    );
+  }
 
   switch (shape.kind) {
     case "text":
       return <Field {...text} maxLength={shape.longest ?? 1000} />;
     case "long_text":
-      return <TextArea {...common} id={id} readOnly={disabled} value={value ?? ""} onChange={text.onChange} />;
+      return (
+        <TextArea
+          {...common}
+          id={id}
+          readOnly={disabled}
+          placeholder={settings.placeholder}
+          value={value ?? ""}
+          onChange={text.onChange}
+        />
+      );
     case "rich_text":
-      return <RichText {...common} id={id} value={value} disabled={disabled} onChange={onChange} />;
+      return (
+        <RichText
+          {...common}
+          id={id}
+          problems={problems.filter(({ path }) => path === id || path.startsWith(`${id}/`))}
+          base={base}
+          shape={shape}
+          mayUpload={mayUpload}
+          value={value}
+          disabled={disabled}
+          onChange={onChange}
+          startWith={path.length === 1 && field.localized && startWith ? startWith : undefined}
+        />
+      );
     case "slug": {
       const from = siblings.title;
       const made = from && addressOf(from);
@@ -234,17 +298,19 @@ function Input({ field, path, value, nested, siblings }) {
       return (
         <Field
           {...input}
+          {...unit}
           type="number"
           step={shape.whole ? 1 : "any"}
           min={shape.least ?? undefined}
           max={shape.most ?? undefined}
-          defaultValue={value}
-          className="max-w-60"
+          defaultValue={value ?? undefined}
+          placeholder={settings.placeholder}
+          className={numeric}
           onChange={({ target }) => onChange(Number.isNaN(target.valueAsNumber) ? undefined : target.valueAsNumber)}
         />
       );
     case "decimal":
-      return <Field {...text} inputMode="decimal" className="max-w-60" />;
+      return <Field {...text} {...unit} inputMode="decimal" className={numeric} />;
     case "email":
       return <Field {...text} type="email" spellCheck={false} autoCapitalize="none" />;
     case "json":
@@ -255,7 +321,7 @@ function Input({ field, path, value, nested, siblings }) {
           <CheckRow
             id={id}
             label={label}
-            why={help}
+            why={[help, settings.private && "Private, never on websites."].filter(Boolean).join(" ")}
             checked={value ?? false}
             disabled={disabled}
             onChange={({ target }) => onChange(target.checked)}
@@ -317,7 +383,15 @@ function Input({ field, path, value, nested, siblings }) {
         />
       );
     case "link":
-      return <Field {...text} inputMode="url" spellCheck={false} autoCapitalize="none" placeholder="https://" />;
+      return (
+        <Field
+          {...text}
+          inputMode="url"
+          spellCheck={false}
+          autoCapitalize="none"
+          placeholder={settings.placeholder ?? "https://"}
+        />
+      );
     case "media":
       return (
         <MediaField
@@ -377,21 +451,39 @@ function Input({ field, path, value, nested, siblings }) {
 
 /** The fields of one type. `nested` ones open deeper blocks in place of the whole column. */
 export function Fields({ type, path, value, nested = false, only = () => true }) {
-  const fields = (type?.fields ?? []).filter((field) => active(field) && only(field));
-  const title = fields.find(({ shape }) => shape.kind === "text");
-  if (!fields.length) return <p className="text-muted">This type has no fields yet.</p>;
+  const all = (type?.fields ?? []).filter(active);
+  const title = all.find(({ shape }) => shape.kind === "text");
+  const fields = all.filter((field) => only(field) && isShown(field, all, value));
+  if (!all.length) return <p className="text-muted">This type has no fields yet.</p>;
   return (
-    <div className="flex flex-col gap-7">
-      {fields.map((field) => (
-        <Input
-          key={field.id}
-          field={field}
-          path={[...path, field.key]}
-          value={valueOf(value, field.key)}
-          nested={nested}
-          siblings={{ title: title && valueOf(value, title.key) }}
-        />
-      ))}
+    <div className="@container flex flex-col gap-8">
+      {inSections(fields).map(({ section, fields }) => {
+        const inputs = (
+          <div className="grid gap-x-4 gap-y-7 @min-[480px]:grid-cols-2">
+            {fields.map((field) => (
+              <div
+                key={field.id ?? field.uid}
+                className={cn("min-w-0", field.settings?.width !== "half" && "@min-[480px]:col-span-2")}
+              >
+                <FieldInput
+                  field={field}
+                  path={[...path, field.key]}
+                  value={valueOf(value, field.key)}
+                  nested={nested}
+                  siblings={{ title: title && valueOf(value, title.key) }}
+                />
+              </div>
+            ))}
+          </div>
+        );
+        if (section === null) return <div key="first">{inputs}</div>;
+        return (
+          <fieldset key={section} className="min-w-0">
+            <legend className="mb-4 text-lg font-medium">{section || "Other fields"}</legend>
+            {inputs}
+          </fieldset>
+        );
+      })}
     </div>
   );
 }

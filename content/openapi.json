@@ -9243,7 +9243,7 @@
           "Content types"
         ],
         "summary": "What websites get of a type, as a JSON Schema (draft 2020-12). Private fields are not in it.",
-        "description": "Needs `content.read` or `types.manage`.",
+        "description": "Needs `content.read` or `types.manage`. A draft needs `types.manage`.",
         "operationId": "read_schema",
         "parameters": [
           {
@@ -9265,7 +9265,7 @@
           {
             "name": "environment",
             "in": "query",
-            "description": "The types as websites of this environment get them. Without it, the newest ones, which you can change.",
+            "description": "The type as websites of this environment get it. Without it, the newest one.",
             "required": false,
             "schema": {
               "oneOf": [
@@ -9276,6 +9276,15 @@
                   "type": "null"
                 }
               ]
+            }
+          },
+          {
+            "name": "draft",
+            "in": "query",
+            "description": "The draft instead, for whoever may change types. Not together with an environment.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -9301,6 +9310,17 @@
             }
           },
           "404": {
+            "description": "No such type, or it has no draft",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`draft` together with `environment`",
             "content": {
               "application/json": {
                 "schema": {
@@ -13120,12 +13140,17 @@
           "language",
           "number",
           "type_version",
+          "earlier_texts",
           "document"
         ],
         "properties": {
           "document": {
             "type": "object",
             "description": "The values by the keys of their fields."
+          },
+          "earlier_texts": {
+            "type": "boolean",
+            "description": "A text in it was written with the earlier editor. Saving stores it as blocks."
           },
           "language": {
             "type": "string"

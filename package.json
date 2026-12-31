@@ -26,10 +26,8 @@
     "test:caddy": "node --test docker/caddy/attacks.test.mjs"
   },
   "dependencies": {
+    "@editorjs/editorjs": "2.31.7",
     "@phosphor-icons/react": "2.1.10",
-    "@tiptap/pm": "3.35.3",
-    "@tiptap/react": "3.35.3",
-    "@tiptap/starter-kit": "3.35.3",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "fumadocs-core": "17.0.3",

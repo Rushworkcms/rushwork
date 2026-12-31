@@ -1,4 +1,8 @@
 // Types, entries and versions for fake-api.mjs, in the real format of the server.
+import { readFileSync } from "node:fs";
+
+// What a real server answered.
+const KINDS = JSON.parse(readFileSync(new URL("field-kinds.json", import.meta.url), "utf8"));
 const id = (number) => `0199f000-0000-7000-8000-${String(number).padStart(12, "0")}`;
 const DAY = 86_400_000;
 const inDays = (days) => new Date(Date.now() + days * DAY).toISOString();
@@ -13,10 +17,13 @@ const field = (key, shape, more = {}) => ({
   shape: typeof shape === "string" ? { kind: shape } : shape,
   required: false,
   localized: false,
+  settings: {},
   retired_at: null,
   ...more,
 });
 const own = { localized: true };
+
+const ALL_BLOCKS = ["header", "list", "checklist", "quote", "image", "table", "code", "delimiter"];
 
 export const TYPES = [
   {
@@ -34,8 +41,8 @@ export const TYPES = [
       ),
       field("address", "slug", own),
       field("teaser", { kind: "long_text", longest: 300 }, own),
-      field("body", "rich_text", own),
-      field("price", { kind: "number", whole: false, least: 0, most: null }),
+      field("body", { kind: "rich_text", blocks: ALL_BLOCKS, form: "blocks" }, own),
+      field("price", { kind: "number", whole: false, least: 0, most: null }, { settings: { unit: "KES" } }),
       field("featured", "yes_no"),
       field("day", "date"),
       field("starts_at", "date_time"),
@@ -83,7 +90,95 @@ export const TYPES = [
     entries: 2,
     fields: [field("title", "text", { ...own, required: true })],
   },
-].map((type, index) => ({ id: id(100 + index), preview_path: null, needs_review: false, ...type }));
+].map((type, index) => ({
+  id: id(100 + index),
+  plural: "",
+  preview_path: null,
+  needs_review: false,
+  version: type.fields.length ? 2 : 0,
+  changed_at: "2026-10-05T22:40:00Z",
+  archived_at: null,
+  ...type,
+}));
+
+const inDraft = ({ retired_at, ...field }) => ({ ...field, retired: Boolean(retired_at) });
+const note = (field, change, more) => ({
+  ...{ id: field.id, key: field.key, name: field.name },
+  changes: [change],
+  old_key: null,
+  settings: [],
+  ...more,
+});
+const NOTICE_TYPE = TYPES[5];
+const ADDED = { ...inDraft(field("urgent", "yes_no")), id: id(260) };
+export const DRAFT = {
+  type_id: NOTICE_TYPE.id,
+  revision: 4,
+  based_on: 2,
+  fields: [{ ...inDraft(NOTICE_TYPE.fields[0]), key: "headline" }, ADDED],
+  changes: [note({ ...NOTICE_TYPE.fields[0], key: "headline" }, "renamed", { old_key: "title" }), note(ADDED, "new")],
+  moved: false,
+  changed_at: "2026-10-05T22:50:00Z",
+  changed_by: "Second Owner",
+};
+
+function types(at, more, last, { empty, manages, search }) {
+  if (!at) {
+    const { type_id, revision, changes, changed_at, changed_by } = DRAFT;
+    const drafts =
+      empty || !manages || search.has("environment")
+        ? []
+        : [{ type_id, revision, changes: changes.length, changed_at, changed_by }];
+    return [200, { types: empty ? [] : TYPES, drafts }];
+  }
+  const type = TYPES.find(({ id }) => id === at);
+  if (!type) return problem(404, "not_found");
+  const { version } = type;
+  switch (more) {
+    case "draft":
+      return type.id === DRAFT.type_id && manages ? [200, DRAFT] : problem(404, "not_found");
+    case "schema":
+      return [200, { $schema: "https://json-schema.org/draft/2020-12/schema", title: type.name, type: "object" }];
+    case "uses":
+      return [
+        200,
+        {
+          types: type.kind === "component" ? [{ ...TYPES[0], field: "lead_quote", field_name: "Lead quote" }] : [],
+          entries: type.entries,
+          environments: ["development", "production"].slice(0, version).map((environment, index) => ({
+            environment,
+            version: version - index,
+          })),
+          websites: type.key === "article" ? [{ host: "www.example.com", environment: "production" }] : [],
+          apps: 1,
+        },
+      ];
+    case "versions": {
+      const about = (number) => ({
+        number,
+        published_at: "2026-10-05T22:40:00Z",
+        published_by: number === 1 ? null : "Your Name",
+      });
+      const first = type.fields.slice(0, -1).map(inDraft);
+      if (last) {
+        const fields = last === "1" ? first : type.fields.map(inDraft);
+        return Number(last) > version ? problem(404, "not_found") : [200, { ...about(Number(last)), fields }];
+      }
+      const all = [
+        {
+          ...about(2),
+          changes: type.fields.slice(-1).map((field) => note(field, "new")),
+          moved: false,
+          fields: type.fields.length,
+          used_in: ["development"],
+        },
+        { ...about(1), changes: null, moved: false, fields: first.length, used_in: ["production"] },
+      ];
+      return [200, { versions: version ? all : [], more: false }];
+    }
+  }
+  return problem(404, "not_found");
+}
 
 const LANGUAGES = [
   { code: "en", main: true, entries: 4 },
@@ -255,12 +350,22 @@ const REVIEW = {
   decided_at: null,
 };
 
-const text = (text) => ({ type: "paragraph", content: [{ type: "text", text }] });
+const text = (id, text) => ({ id, type: "paragraph", data: { text: [{ text }] } });
 const NEWEST = {
   title: "A story about weaving",
   address: "a-story-about-weaving",
   teaser: "Two strands, over and under.",
-  body: { type: "doc", content: [text("Hello world")] },
+  body: {
+    blocks: [
+      text("t1", "Hello world"),
+      { id: "t2", type: "header", data: { text: [{ text: "Opening hours" }], level: 2 } },
+      {
+        id: "t3",
+        type: "list",
+        data: { style: "unordered", items: [{ content: [{ text: "Monday" }], items: [] }] },
+      },
+    ],
+  },
   price: 3.5,
   featured: true,
   day: "2026-12-29",
@@ -274,7 +379,7 @@ const NEWEST = {
     { _type: "gallery", _key: "b2", quotes: [{ _type: "quote", _key: "c3", text: "Inside" }] },
   ],
 };
-const FIRST = { title: "A story", body: { type: "doc", content: [text("Hello")] }, sections: [NEWEST.sections[1]] };
+const FIRST = { title: "A story", body: { blocks: [text("t1", "Hello")] }, sections: [NEWEST.sections[1]] };
 
 const FILES = "http://127.0.0.1:8100/files/";
 const FILE = {
@@ -328,10 +433,11 @@ function media(at, more, search, empty) {
 }
 
 /** `rest` is what follows the project in the address. Returns nothing for other parts of a project. */
-export function content(rest, empty) {
+export function content(rest, empty, manages) {
   const { pathname, searchParams } = new URL(rest, "http://studio");
-  const [, part, at, more] = pathname.split("/");
-  if (part === "types") return [200, { types: empty ? [] : TYPES }];
+  const [, part, at, more, last] = pathname.split("/");
+  if (part === "field-kinds") return [200, KINDS];
+  if (part === "types") return types(at, more, last, { empty, manages, search: searchParams });
   if (part === "plans") return [200, { plans: empty ? [] : PLANS }];
   if (part === "languages") return [200, { languages: empty ? [{ ...LANGUAGES[0], entries: 0 }] : LANGUAGES }];
   if (part === "releases") return releases(at, searchParams, empty);
@@ -393,11 +499,13 @@ export function content(rest, empty) {
     case "document": {
       const language = searchParams.get("language");
       if (!LANGUAGES.some(({ code }) => code === language)) return problem(404, "not_found");
-      if (!entry.languages.includes(language)) return [200, { language, number: 0, document: {} }];
+      // The entry without a title stands for one that was written before blocks.
+      const form = { language, type_version: 2, earlier_texts: !entry.title };
+      if (!entry.languages.includes(language)) return [200, { ...form, number: 0, document: {} }];
       const number = Number(searchParams.get("number") ?? newest);
       if (number > newest || !number) return problem(404, "not_found");
       const own = story ? (german ? { title: "Eine Geschichte" } : number === 1 ? FIRST : NEWEST) : {};
-      return [200, { language, number, document: entry.title && !story ? { title: entry.title } : own }];
+      return [200, { ...form, number, document: entry.title && !story ? { title: entry.title } : own }];
     }
   }
   return problem(404, "not_found");

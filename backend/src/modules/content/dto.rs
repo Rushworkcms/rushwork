@@ -110,6 +110,16 @@ pub struct TypesQuery {
     pub environment: Option<EnvironmentKind>,
 }
 
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+pub struct SchemaQuery {
+    /// The type as websites of this environment get it. Without it, the newest one.
+    pub environment: Option<EnvironmentKind>,
+    /// The draft instead, for whoever may change types. Not together with an environment.
+    #[serde(default)]
+    pub draft: bool,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct ContentTypes {
     pub types: Vec<ContentType>,
@@ -447,6 +457,8 @@ pub struct Document {
     pub number: i32,
     /// The version of the type that it was read with. Send it back when you save.
     pub type_version: i32,
+    /// A text in it was written with the earlier editor. Saving stores it as blocks.
+    pub earlier_texts: bool,
     /// The values by the keys of their fields.
     #[schema(value_type = Object)]
     pub document: Map<String, Value>,

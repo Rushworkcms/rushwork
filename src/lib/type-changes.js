@@ -1,0 +1,153 @@
+// What a draft or a version did to a field, in words.
+import { count } from "@/lib/count";
+import { aboutField, conditionOf, startWords } from "@/lib/types";
+
+export const listed = (names) =>
+  names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
+const upper = (text) => text && text[0].toUpperCase() + text.slice(1);
+
+/** What a setting is called in the middle of a sentence. */
+const NAMES = {
+  name: "name",
+  help: "help text",
+  required: "rule for publishing",
+  localized: "setting for languages",
+  shortest: "smallest length",
+  longest: "largest length",
+  pattern: "pattern",
+  whole: "rule for whole numbers",
+  least: "smallest number",
+  most: "largest number",
+  fewest: "smallest number of items",
+  places: "number of decimal places",
+  options: "list of options",
+  kinds: "list of file kinds",
+  types: "list of types",
+  component: "component",
+  components: "list of components",
+  blocks: "list of blocks",
+  largest_heading: "largest heading",
+  form: "form on websites",
+  many: "number of values",
+  default: "start value",
+  placeholder: "example",
+  unit: "unit",
+  section: "section",
+  width: "width",
+  visible_when: "condition",
+  private: "setting for websites",
+};
+const settingName = (name) => NAMES[name] ?? name.replaceAll("_", " ");
+const FORMS = { blocks: "blocks", html: "blocks with HTML", earlier: "the earlier form" };
+
+/** Sentences for the settings that differ. Those without words of their own say only that they are new. */
+function sentences(names, now, before, fields) {
+  const said = {
+    name: () => `Called ${now.name} instead of ${before.name}.`,
+    required: () => (now.required ? "Needed to publish now." : "No longer needed to publish."),
+    localized: () => (now.localized ? "Different in each language now." : "The same in all languages now."),
+    private: () =>
+      now.settings.private
+        ? "Private now. Websites get the same answer as for a field that does not exist."
+        : "No longer private. Websites get its values.",
+    form: () => {
+      const [form, old] = [now, before].map(({ shape }) => shape.form ?? "earlier");
+      const more = old === "earlier" ? " Editors can use checklists, pictures and tables from then on." : "";
+      return `Websites get ${FORMS[form]} instead of ${FORMS[old]}.${more}`;
+    },
+    default: () =>
+      now.settings.default === undefined
+        ? "No value to start with any more."
+        : `New entries start with ${startWords(now.settings.default, now.shape)}.`,
+    visible_when: () =>
+      now.settings.visible_when ? `${upper(conditionOf(now, fields))}, and hidden otherwise.` : "Always shown now.",
+    pattern: () => (now.shape.pattern ? `Has a pattern: ${now.shape.pattern.help}` : "No pattern any more."),
+    longest: () => (now.shape.longest ? `At most ${count(now.shape.longest, "character")}.` : "No limit of its own."),
+    shortest: () => (now.shape.shortest ? `At least ${count(now.shape.shortest, "character")}.` : "May be short now."),
+    least: () => (now.shape.least != null ? `${now.shape.least} or more.` : "No smallest number any more."),
+    most: () => (now.shape.most != null ? `At most ${now.shape.most}.` : "No largest number any more."),
+    fewest: () => (now.shape.fewest ? `At least ${now.shape.fewest}.` : "No smallest number of items any more."),
+    places: () => `${count(now.shape.places, "decimal place")} instead of ${before.shape.places}.`,
+  };
+  const own = names.filter((name) => Object.hasOwn(said, name)).map((name) => said[name]());
+  const others = names.filter((name) => !Object.hasOwn(said, name)).map(settingName);
+  return [...own, ...(others.length ? [`New ${listed(others)}.`] : [])].join(" ");
+}
+
+/** One change of the review: `{ text, renamed }`. `renamed` is `[new, old]`, because names of the API have their own look. */
+export function changeWords(note, now, before, words) {
+  const has = (change) => note.changes.includes(change);
+  if (has("new")) {
+    const when = now.settings.visible_when && now.required;
+    const about = aboutField(
+      when ? { ...now, required: false, settings: { ...now.settings, visible_when: null } } : now,
+      words,
+    );
+    return {
+      text: `New. ${about}.${when ? ` Needed when ${conditionOf(now, words.fields).replace("shown when ", "")}, and hidden otherwise.` : ""}`,
+    };
+  }
+  const parts = [
+    has("retired") && "Retired. Editors stop seeing it, and websites no longer get it. Its values are kept.",
+    has("restored") && "Back, with the values it had.",
+    !has("retired") && note.settings.length > 0 && sentences(note.settings, now, before, words.fields),
+  ];
+  return { text: parts.filter(Boolean).join(" "), renamed: has("renamed") && [note.key, note.old_key] };
+}
+
+const SHORT = { new: "is new", retired: "is retired", restored: "is back", renamed: "has a new API name" };
+
+/** One line for a version in the list, such as "Supplier note is new, Stock is retired". */
+export function versionWords({ changes, moved, fields }) {
+  if (!changes) return `First version, ${count(fields, "field")}`;
+  const parts = changes.map(({ name, changes: [change], settings }) => {
+    if (SHORT[change]) return `${name} ${SHORT[change]}`;
+    if (change === "kind_changed") return `${name} has another kind`;
+    return settings.length === 1 ? `${name} has a new ${settingName(settings[0])}` : `${name} has new settings`;
+  });
+  if (moved) parts.push(parts.length ? "the order is new" : "The order is new");
+  return parts.join(", ") || "The same fields";
+}
+
+/** What the server says about a draft that cannot be published. `setting` and `problem` are its words. */
+const PROBLEMS = {
+  key: {
+    required: "It has no API name.",
+    invalid_key: "Its API name can have small letters, digits and _, and has to start with a letter.",
+    too_long: "Its API name is longer than 40 characters.",
+    taken: "Another field already has this API name.",
+    retired: "A retired field already has this API name. Bring that one back, or choose a different name.",
+  },
+  name: { required: "It has no name.", too_long: "Its name is longer than 80 characters." },
+  help: { too_long: "Its help is longer than 160 characters." },
+  localized: { has_entries: "The languages of an address can change only while the type has no entries." },
+  visible_when: {
+    unknown_field:
+      "Its condition needs a field that is retired or no longer there. Bring that one back, or remove the condition.",
+    not_possible: "Its condition needs a field of the kind Yes or no or Choice.",
+    chain: "Its condition needs a field that has a condition itself. Choose another field, or remove one of them.",
+    other_language: "The field of its condition has another setting for languages. Give both the same one.",
+    unknown_option: "Its condition names an option that is no longer in the list.",
+  },
+  default: { required: "Its start value is empty." },
+};
+
+export function draftProblem({ setting, problem }, shapeWords, valueWords) {
+  const own = PROBLEMS[setting]?.[problem];
+  if (own) return own;
+  if (setting === "shape") return shapeWords[problem]?.[0] ?? "One of its rules is not possible.";
+  if (setting === "default") return `Its start value does not fit. ${valueWords({ problem })}`;
+  if (problem === "too_long") return `Its ${settingName(setting)} is too long.`;
+  if (problem === "not_possible") return `This kind of field cannot have a ${settingName(setting)}.`;
+  return `Check its ${settingName(setting)}.`;
+}
+
+/** The part of the inspector where a problem is solved. */
+export const tabOf = (setting) =>
+  ["key", "name", "help"].includes(setting)
+    ? "General"
+    : ["shape", "localized"].includes(setting)
+      ? "Rules"
+      : setting === "private"
+        ? "API"
+        : "Appearance";

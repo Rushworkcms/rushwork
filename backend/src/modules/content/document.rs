@@ -601,6 +601,30 @@ pub fn in_form(schema: &Schema, of: &ContentType, document: &mut Map<String, Val
     }
 }
 
+/// Whether a text still has the form of the earlier editor. Saving it once stores blocks.
+pub fn has_earlier_text(schema: &Schema, of: &ContentType, document: &Map<String, Value>) -> bool {
+    let held = |field: &Field| Some((field.shape.clone(), document.get(&field.key)?));
+    of.fields
+        .iter()
+        .filter_map(held)
+        .any(|(shape, value)| match shape {
+            Shape::RichText(_) => value.get("type").is_some_and(|kind| kind == "doc"),
+            shape => {
+                let allowed = shape.components();
+                let parts = value
+                    .as_array()
+                    .map_or(std::slice::from_ref(value), |all| all);
+                !allowed.is_empty()
+                    && parts.iter().any(|part| {
+                        let of =
+                            stored::component(&allowed, part).and_then(|name| schema.get(name));
+                        of.zip(part.as_object())
+                            .is_some_and(|(of, values)| has_earlier_text(schema, of, values))
+                    })
+            }
+        })
+}
+
 /// Fills in the values that fields start with. One that is given stays, also an empty one.
 pub fn with_defaults(
     schema: &Schema,
