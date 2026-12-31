@@ -75,6 +75,24 @@ If a new field has a start value, the review offers to set it in the entries tha
 
 A reference field can have the rule **Each entry only once**. Then two entries cannot choose the same one, such as one page for each product. Drafts count too, and deleted entries as long as they can be restored.
 
+### Let no two entries have the same value
+
+A text, an email address, a number or a decimal can have the rule **No two entries the same**, such as an article number. If the field is different in each language, the rule counts for each language alone.
+
+After you publish it, Rushwork first looks at the entries that exist. If two of them share a value, the rule does not start. **Versions** then lists up to 20 of these entries. Change them and choose **Try again**. Until the rule is active, nobody is refused.
+
+The rule is exact, so `ab-1` and `AB-1` are two values. Only email addresses are the same in small and in large letters. An address field always has this rule.
+
+Drafts count, and so do published copies: a value is free on your website only once the entry that had it is published with another one, or taken offline. A [release](/docs/build/releases) moves all its entries at once, so two of them can swap their values.
+
+### Prepare a field for filters
+
+Websites can [filter and sort](/docs/build/fetch-content#filter-and-sort) without any setting, and that takes longer the more entries there are. Under **API** in the settings of a field, turn on **Filter and sort** for the few fields that your website looks for. Rushwork then prepares their values in the background, and keeps them up to date with each save.
+
+Two cases need it: sorting by a decimal, and a field that got another kind. Until it is prepared, a website gets `filter_not_ready` for those. Private fields and fields inside a component cannot have it.
+
+Staging and production prepare their own values after a release.
+
 ## Reviews
 
 Under **Details**, tick **Needs a review** if someone else has to approve a version before it goes to production. [Ask for a review](/docs/write/review) explains it.

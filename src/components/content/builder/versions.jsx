@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CircleDashedIcon } from "@phosphor-icons/react";
 
-import { TypeJobs } from "@/components/content/builder/jobs";
+import { jobsOf, TypeJobs } from "@/components/content/builder/jobs";
 import { Mark } from "@/components/content/builder/kinds";
 import { TypeHeader } from "@/components/content/builder/type-header";
 import { BackLink, News, PageHeader, Section, SettingsGroup } from "@/components/layout/page";
@@ -42,7 +42,8 @@ export function TypeVersions({ project, base, type, draft, list, work }) {
   const lost = draft && `Your draft with ${count(draft.changes.length, "change")} is lost.`;
 
   const over = useCallback(() => router.refresh(), [router]);
-  const broken = work.jobs.some(({ state, version }) => state === "failed" && version === type.version);
+  const broken = jobsOf(work.jobs, type).filter(({ state }) => state === "failed");
+  const rule = broken.find(({ kind }) => kind === "unique");
 
   const By = ({ version }) => (
     <>
@@ -64,10 +65,18 @@ export function TypeVersions({ project, base, type, draft, list, work }) {
   return (
     <>
       <News
-        news={news ?? (broken && { tone: "danger", text: `Some work for version ${type.version} did not finish.` })}
+        news={
+          news ??
+          (broken.length > 0 && {
+            tone: "danger",
+            text: rule
+              ? `A rule of version ${rule.version} is not active yet.`
+              : `Some work for version ${broken[0].version} did not finish.`,
+          })
+        }
       />
       <TypeHeader base={base} type={type} current="versions" description="A published version never changes." />
-      <TypeJobs {...{ project, api, type, act, setNews }} jobs={work.jobs} onOver={over} />
+      <TypeJobs {...{ project, base, api, type, act, setNews }} jobs={work.jobs} onOver={over} />
       {draft && (
         <Section>
           <div className="flex flex-col gap-4 px-edge py-4">

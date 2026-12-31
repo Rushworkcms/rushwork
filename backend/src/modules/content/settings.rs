@@ -6,13 +6,15 @@ use utoipa::ToSchema;
 
 use super::{
     document,
-    dto::{ContentType, Field},
+    dto::{ContentType, Field, TypeKind},
     kinds::Setting,
     shape::{Schema, Shape},
 };
 
 const LONGEST_UNIT: usize = 20;
 const LONGEST_WORDS: usize = 80;
+/// Each one costs a row for every value that is published.
+const MOST_FILTERS: usize = 15;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -67,6 +69,12 @@ pub struct Settings {
     /// Websites, keys, apps and webhooks never get it. Everyone who may read content in the Studio does.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub private: bool,
+    /// Websites can filter and sort by it, however many entries there are. At most 15 fields of a type.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub filter: bool,
+    /// No two entries have the same value. In a field that differs by language, that is asked for each language.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unique: bool,
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde asks for it")]
@@ -115,6 +123,8 @@ impl Settings {
                 self.visible_when.is_some(),
             ),
             ("default", Setting::Default, self.default.is_some()),
+            ("filter", Setting::Filter, self.filter),
+            ("unique", Setting::Unique, self.unique),
         ] {
             if is_set && !possible.contains(&setting) {
                 ask(name, Err("not_possible"));
@@ -132,6 +142,37 @@ impl Settings {
         }
         wrong
     }
+}
+
+/// Fields with a setting that makes no sense beside the others of the type or of the field.
+pub fn apart(of: &ContentType) -> Vec<(&Field, &'static str, &'static str)> {
+    let mut wrong = Vec::new();
+    let mut filters = 0;
+    for field in of.fields.iter().filter(|field| field.active()) {
+        let settings = &field.settings;
+        let inside = of.kind == TypeKind::Component;
+        filters += usize::from(settings.filter);
+        for (name, is_set, problem) in [
+            ("filter", settings.filter && inside, "not_in_components"),
+            ("unique", settings.unique && inside, "not_in_components"),
+            ("filter", settings.filter && settings.private, "private"),
+            (
+                "filter",
+                settings.filter && filters > MOST_FILTERS,
+                "too_many_filters",
+            ),
+            (
+                "unique",
+                settings.unique && settings.default.is_some(),
+                "has_default",
+            ),
+        ] {
+            if is_set {
+                wrong.push((field, name, problem));
+            }
+        }
+    }
+    wrong
 }
 
 /// The conditions of this type that cannot work, each with its field.

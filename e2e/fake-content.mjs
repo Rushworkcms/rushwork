@@ -42,7 +42,11 @@ export const TYPES = [
       field("address", "slug", own),
       field("teaser", { kind: "long_text", longest: 300 }, own),
       field("body", { kind: "rich_text", blocks: ALL_BLOCKS, form: "blocks" }, own),
-      field("price", { kind: "number", whole: false, least: 0, most: null }, { settings: { unit: "KES" } }),
+      field(
+        "price",
+        { kind: "number", whole: false, least: 0, most: null },
+        { settings: { unit: "KES", filter: true } },
+      ),
       field("featured", "yes_no"),
       field("day", "date"),
       field("starts_at", "date_time"),
@@ -141,11 +145,20 @@ const job = (number, more) => ({
   created_at: "2026-10-05T22:40:00Z",
   ended_at: "2026-10-05T22:41:00Z",
   stopped_by: null,
+  entries: [],
   ...more,
 });
 const JOBS = [
   job(0, { state: "stopped", done: 84, stopped_by: "Your Name" }),
   job(1, { kind: "clean", field_id: null, environment: "production" }),
+  job(2, {
+    ...{ kind: "unique", environment: "development", state: "failed", problem: "same_values" },
+    entries: [
+      { id: id(1), title: "Table lamp" },
+      { id: id(2), title: null },
+    ],
+  }),
+  job(3, { kind: "filter", field_id: NOTICE_TYPE.fields[1].id, environment: "production" }),
 ];
 
 function types(at, more, last, { empty, manages, search }) {

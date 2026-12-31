@@ -15,6 +15,7 @@ use crate::{
     modules::{
         audit::Action,
         auth::domain::fields,
+        content::{types, values},
         projects::{
             access::{Id, ProjectAccess},
             ids::{EnvironmentId, WebsiteId},
@@ -92,6 +93,12 @@ pub async fn add_environment(
             "already_exists",
             "This project already has a staging environment.",
         ))?;
+    // It starts with the types of production, so websites can filter there by the same fields.
+    let place = (id, EnvironmentKind::Staging);
+    let schema = types::schema_in(&mut db, place.0, place.1).await?;
+    for of in schema.0.values() {
+        values::settle(&mut db, place, None, (of, of.version), access.user()).await?;
+    }
     access
         .record(&mut db, Action::EnvironmentAdded, ("environment", id.0))
         .await?;

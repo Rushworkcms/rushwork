@@ -53,21 +53,23 @@ const link = ({ other_title }) => `It links to ${other_title ?? "an entry withou
 
 /** The names for `problemWords`. `entries` are those of the release, because a problem does not say which type its entry has. */
 export function namesOf(types, entries) {
-  const name = (list, wanted) => list?.find(({ key }) => key === wanted)?.name;
+  const find = (list, wanted) => list?.find(({ key }) => key === wanted);
+  const fieldOf = ({ entry, path }) => {
+    const of = entries.find(({ id }) => id === entry)?.type;
+    return path && find(find(types, of)?.fields, path.split("/")[0]);
+  };
   return {
-    type: (key) => name(types, key) ?? key,
-    field({ entry, path }) {
-      const of = entries.find(({ id }) => id === entry)?.type;
-      return path && name(types.find(({ key }) => key === of)?.fields, path.split("/")[0]);
-    },
+    type: (key) => find(types, key)?.name ?? key,
+    field: (problem) => fieldOf(problem)?.name,
+    kind: (problem) => fieldOf(problem)?.shape.kind ?? "slug",
   };
 }
 
 /**
  * Why something cannot move, as `[in short, in full]`. `field(problem)` gives the name of the field that it is about,
- * and `type(key)` the name of a type. Both come from `namesOf`.
+ * `kind(problem)` its kind, and `type(key)` the name of a type. They come from `namesOf`.
  */
-export function problemWords(problem, { from, to }, { field, type }) {
+export function problemWords(problem, { from, to }, { field, kind, type }) {
   const [here, there] = [place(from), PLACES[to]];
   switch (problem.problem) {
     case "not_published":
@@ -108,11 +110,15 @@ export function problemWords(problem, { from, to }, { field, type }) {
       const reason = problem.can_add ? "not chosen" : `not published in ${here}`;
       return [words, `${words}, which is not in ${there.toLowerCase()} and ${reason}.`];
     }
-    case "taken_live":
+    case "taken_live": {
+      const other = `another entry in ${there.toLowerCase()}${problem.other_title ? `, ${problem.other_title}` : ""}`;
+      if (kind(problem) === "slug")
+        return ["Its address is taken", `Its address belongs to ${other}. Move that one too, or change the address.`];
       return [
-        "Its address is taken",
-        `Its address belongs to ${problem.other_title ? `another entry in ${there.toLowerCase()}, ${problem.other_title}` : `another entry in ${there.toLowerCase()}`}. Move that one too, or change the address.`,
+        `${field(problem)} is taken`,
+        `${field(problem)} has the same value in ${other}. Move that one too, or change the value.`,
       ];
+    }
     case "file_missing":
       return [
         "A file is missing",

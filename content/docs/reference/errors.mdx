@@ -112,10 +112,10 @@ A project you do not belong to answers `404`, the same as one that never existed
 
 ## Codes of the delivery API
 
-| Status | Code                  | Meaning                                                                                  |
-| ------ | --------------------- | ---------------------------------------------------------------------------------------- |
-| 401    | `key_invalid`         | The key is wrong, has ended or was revoked                                               |
-| 403    | `origin_not_allowed`  | The website is not verified for the environment of this public key                       |
-| 403    | `browser_refused`     | A secret key came from a browser. Revoke it                                              |
-| 403    | `address_not_allowed` | The key is right, but works only from [other networks](/docs/build/api-keys#limit-a-key) |
-| 409    | `filter_not_ready`    | This field got another kind, so websites cannot filter or sort by it yet                 |
+| Status | Code                  | Meaning                                                                                                                                           |
+| ------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 401    | `key_invalid`         | The key is wrong, has ended or was revoked                                                                                                        |
+| 403    | `origin_not_allowed`  | The website is not verified for the environment of this public key                                                                                |
+| 403    | `browser_refused`     | A secret key came from a browser. Revoke it                                                                                                       |
+| 403    | `address_not_allowed` | The key is right, but works only from [other networks](/docs/build/api-keys#limit-a-key)                                                          |
+| 409    | `filter_not_ready`    | Websites cannot filter or sort by this field yet. That works once its [filter is prepared](/docs/build/content-types#prepare-a-field-for-filters) |

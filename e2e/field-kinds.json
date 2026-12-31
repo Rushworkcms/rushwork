@@ -10,7 +10,7 @@
         "longest": null
       },
       "rules": ["shortest", "longest", "pattern"],
-      "settings": ["section", "width", "visible_when", "private", "default", "placeholder"],
+      "settings": ["section", "width", "visible_when", "private", "default", "placeholder", "filter", "unique"],
       "conversions": [
         {
           "kind": "long_text",
@@ -88,7 +88,7 @@
         "kind": "slug"
       },
       "rules": [],
-      "settings": ["section", "width", "placeholder"],
+      "settings": ["section", "width", "placeholder", "filter"],
       "conversions": []
     },
     {
@@ -100,7 +100,7 @@
         "kind": "email"
       },
       "rules": [],
-      "settings": ["section", "width", "visible_when", "private", "default", "placeholder"],
+      "settings": ["section", "width", "visible_when", "private", "default", "placeholder", "filter", "unique"],
       "conversions": []
     },
     {
@@ -112,7 +112,7 @@
         "kind": "link"
       },
       "rules": [],
-      "settings": ["section", "width", "visible_when", "private", "default", "placeholder"],
+      "settings": ["section", "width", "visible_when", "private", "default", "placeholder", "filter"],
       "conversions": []
     },
     {
@@ -127,7 +127,7 @@
         "most": null
       },
       "rules": ["whole", "least", "most"],
-      "settings": ["section", "width", "visible_when", "private", "default", "placeholder", "unit"],
+      "settings": ["section", "width", "visible_when", "private", "default", "placeholder", "unit", "filter", "unique"],
       "conversions": [
         {
           "kind": "decimal",
@@ -151,7 +151,7 @@
         "places": 2
       },
       "rules": ["places", "least", "most"],
-      "settings": ["section", "width", "visible_when", "private", "default", "placeholder", "unit"],
+      "settings": ["section", "width", "visible_when", "private", "default", "placeholder", "unit", "filter", "unique"],
       "conversions": []
     },
     {
@@ -163,7 +163,7 @@
         "kind": "date"
       },
       "rules": [],
-      "settings": ["section", "width", "visible_when", "private", "default"],
+      "settings": ["section", "width", "visible_when", "private", "default", "filter"],
       "conversions": [
         {
           "kind": "date_time",
@@ -181,7 +181,7 @@
         "kind": "date_time"
       },
       "rules": [],
-      "settings": ["section", "width", "visible_when", "private", "default"],
+      "settings": ["section", "width", "visible_when", "private", "default", "filter"],
       "conversions": [
         {
           "kind": "date",
@@ -199,7 +199,7 @@
         "kind": "yes_no"
       },
       "rules": [],
-      "settings": ["section", "width", "visible_when", "private", "default"],
+      "settings": ["section", "width", "visible_when", "private", "default", "filter"],
       "conversions": [
         {
           "kind": "text",
@@ -219,7 +219,7 @@
         "many": false
       },
       "rules": ["options", "many", "fewest", "most"],
-      "settings": ["section", "width", "visible_when", "private", "default"],
+      "settings": ["section", "width", "visible_when", "private", "default", "filter"],
       "conversions": [
         {
           "kind": "choice",
@@ -246,7 +246,7 @@
         "many": false
       },
       "rules": ["kinds", "many", "fewest", "most"],
-      "settings": ["section", "width", "visible_when", "private"],
+      "settings": ["section", "width", "visible_when", "private", "filter"],
       "conversions": [
         {
           "kind": "media",
@@ -273,7 +273,7 @@
         "many": false
       },
       "rules": ["types", "many", "fewest", "most", "once"],
-      "settings": ["section", "width", "visible_when", "private"],
+      "settings": ["section", "width", "visible_when", "private", "filter"],
       "conversions": [
         {
           "kind": "reference",

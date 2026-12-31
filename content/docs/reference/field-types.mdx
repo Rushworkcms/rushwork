@@ -110,8 +110,8 @@ When a document does not fit, the answer is `422` with the code `invalid_content
 | `too_small`, `too_big`, `not_whole`               | Outside the limits of a number                                                                           |
 | `invalid_date`, `invalid_link`, `invalid_slug`    | Not in the form above                                                                                    |
 | `invalid_characters`                              | Characters that cannot be shown                                                                          |
-| `taken`                                           | Another entry has this address                                                                           |
-| `taken_live`                                      | Another entry is published at this address                                                               |
+| `taken`                                           | Another entry has this address, or the same value where no two entries may have it                       |
+| `taken_live`                                      | Another entry is published at this address or with this value                                            |
 | `unknown_field`, `unknown_option`, `unknown_type` | Not part of the content type                                                                             |
 | `unknown_entry`                                   | The entry does not exist, is deleted, or has the wrong type                                              |
 | `unknown_file`                                    | The file does not exist, is not ready, or has a kind that the field does not take                        |

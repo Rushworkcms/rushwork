@@ -1758,3 +1758,345 @@ async fn references_know_their_field_after_the_update() {
     let open = "select count(*) from pg_class where relnamespace = 'public'::regnamespace and relrowsecurity and not relforcerowsecurity";
     assert_eq!(site.test.really(open).await, 0);
 }
+
+/// Questions that a website may ask, with and without an index.
+const QUESTIONS: [&str; 22] = [
+    "where.price=5",
+    "where.price.from=5",
+    "where.price.to=5&sort=price",
+    "where.price.from=2&where.price.to=8&sort=-price",
+    "where.price=-0",
+    "where.price=5.0",
+    "where.headline=Entry%203",
+    "where.headline.from=Entry%203&where.headline.to=Entry%207",
+    "where.headline=entry%203",
+    "where.day=2026-03-04",
+    "where.day.from=2026-03-04&sort=-day",
+    "where.day.to=2026-03-06&where.price.from=3",
+    "where.tags=new",
+    "where.tags=old&where.price=5",
+    "where.address=entry-4",
+    "sort=price",
+    "sort=-price&per_page=3&page=2",
+    "sort=headline",
+    "sort=-day",
+    "language=de&where.price=5",
+    "language=de&where.headline=Eintrag%203",
+    "language=de&where.price.from=3&sort=-headline",
+];
+
+impl Site {
+    async fn all_answers(&mut self, key: &str) -> Vec<String> {
+        let mut answers = Vec::new();
+        for question in QUESTIONS {
+            let path = format!("/content/article?{question}");
+            let answer = self.ask(key, &path, &[]).await;
+            assert_eq!(answer.status, 200, "{question}: {answer:?}");
+            answers.push(answer.text);
+        }
+        answers
+    }
+
+    /// Asks for an index of these fields, without letting the worker prepare it.
+    async fn index(&mut self, keys: &[&str]) {
+        for key in keys {
+            let answer = self.set("article", key, json!({ "filter": true })).await;
+            assert_eq!(answer.status, 200, "{key}: {answer:?}");
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn an_index_finds_what_was_found_without_it() {
+    let mut site = Site::new().await;
+    let german = json!({ "code": "de" });
+    assert_eq!(site.post("/languages", german).await.status, 201);
+    for number in 0..12 {
+        let mut document =
+            json!({ "headline": format!("Entry {number}"), "address": format!("entry-{number}") });
+        if number % 4 != 0 {
+            document["price"] = json!(number % 7);
+            document["day"] = json!(format!("2026-03-{:02}", number + 1));
+        }
+        if number % 3 == 0 {
+            document["tags"] = json!(["new", "old"]);
+        }
+        if number == 8 {
+            document["price"] = json!(0);
+        }
+        let entry = site.article(document.clone()).await;
+        site.publish(&entry, "en", 1).await;
+        if number % 2 == 1 {
+            let german = json!({ "headline": format!("Eintrag {number}"), "address": format!("eintrag-{number}") });
+            site.save(&entry, "de", 0, german).await;
+            site.publish(&entry, "de", 1).await;
+        }
+        // Drafts and development have a later price, and production keeps the first one.
+        if number % 5 == 0 {
+            document["price"] = json!(100 + number);
+            site.save(&entry, "en", 1, document).await;
+            if number == 10 {
+                let answer = site.publish_to("development", &entry, "en", 2).await;
+                assert_eq!(answer.status, 200, "{answer:?}");
+            }
+        }
+    }
+    let live = site.key.clone();
+    let development = site.new_key("secret", "development", false).await;
+    let drafts = site.new_key("secret", "development", true).await;
+    let mut before = Vec::new();
+    for key in [&live, &development, &drafts] {
+        before.push(site.all_answers(key).await);
+    }
+    let later = "where.price=105";
+    assert_eq!(site.headlines(&drafts, later).await, ["Entry 5"]);
+
+    site.index(&["price", "day", "headline", "tags", "address"])
+        .await;
+    // Until the index is ready nothing changes for websites.
+    assert_eq!(site.all_answers(&development).await, before[1]);
+    site.test.send_mail().await;
+    site.release_types().await;
+    assert_eq!(site.all_answers(&live).await, before[0]);
+    site.test.send_mail().await;
+    let ready = "select count(*) from field_indexes where state = 'ready' and rule = 'filter'";
+    assert_eq!(site.test.really(ready).await, 10);
+    for (key, before) in [&live, &development, &drafts].into_iter().zip(&before) {
+        let after = site.all_answers(key).await;
+        for ((question, before), after) in QUESTIONS.iter().zip(before).zip(&after) {
+            assert_eq!(before, after, "{question}");
+        }
+    }
+
+    // What is saved and published from now on is found as well.
+    let entry = site
+        .article(json!({ "headline": "Later", "address": "later", "price": 77 }))
+        .await;
+    assert_eq!(site.headlines(&drafts, "where.price=77").await, ["Later"]);
+    assert!(site.headlines(&live, "where.price=77").await.is_empty());
+    site.publish(&entry, "en", 1).await;
+    assert_eq!(site.headlines(&live, "where.price=77").await, ["Later"]);
+    assert_eq!(
+        site.headlines(&development, "where.price=77").await,
+        ["Later"]
+    );
+    site.unpublish("production", &entry, "en").await;
+    assert!(site.headlines(&live, "where.price=77").await.is_empty());
+
+    // Staging starts with the types of production, and with its filters.
+    let staging = site.post("/environments", json!({})).await;
+    assert_eq!(staging.status, 201, "{staging:?}");
+    site.test.send_mail().await;
+    assert_eq!(site.test.really(ready).await, 15);
+    let staging = site.new_key("secret", "staging", false).await;
+    assert_eq!(site.all_answers(&staging).await, before[0]);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_filter_is_asked_for_and_then_prepared() {
+    let mut site = Site::new().await;
+    let article = text(&site.type_of("article").await["id"]);
+    let weight = json!({ "kind": "decimal", "places": 2 });
+    site.field(&article, "weight", weight, false).await;
+    for (number, weight) in ["10.5", "9.25", "-3.00"].into_iter().enumerate() {
+        let document = json!({ "headline": weight, "address": format!("entry-{number}"), "weight": weight, "price": number });
+        let entry = site.article(document).await;
+        let answer = site.publish_to("development", &entry, "en", 1).await;
+        assert_eq!(answer.status, 200, "{answer:?}");
+    }
+    let key = site.new_key("secret", "development", false).await;
+    let by_weight = "/content/article?sort=weight";
+    expect(&site.ask(&key, by_weight, &[]).await, 422, "invalid_fields");
+    site.index(&["weight"]).await;
+    expect(
+        &site.ask(&key, by_weight, &[]).await,
+        409,
+        "filter_not_ready",
+    );
+    site.test.send_mail().await;
+    assert_eq!(
+        site.headlines(&key, "sort=weight").await,
+        ["-3.00", "9.25", "10.5"]
+    );
+    assert_eq!(
+        site.headlines(&key, "where.weight.from=9.250&sort=-weight")
+            .await,
+        ["10.5", "9.25"]
+    );
+    assert_eq!(site.headlines(&key, "where.weight=-3").await, ["-3.00"]);
+
+    // Another kind reads the same values anew.
+    let mut draft = json!({ "revision": 0 });
+    let of = site.type_of("article").await;
+    let mut fields = of["fields"].clone();
+    for field in fields.as_array_mut().unwrap() {
+        field.as_object_mut().unwrap().remove("retired_at");
+        field["retired"] = json!(false);
+        if field["key"] == "price" {
+            field["shape"] = json!({ "kind": "text" });
+            field["settings"] = json!({ "filter": true });
+        }
+    }
+    draft["based_on"] = of["version"].clone();
+    draft["fields"] = fields;
+    let path = format!("/types/{article}/draft");
+    let saved = site.write("PUT", &path, draft).await;
+    assert_eq!(saved.status, 200, "{saved:?}");
+    let review = site.post(&format!("{path}/check"), json!({})).await.body;
+    let body = json!({ "revision": review["revision"], "seen": review["seen"] });
+    let published = site.post(&format!("/types/{article}/publish"), body).await;
+    assert_eq!(published.status, 200, "{published:?}");
+    expect(
+        &site.ask(&key, "/content/article?where.price=1", &[]).await,
+        409,
+        "filter_not_ready",
+    );
+    site.test.send_mail().await;
+    assert_eq!(site.headlines(&key, "where.price=1").await, ["9.25"]);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_private_value_is_never_kept_for_websites() {
+    let mut site = Site::new().await;
+    let entry = site
+        .article(json!({ "headline": "One", "address": "one", "price": 4711 }))
+        .await;
+    site.index(&["price", "headline"]).await;
+    site.release_types().await;
+    site.test.send_mail().await;
+    site.publish(&entry, "en", 1).await;
+    let kept = "select count(*) from published_values where number = 4711";
+    assert_eq!(site.test.really(kept).await, 2);
+    // Private and filter do not go together, and private wins at once.
+    let both = json!({ "private": true, "filter": true });
+    expect(
+        &site.set("article", "price", both).await,
+        422,
+        "invalid_fields",
+    );
+    let answer = site
+        .set("article", "price", json!({ "private": true }))
+        .await;
+    assert_eq!(answer.status, 200, "{answer:?}");
+    assert_eq!(site.test.really(kept).await, 1);
+    let own = "select count(*) from entry_values where number = 4711";
+    assert_eq!(site.test.really(own).await, 0);
+    site.release_types().await;
+    assert_eq!(site.test.really(kept).await, 0);
+    site.publish(&entry, "en", 1).await;
+    assert_eq!(site.test.really(kept).await, 0);
+    let private = site.read("/content/article?where.price=4711").await;
+    let unknown = site.read("/content/article?where.nothing=4711").await;
+    expect(&private, 422, "invalid_fields");
+    assert_eq!(
+        private.body["error"]["fields"],
+        unknown.body["error"]["fields"]
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_filter_is_never_sql() {
+    let mut site = Site::new().await;
+    for (number, headline) in ["One", "Two"].into_iter().enumerate() {
+        let document =
+            json!({ "headline": headline, "address": format!("entry-{number}"), "price": number });
+        let entry = site.article(document).await;
+        site.publish(&entry, "en", 1).await;
+    }
+    site.index(&["headline", "price"]).await;
+    site.release_types().await;
+    site.test.send_mail().await;
+    let key = site.key.clone();
+    for attack in [
+        "%27%20or%20%271%27=%271",
+        "One%27;drop%20table%20published_values;--",
+        "%27)%20or%20true%20--",
+        "%25",
+        "O_e",
+        "null",
+        "$1",
+        "{One}",
+        "%5C",
+    ] {
+        for end in ["", ".from", ".to"] {
+            let path = format!("/content/article?where.headline{end}={attack}");
+            let answer = site.ask(&key, &path, &[]).await;
+            assert_eq!(answer.status, 200, "{path}: {answer:?}");
+            if end.is_empty() {
+                assert_eq!(answer.body["total"], 0, "{path}: {answer:?}");
+            }
+        }
+    }
+    for query in [
+        "where.price=1%20or%201=1",
+        "where.headline%27=1",
+        "where.price.from%20or%20true=1",
+        "sort=price;select%201",
+        "sort=price%20desc",
+        "where.price=NaN",
+        "where.price=1e999",
+    ] {
+        let answer = site
+            .ask(&key, &format!("/content/article?{query}"), &[])
+            .await;
+        expect(&answer, 422, "invalid_fields");
+    }
+    assert_eq!(site.headlines(&key, "sort=price").await, ["One", "Two"]);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn fifty_thousand_entries_are_found_by_the_index() {
+    let mut site = Site::new().await;
+    let entry = site
+        .article(json!({ "headline": "First", "address": "first", "price": 0.5 }))
+        .await;
+    site.publish(&entry, "en", 1).await;
+    site.index(&["headline", "price"]).await;
+    site.release_types().await;
+    site.test.send_mail().await;
+    let mut admin = site.test.admin().await;
+    for sql in [
+        // The copies are right by themselves, and checking 200,000 references takes minutes.
+        "set session_replication_role = replica",
+        "create temp table more as select n, gen_random_uuid() as id from generate_series(1, 50000) n",
+        "insert into entries select r.* from entries e, more m, jsonb_populate_record(e, jsonb_build_object('id', m.id)) r",
+        "insert into published_documents select r.* from published_documents p, more m,
+         jsonb_populate_record(p, jsonb_build_object('entry_id', m.id, 'slug', 'more-' || n,
+             'document', p.document || jsonb_build_object('headline', 'More ' || n, 'address', 'more-' || n, 'price', n))) r",
+        "insert into published_values (project_id, environment_id, field_id, source_id, entry_id, language, position, exact, words, number)
+         select v.project_id, v.environment_id, v.field_id, v.source_id, m.id, v.language, 1,
+                substr(encode(sha256(convert_to(case when v.words is null then n::text else 'More ' || n end, 'utf8')), 'hex'), 1, 32)::uuid,
+                case when v.words is not null then 'More ' || n end, case when v.number is not null then n end
+         from published_values v, more m",
+        "analyze",
+    ] {
+        sqlx::query(sql).execute(&mut admin).await.unwrap();
+    }
+    let copies = "select count(*) from published_documents";
+    assert_eq!(site.test.really(copies).await, 50_001);
+    site.test.as_owner("select pg_stat_reset()").await;
+    let key = site.key.clone();
+    for (query, found) in [
+        ("where.price=0.5", vec!["First"]),
+        ("where.headline=More%2031415", vec!["More 31415"]),
+        (
+            "where.price.from=49999&sort=-price",
+            vec!["More 50000", "More 49999"],
+        ),
+    ] {
+        assert_eq!(site.headlines(&key, query).await, found, "{query}");
+    }
+    // A connection without work tells what it counted after 10 seconds.
+    common::wait(11_000).await;
+    let searches = "select sum(idx_scan)::bigint from pg_stat_user_indexes where indexrelname in ('published_values_exact', 'published_values_number')";
+    assert!(site.test.really(searches).await > 0, "an index is used");
+    // Without one, each of the three opens all of them, and more than once.
+    let read = "select (seq_tup_read + coalesce(idx_tup_fetch, 0))::bigint from pg_stat_user_tables where relname = 'published_documents'";
+    let read = site.test.really(read).await;
+    assert!(read < 1_000, "{read} copies were opened");
+}

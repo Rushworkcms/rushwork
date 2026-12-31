@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
 use url::form_urlencoded;
+use uuid::Uuid;
 
 use super::dto::{InLanguage, Listing, Reading};
 use crate::{
@@ -13,6 +14,7 @@ use crate::{
         document,
         dto::{ContentType, Field},
         shape::Shape,
+        values::Found,
     },
 };
 
@@ -24,8 +26,33 @@ pub struct Range {
     pub most: Option<Value>,
 }
 
-/// All of it asks stored documents, so it holds slots and no keys.
+/// A field that an index is ready for.
+pub struct Indexed {
+    pub field: Uuid,
+    /// Each language has its own value.
+    pub own: bool,
+    pub exact: Option<Uuid>,
+    pub least: Option<Found>,
+    pub most: Option<Found>,
+}
+
+impl Indexed {
+    const fn new(field: &Field) -> Self {
+        Self {
+            field: field.id.0,
+            own: field.localized,
+            exact: None,
+            least: None,
+            most: None,
+        }
+    }
+}
+
+/// All but the indexed ones ask stored documents, so they hold slots and no keys.
 pub struct Filters {
+    /// The first one finds the entries. So one with an exact value comes before ranges.
+    pub indexed: Vec<Indexed>,
+    pub sort_indexed: Option<Indexed>,
     /// A document that every found one contains.
     pub equal: Value,
     pub ranges: Vec<Range>,
@@ -112,30 +139,40 @@ fn public<'a>(of: &'a ContentType, key: &str) -> Option<&'a Field> {
         .find(|field| field.key == key && field.is_public())
 }
 
+/// Which fields have an index that is ready. For any other one every entry of the type is opened.
 /// Values from before a change of kind are converted when they are read, and a query cannot do that.
-fn ready(field: &Field) -> Result<&Field, Error> {
-    if field.earlier.is_empty() {
-        return Ok(field);
+fn indexed(field: &Field, order: bool, ready: &BTreeSet<Uuid>) -> Result<bool, Error> {
+    if field.settings.filter && ready.contains(&field.id.0) {
+        return Ok(true);
+    }
+    if field.earlier.is_empty() && !(order && matches!(field.shape, Shape::Decimal { .. })) {
+        return Ok(false);
     }
     Err(Error::Conflict(
         "filter_not_ready",
-        "This field got another kind, so websites cannot filter or sort by it yet.",
+        "Websites cannot filter or sort by this field yet. That works once its filter is prepared.",
     ))
 }
 
-const fn has_order(shape: &Shape) -> bool {
+/// Decimals are texts in a document, so only an index knows their order.
+const fn has_order(field: &Field) -> bool {
+    let filter = field.settings.filter;
     matches!(
-        shape,
+        field.shape,
         Shape::Text { .. }
             | Shape::Slug {}
             | Shape::Number { .. }
             | Shape::YesNo {}
             | Shape::Date {}
             | Shape::DateTime {}
-    )
+    ) || filter && matches!(field.shape, Shape::Decimal { .. })
 }
 
-pub fn many(query: Option<&str>, of: &ContentType) -> Result<(Reading, Listing, Filters), Error> {
+pub fn many(
+    query: Option<&str>,
+    of: &ContentType,
+    ready: &BTreeSet<Uuid>,
+) -> Result<(Reading, Listing, Filters), Error> {
     let mut pairs = pairs(query)?;
     let reading = reading(&mut pairs, of)?;
     let listing = Listing {
@@ -147,13 +184,15 @@ pub fn many(query: Option<&str>, of: &ContentType) -> Result<(Reading, Listing, 
     let largest_first = sort.is_some_and(|sort| sort.starts_with('-'));
     let sort = sort.map(|sort| sort.trim_start_matches('-'));
     let sort = sort.map(|sort| {
-        let field = public(of, sort).filter(|field| has_order(&field.shape));
-        ready(field.ok_or_else(|| refuse(("sort", "unknown_field")))?)
+        let field = public(of, sort).filter(|field| has_order(field));
+        let field = field.ok_or_else(|| refuse(("sort", "unknown_field")))?;
+        Ok::<_, Error>((field, indexed(field, true, ready)?))
     });
     let sort = sort.transpose()?;
 
     let mut equal = Map::new();
     let mut ranges: BTreeMap<String, Range> = BTreeMap::new();
+    let mut found: BTreeMap<Uuid, Indexed> = BTreeMap::new();
     let mut used = BTreeSet::new();
     for (name, text) in &pairs {
         let Some(rest) = name.strip_prefix("where.") else {
@@ -165,16 +204,29 @@ pub fn many(query: Option<&str>, of: &ContentType) -> Result<(Reading, Listing, 
             Some((key, end)) => (key, Some(end)),
         };
         let field = public(of, key).ok_or_else(|| refuse(("where", "unknown_field")))?;
-        let field = ready(field)?;
+        let by_index = indexed(field, end.is_some(), ready)?;
         let value = document::typed(&field.shape, text);
         let value = value.ok_or_else(|| refuse(("where", "wrong_kind")))?;
+        if end.is_some() && !has_order(field) {
+            return Err(refuse(("where", "wrong_kind")));
+        }
+        if by_index {
+            let one = found
+                .entry(field.id.0)
+                .or_insert_with(|| Indexed::new(field));
+            let value = Found::of(&field.shape, &value).ok_or(Error::Internal)?;
+            match end {
+                None => one.exact = Some(value.exact),
+                Some("from") => one.least = Some(value),
+                Some("to") => one.most = Some(value),
+                Some(_) => return Err(refuse(("where", "unknown"))),
+            }
+            continue;
+        }
         let Some(end) = end else {
             equal.insert(field.slot.clone(), contained(&field.shape, value));
             continue;
         };
-        if !has_order(&field.shape) {
-            return Err(refuse(("where", "wrong_kind")));
-        }
         let range = ranges.entry(field.slot.clone()).or_insert_with(|| Range {
             slot: field.slot.clone(),
             least: None,
@@ -188,10 +240,15 @@ pub fn many(query: Option<&str>, of: &ContentType) -> Result<(Reading, Listing, 
     }
     pairs.retain(|name, _| !used.contains(name));
     nothing_left(&pairs)?;
+    let mut found: Vec<Indexed> = found.into_values().collect();
+    found.sort_by_key(|one| one.exact.is_none());
+    let by_index = |(field, by_index): (&Field, bool)| by_index.then(|| Indexed::new(field));
     let filters = Filters {
+        indexed: found,
+        sort_indexed: sort.and_then(by_index),
         equal: equal.into(),
         ranges: ranges.into_values().collect(),
-        sort: sort.map(|field| field.slot.clone()),
+        sort: sort.and_then(|(field, by_index)| (!by_index).then(|| field.slot.clone())),
         largest_first,
     };
     Ok((reading, listing, filters))

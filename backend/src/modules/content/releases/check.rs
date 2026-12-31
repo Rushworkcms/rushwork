@@ -15,9 +15,10 @@ use crate::{
     modules::{
         content::{
             dto::{ContentType, TypeKind},
-            publishing::{self, Types},
+            publishing::{self, Ready, Types},
             shape::Schema,
             types,
+            values::{self, Of, Rule, Taken},
         },
         media,
         projects::{
@@ -150,6 +151,8 @@ fn after(source: &Schema, target: Schema, chosen: &[ContentType]) -> (Schema, Ve
 /// What the check of one document found and the next questions need.
 struct Fact {
     address: Option<(String, Address)>,
+    /// Values that no two entries may have there.
+    alone: Vec<(String, Taken)>,
     links: Vec<(String, Uuid)>,
     files: Vec<(String, Uuid)>,
 }
@@ -202,6 +205,7 @@ pub async fn check(
     let main = languages.into_iter().find(|language| language.main);
     let main = main.ok_or(Error::Internal)?.code;
 
+    let alone = values::ready(db, work.to.id, Rule::Unique).await?;
     let mut facts = Vec::with_capacity(work.entries.len());
     let mut without_type = BTreeSet::new();
     let mut read = BTreeSet::new();
@@ -216,6 +220,7 @@ pub async fn check(
             let of = TypeId(one.type_id);
             match publishing::fit(&types, of, one.number, document, one.language == main) {
                 Ok(ready) => {
+                    let held = held(&types, one, &ready, &alone);
                     let checked = ready.checked;
                     let links = checked.references.into_iter();
                     let files = checked.media.into_iter();
@@ -223,6 +228,7 @@ pub async fn check(
                         address: checked
                             .slug
                             .map(|(path, slug)| (path, (one.type_id, one.language.clone(), slug))),
+                        alone: held,
                         links: links.map(|link| (link.path, link.target)).collect(),
                         files: files.map(|file| (file.path, file.target)).collect(),
                     };
@@ -265,6 +271,7 @@ pub async fn check(
     links(db, work, &facts, &mut problems).await?;
     files(db, &facts, &mut problems).await?;
     let addresses = addresses(db, work, &facts, &mut problems).await?;
+    same_values(db, work, &facts, &mut problems).await?;
     problems.truncate(MOST_PROBLEMS);
     Ok(Checked {
         problems,
@@ -371,6 +378,66 @@ async fn files(
             path: Some(path.clone()),
             ..about(one, "file_missing")
         }));
+    }
+    Ok(())
+}
+
+/// The values of a document in fields where no two entries may have the same.
+fn held(
+    types: &Types,
+    one: &Moving,
+    ready: &Ready,
+    alone: &BTreeSet<Uuid>,
+) -> Vec<(String, Taken)> {
+    let Some(of) = types.released().by_id(TypeId(one.type_id)) else {
+        return Vec::new();
+    };
+    let rows = values::rows(of, ready.document.by_slot(), ready.main, Of::Copies);
+    let rows = rows.into_iter().filter(|row| alone.contains(&row.field.0));
+    rows.filter_map(|row| {
+        let field = of.fields.iter().find(|field| field.id == row.field)?;
+        let taken = (row.field.0, one.language.clone(), row.found.exact);
+        field.settings.unique.then(|| (field.key.clone(), taken))
+    })
+    .collect()
+}
+
+/// Like the addresses: two entries of the release may swap their values.
+async fn same_values(
+    db: &mut ProjectDb,
+    work: &Work,
+    facts: &[(&Moving, Fact)],
+    problems: &mut Vec<ReleaseProblem>,
+) -> Result<(), Error> {
+    let moving: BTreeSet<(Uuid, &str)> = work
+        .entries
+        .iter()
+        .map(|one| (one.entry, one.language.as_str()))
+        .collect();
+    let mut wanted: BTreeMap<&Taken, (&Moving, &str)> = BTreeMap::new();
+    let taken = |one: &Moving, path: &str, other: Uuid| ReleaseProblem {
+        path: Some(path.to_owned()),
+        other: Some(EntryId(other)),
+        ..about(one, "taken_live")
+    };
+    for (one, fact) in facts {
+        for (path, value) in &fact.alone {
+            match wanted.get(value) {
+                Some((first, _)) => problems.push(taken(one, path, first.entry)),
+                None => {
+                    wanted.insert(value, (one, path));
+                }
+            }
+        }
+    }
+    let values: Vec<&Taken> = wanted.keys().copied().collect();
+    for (value, owner) in values::owners(db, work.to.id, &values).await? {
+        let Some((one, path)) = wanted.get(&value) else {
+            continue;
+        };
+        if owner != one.entry && !moving.contains(&(owner, value.1.as_str())) {
+            problems.push(taken(one, path, owner));
+        }
     }
     Ok(())
 }

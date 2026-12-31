@@ -28,7 +28,7 @@ use super::{
     settings::Settings,
     shape::{Schema, Shape},
     stored::TypeCopy,
-    types,
+    types, values,
 };
 use crate::{
     App,
@@ -684,8 +684,8 @@ pub async fn publish_type(
     let number = number.ok_or(Error::Internal)?;
     let mut works = Vec::new();
     let private = changes::newly_private(new, of);
+    let development = open_environment(&mut db, EnvironmentKind::Development).await?;
     if !private.is_empty() {
-        let development = open_environment(&mut db, EnvironmentKind::Development).await?;
         let work = drafts::take_out(&mut db, development, new, &private).await?;
         works.extend(work);
     }
@@ -700,6 +700,9 @@ pub async fn publish_type(
         };
         added.push(jobs::store::add(&mut db, new).await?);
     }
+    let place = (development, EnvironmentKind::Development);
+    let version = (new, number);
+    added.extend(values::settle(&mut db, place, Some(of), version, access.user()).await?);
     drafts::discard(&mut db, id, None).await?;
     access
         .record(&mut db, Action::TypePublished, ("type", id.0))

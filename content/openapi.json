@@ -9055,7 +9055,7 @@
         "tags": [
           "Content types"
         ],
-        "summary": "Go on with work that stopped or failed. What was done is not done again.",
+        "summary": "Go on with work that stopped or failed. A filled entry is not filled again. What finds values starts over.",
         "description": "Needs `types.manage` and `types.publish`.",
         "operationId": "retry_job",
         "parameters": [
@@ -9141,7 +9141,7 @@
         "tags": [
           "Content types"
         ],
-        "summary": "Stop filling a field. Entries that are done stay as they are.",
+        "summary": "Stop filling or preparing a field. Entries that are done stay as they are.",
         "description": "Needs `types.manage`.",
         "operationId": "stop_job",
         "parameters": [
@@ -14413,7 +14413,9 @@
         "type": "string",
         "enum": [
           "fill",
-          "clean"
+          "clean",
+          "filter",
+          "unique"
         ]
       },
       "JobState": {
@@ -16902,6 +16904,23 @@
           }
         }
       },
+      "SameEntry": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EntryId"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "SaveDocument": {
         "type": "object",
         "required": [
@@ -17329,7 +17348,9 @@
           "section",
           "width",
           "visible_when",
-          "private"
+          "private",
+          "filter",
+          "unique"
         ]
       },
       "Settings": {
@@ -17341,6 +17362,11 @@
               "null"
             ],
             "description": "The value of a new entry, in the form of this field."
+          },
+          "filter": {
+            "type": "boolean",
+            "description": "Websites can filter and sort by it, however many entries there are. At most 15 fields of a type.",
+            "default": false
           },
           "placeholder": {
             "type": [
@@ -17362,6 +17388,11 @@
             ],
             "description": "Fields with the same one stand together below this heading.",
             "default": null
+          },
+          "unique": {
+            "type": "boolean",
+            "description": "No two entries have the same value. In a field that differs by language, that is asked for each language.",
+            "default": false
           },
           "unit": {
             "type": [
@@ -18440,7 +18471,8 @@
           "total",
           "done",
           "skipped",
-          "created_at"
+          "created_at",
+          "entries"
         ],
         "properties": {
           "created_at": {
@@ -18458,11 +18490,18 @@
             ],
             "format": "date-time"
           },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SameEntry"
+            },
+            "description": "Up to 20 entries that share a value with another one, so that the rule could not start. Empty for whoever may not\nread content."
+          },
           "environment": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/EnvironmentKind",
-                "description": "Whose copies are cleaned."
+                "description": "Whose copies are cleaned, or where the field can be found by its values then."
               },
               {
                 "type": "null"
@@ -18473,7 +18512,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FieldId",
-                "description": "The field that is filled."
+                "description": "The field that is filled, or that it prepares."
               },
               {
                 "type": "null"

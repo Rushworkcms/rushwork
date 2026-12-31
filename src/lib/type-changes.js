@@ -37,6 +37,8 @@ const NAMES = {
   width: "width",
   visible_when: "condition",
   private: "setting for websites",
+  filter: "setting for filters",
+  unique: "rule for equal values",
 };
 const settingName = (name) => NAMES[name] ?? name.replaceAll("_", " ");
 const FORMS = { blocks: "blocks", html: "blocks with HTML", earlier: "the earlier form" };
@@ -92,6 +94,14 @@ function sentences(names, now, before, fields) {
       now.settings.private
         ? "Private now. Websites get the same answer as for a field that does not exist."
         : "No longer private. Websites get its values.",
+    filter: () =>
+      now.settings.filter
+        ? "Prepared for filters and sorting."
+        : "No longer prepared for filters and sorting, so those take longer.",
+    unique: () =>
+      now.settings.unique
+        ? "No two entries can have the same value, once the entries that exist are checked."
+        : "Several entries can have the same value now.",
     form: () => {
       const [form, old] = [now, before].map(({ shape }) => shape.form ?? "earlier");
       const more = old === "earlier" ? " Editors can use checklists, pictures and tables from then on." : "";
@@ -177,6 +187,15 @@ const PROBLEMS = {
     unknown_option: "Its condition names an option that is no longer in the list.",
   },
   default: { required: "Its start value is empty." },
+  filter: {
+    private: "It is private, so websites cannot filter by it. Turn one of the two off.",
+    too_many_filters: "A type has at most 15 fields for filters and sorting. Turn it off in another one.",
+    not_in_components: "Websites cannot filter by a field inside a component.",
+  },
+  unique: {
+    has_default: "Every new entry would get the same start value. Remove that, or let entries have the same value.",
+    not_in_components: "A field inside a component cannot have the rule that no two entries are the same.",
+  },
 };
 
 export function draftProblem({ setting, problem }, shapeWords, valueWords) {
@@ -193,8 +212,8 @@ export function draftProblem({ setting, problem }, shapeWords, valueWords) {
 export const tabOf = (setting) =>
   ["key", "name", "help"].includes(setting)
     ? "General"
-    : ["shape", "localized"].includes(setting)
+    : ["shape", "localized", "unique"].includes(setting)
       ? "Rules"
-      : setting === "private"
+      : ["private", "filter"].includes(setting)
         ? "API"
         : "Appearance";

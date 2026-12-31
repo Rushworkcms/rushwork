@@ -23,7 +23,7 @@ use crate::{
 };
 
 /// Without the words that only editors read, such as the names of options.
-fn noticed(field: &Field) -> (Shape, bool, Option<&Condition>) {
+fn noticed(field: &Field) -> (Shape, [bool; 3], Option<&Condition>) {
     let mut shape = field.shape.clone();
     match &mut shape {
         Shape::Choice { options, .. } => options.iter_mut().for_each(|one| one.name.clear()),
@@ -34,7 +34,9 @@ fn noticed(field: &Field) -> (Shape, bool, Option<&Condition>) {
         _ => {}
     }
     let settings = &field.settings;
-    (shape, settings.private, settings.visible_when.as_ref())
+    // Each environment prepares its own values, so a filter and a rule take a release as well.
+    let marks = [settings.private, settings.filter, settings.unique];
+    (shape, marks, settings.visible_when.as_ref())
 }
 
 /// A field can have another key and other rules at once.
@@ -242,6 +244,14 @@ mod tests {
         assert_eq!(with(&words), None);
         assert_eq!(
             with(&|new| new.fields[1].shape = choice("Strong", "bold").shape),
+            Some(vec![FieldChange::Changed])
+        );
+        assert_eq!(
+            with(&|new| new.fields[0].settings.filter = true),
+            Some(vec![FieldChange::Changed])
+        );
+        assert_eq!(
+            with(&|new| new.fields[0].settings.unique = true),
             Some(vec![FieldChange::Changed])
         );
         assert_eq!(

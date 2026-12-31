@@ -145,7 +145,7 @@ function manyWords({ shape }, before, kinds) {
 }
 
 /** The rules that the registry names for this kind, in one order for all kinds. */
-function Rules({ field, kind, kinds, type, types, before, setShape, update }) {
+function Rules({ field, kind, kinds, type, types, before, set, setShape, update }) {
   const { shape } = field;
   const has = (rule) => kind.rules.includes(rule);
   const component = type.kind === "component";
@@ -170,6 +170,19 @@ function Rules({ field, kind, kinds, type, types, before, setShape, update }) {
             checked={field.localized}
             disabled={!languages}
             onChange={({ target }) => update({ localized: target.checked })}
+          />
+        )}
+        {type.kind === "collection" && kind.settings.includes("unique") && (
+          <CheckRow
+            label="No two entries the same"
+            why={
+              field.settings.default === undefined
+                ? "Rushwork first checks the entries that exist. The rule starts when that check has passed."
+                : "Not possible with a value to start with, because every new entry would have the same one."
+            }
+            checked={field.settings.unique ?? false}
+            disabled={field.settings.default !== undefined && !field.settings.unique}
+            onChange={({ target }) => set({ unique: target.checked })}
           />
         )}
       </div>
@@ -388,6 +401,14 @@ function StartValue({ field, base, types, set }) {
   const { shape, settings } = field;
   const label = "Value to start with";
   const hint = "Filled in when an entry is created.";
+  if (settings.unique && settings.default === undefined) {
+    return (
+      <div className="flex flex-col gap-1">
+        <span className="font-medium">{label}</span>
+        <p className="text-sm text-muted">Not possible here, because no two entries may have the same value.</p>
+      </div>
+    );
+  }
   if (shape.kind === "yes_no") {
     return (
       <div className="flex flex-col gap-2">
@@ -596,7 +617,7 @@ export function Example({ value, label = "For example" }) {
   );
 }
 
-function ApiPart({ field, kind, types, set, setShape }) {
+function ApiPart({ field, kind, type, types, set, setShape }) {
   const { settings, shape } = field;
   const form = shape.form ?? "earlier";
   return (
@@ -606,10 +627,23 @@ function ApiPart({ field, kind, types, set, setShape }) {
           label="Private"
           why="Websites, API keys, apps and webhooks never get it. Everyone who may read content in Rushwork still sees it. Do not keep passwords here."
           checked={settings.private ?? false}
-          onChange={({ target }) => set({ private: target.checked })}
+          onChange={({ target }) => set({ private: target.checked, ...(target.checked && { filter: undefined }) })}
         />
       ) : (
         <p className="text-sm text-muted">Websites find an entry by its address, so an address cannot be private.</p>
+      )}
+      {type.kind === "collection" && kind.settings.includes("filter") && (
+        <CheckRow
+          label="Filter and sort"
+          why={
+            settings.private
+              ? "Not possible for a private field."
+              : "Rushwork prepares this field, so websites get an answer quickly with many entries too."
+          }
+          checked={settings.filter ?? false}
+          disabled={settings.private && !settings.filter}
+          onChange={({ target }) => set({ filter: target.checked })}
+        />
       )}
       {settings.private ? (
         <div className="flex flex-col gap-1">
@@ -802,6 +836,7 @@ function Read({ field, words }) {
     ["Help", field.help],
     ["Several", "many" in shape && (shape.many ? "Yes" : "No")],
     ["Each entry only once", shape.once && "Yes"],
+    ["No two entries the same", settings.unique && "Yes"],
     ["Options", shape.options?.map(({ name }) => name).join(", ")],
     ["Files", shape.kinds?.map((kind) => MEDIA_KINDS[kind][1]).join(", ")],
     [
@@ -819,6 +854,7 @@ function Read({ field, words }) {
     ["Section", settings.section],
     ["Starts as", settings.default !== undefined && startWords(settings.default, shape)],
     ["Shown when", when && words.fields.find(({ key }) => key === when.field)?.name],
+    ["Filter and sort", settings.filter && "Yes"],
     ["Private", settings.private && "Yes, never on websites"],
   ];
   return <Facts rows={rows.filter(([, value]) => value || value === 0)} />;

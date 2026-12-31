@@ -242,9 +242,11 @@ export function aboutField({ shape, required, localized, settings = {} }, { kind
     shape.many && "several",
     shape.once && "each entry only once",
     required && "needed to publish",
+    settings.unique && "no two entries the same",
     localized && "different in each language",
     settings.visible_when && conditionOf({ settings }, fields),
     settings.default !== undefined && `starts as ${startWords(settings.default, shape)}`,
+    settings.filter && "filter and sort",
     settings.private && "private",
   ]
     .filter(Boolean)

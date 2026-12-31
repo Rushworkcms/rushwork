@@ -3,12 +3,12 @@
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use super::dto::{JobKind, JobState, TypeJob};
+use super::dto::{JobKind, JobState, SameEntry, TypeJob};
 use crate::{
     error::Error,
     modules::{
         auth::domain::ids::UserId,
-        content::stored::Stored,
+        content::{stored::Stored, values::Rule},
         projects::{
             access::ProjectDb,
             ids::{EnvironmentId, FieldId, JobId, TypeId},
@@ -29,6 +29,7 @@ pub struct NewJob {
 pub enum Work {
     Fill(FieldId),
     Clean(EnvironmentId),
+    Index(EnvironmentId, FieldId, Rule),
 }
 
 pub async fn add(db: &mut ProjectDb, new: NewJob) -> Result<JobId, Error> {
@@ -36,6 +37,13 @@ pub async fn add(db: &mut ProjectDb, new: NewJob) -> Result<JobId, Error> {
     let (kind, field, environment) = match new.work {
         Work::Fill(field) => (JobKind::Fill, Some(field), None),
         Work::Clean(environment) => (JobKind::Clean, None, Some(environment)),
+        Work::Index(environment, field, rule) => {
+            let kind = match rule {
+                Rule::Filter => JobKind::Filter,
+                Rule::Unique => JobKind::Unique,
+            };
+            (kind, Some(field), Some(environment))
+        }
     };
     sqlx::query(
         "insert into type_jobs (project_id, id, type_id, kind, field_id, environment_id, version, started_by)
@@ -64,13 +72,36 @@ pub async fn wake(db: &mut ProjectDb, of: TypeId) -> Result<(), Error> {
 pub async fn list(db: &mut ProjectDb, of: TypeId) -> Result<Vec<TypeJob>, Error> {
     let jobs = sqlx::query_as(
         "select j.id, j.kind, j.version, j.field_id, e.kind as environment, j.state, j.total, j.done, j.skipped, j.problem,
-                j.created_at, j.ended_at, a.name as stopped_by
+                j.created_at, j.ended_at, a.name as stopped_by, j.found
          from type_jobs j
          left join environments e on e.project_id = j.project_id and e.id = j.environment_id
          left join actors a on a.id = j.stopped_by
          where j.project_id = $1 and j.type_id = $2 order by j.id desc limit 50",
     );
     Ok(jobs.bind(db.project).bind(of).fetch_all(&mut **db).await?)
+}
+
+/// Gives the jobs the names of the entries they found. The caller has asked whether this person may read content.
+pub async fn name_found(db: &mut ProjectDb, jobs: &mut [TypeJob]) -> Result<(), Error> {
+    let ids: Vec<Uuid> = jobs.iter().flat_map(|job| job.found.clone()).collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let named: Vec<SameEntry> = sqlx::query_as(
+        "select l.entry_id as id, l.title from entry_languages l
+         join languages g on g.project_id = l.project_id and g.code = l.language and g.main
+         where l.project_id = $1 and l.entry_id = any ($2)",
+    )
+    .bind(db.project)
+    .bind(ids)
+    .fetch_all(&mut **db)
+    .await?;
+    for job in jobs {
+        let found = job.found.iter();
+        let found = found.filter_map(|id| named.iter().find(|entry| entry.id.0 == *id));
+        job.entries = found.cloned().collect();
+    }
+    Ok(())
 }
 
 /// What a step has to know.
@@ -86,12 +117,26 @@ pub struct Job {
     pub after_entry: Option<Uuid>,
     pub after_language: Option<String>,
     pub started_by: UserId,
+    /// Every entry was read, and only the rule itself is left to do.
+    pub read_all: bool,
+}
+
+/// Whether the next step turns a rule on, so that it needs the project for itself.
+pub async fn next_is_alone(db: &mut ProjectDb, of: TypeId) -> Result<bool, Error> {
+    let alone: Option<bool> = sqlx::query_scalar(
+        "select read_all from type_jobs where project_id = $1 and type_id = $2 and state in ('waiting', 'running') order by id limit 1",
+    )
+    .bind(db.project)
+    .bind(of)
+    .fetch_optional(&mut **db)
+    .await?;
+    Ok(alone.unwrap_or(false))
 }
 
 /// The one that a person asked for, held so that no step changes it meanwhile.
 pub async fn hold(db: &mut ProjectDb, of: TypeId, id: JobId) -> Result<Option<Job>, Error> {
     let job = sqlx::query_as(
-        "select id, kind, field_id, environment_id, version, state, done, after_entry, after_language, started_by
+        "select id, kind, field_id, environment_id, version, state, done, after_entry, after_language, started_by, read_all
          from type_jobs where project_id = $1 and type_id = $2 and id = $3 for no key update",
     );
     Ok(job
@@ -105,7 +150,7 @@ pub async fn hold(db: &mut ProjectDb, of: TypeId, id: JobId) -> Result<Option<Jo
 /// The oldest one that is not over.
 pub async fn next(db: &mut ProjectDb, of: TypeId) -> Result<Option<Job>, Error> {
     let job = sqlx::query_as(
-        "select id, kind, field_id, environment_id, version, state, done, after_entry, after_language, started_by
+        "select id, kind, field_id, environment_id, version, state, done, after_entry, after_language, started_by, read_all
          from type_jobs where project_id = $1 and type_id = $2 and state in ('waiting', 'running')
          order by id limit 1 for no key update",
     );
@@ -118,7 +163,9 @@ pub async fn next(db: &mut ProjectDb, of: TypeId) -> Result<Option<Job>, Error> 
 
 pub async fn begin(db: &mut ProjectDb, id: JobId, total: i64) -> Result<(), Error> {
     sqlx::query(
-        "update type_jobs set state = 'running', total = done + $3, skipped = 0, changed_at = now() where project_id = $1 and id = $2",
+        "update type_jobs set state = 'running', done = case when kind in ('filter', 'unique') then 0 else done end,
+                total = $3 + case when kind in ('filter', 'unique') then 0 else done end, skipped = 0, changed_at = now()
+         where project_id = $1 and id = $2",
     )
     .bind(db.project)
     .bind(id)
@@ -156,6 +203,26 @@ pub async fn progress(
     Ok(())
 }
 
+pub async fn read_all(db: &mut ProjectDb, id: JobId) -> Result<(), Error> {
+    sqlx::query("update type_jobs set read_all = true, changed_at = now() where project_id = $1 and id = $2")
+        .bind(db.project)
+        .bind(id)
+        .execute(&mut **db)
+        .await?;
+    Ok(())
+}
+
+/// Entries that share a value, for the people who can change them.
+pub async fn found(db: &mut ProjectDb, id: JobId, entries: &[Uuid]) -> Result<(), Error> {
+    sqlx::query("update type_jobs set found = $3 where project_id = $1 and id = $2")
+        .bind(db.project)
+        .bind(id)
+        .bind(entries)
+        .execute(&mut **db)
+        .await?;
+    Ok(())
+}
+
 /// A finished one says what it did, because entries can come and go while it runs.
 pub async fn end(
     db: &mut ProjectDb,
@@ -183,7 +250,7 @@ pub async fn end(
 pub async fn again(db: &mut ProjectDb, id: JobId, by: UserId) -> Result<(), Error> {
     sqlx::query(
         "update type_jobs set state = 'waiting', problem = null, stopped_by = null, started_by = $3, ended_at = null,
-                after_entry = null, after_language = null, changed_at = now()
+                after_entry = null, after_language = null, read_all = false, found = '{}', changed_at = now()
          where project_id = $1 and id = $2",
     )
     .bind(db.project)

@@ -9,8 +9,10 @@ use uuid::Uuid;
 
 use super::{
     document::Reference,
-    dto::{EntriesQuery, EntryLanguage, EntryRow, Version},
+    dto::{ContentType, EntriesQuery, EntryLanguage, EntryRow, Field, Version},
+    shape::Shape,
     stored::Stored,
+    values,
 };
 use crate::{
     error::Error,
@@ -20,7 +22,7 @@ use crate::{
         auth::domain::ids::UserId,
         projects::{
             access::ProjectDb,
-            ids::{EntryId, MediaId, ProjectId, TypeId},
+            ids::{EntryId, FieldId, MediaId, ProjectId, TypeId},
         },
         websites::dto::EnvironmentKind,
     },
@@ -341,6 +343,8 @@ pub struct NewVersion<'a> {
     pub slug: Option<&'a str>,
     pub references: &'a [Reference],
     pub media: &'a [Uuid],
+    /// Of its fields that can be found by their value.
+    pub values: &'a [values::Row],
     pub user: UserId,
 }
 
@@ -350,6 +354,8 @@ pub enum Saved {
     AddressTaken,
     /// The paths of entries that another one has chosen already.
     Chosen(Vec<String>),
+    /// Fields whose value another entry has, where no two may have the same.
+    Same(Vec<FieldId>),
 }
 
 /// After anything but `Done`, the caller has to give up the transaction.
@@ -421,6 +427,14 @@ pub async fn save(db: &mut ProjectDb, new: NewVersion<'_>) -> Result<Saved, Erro
         });
         return Ok(Saved::Chosen(found.collect()));
     }
+    let place = values::Place {
+        entry: new.entry,
+        language: new.language,
+    };
+    let same = values::keep_draft(db, place, new.values).await?;
+    if !same.is_empty() {
+        return Ok(Saved::Same(same));
+    }
     sqlx::query(
         "delete from entry_media where project_id = $1 and entry_id = $2 and language = $3",
     )
@@ -488,7 +502,7 @@ async fn claim_slug(
         .await?)
 }
 
-/// Its addresses are free for others from now on. Returns when it will be erased.
+/// Its addresses and values are free for others from now on. Returns when it will be erased.
 pub async fn delete(
     db: &mut ProjectDb,
     id: EntryId,
@@ -499,6 +513,7 @@ pub async fn delete(
         .bind(id)
         .execute(&mut **db)
         .await?;
+    values::forget(db, id).await?;
     let erase_at = sqlx::query_scalar(
         "update entries set deleted_at = now(), deleted_by = $3, erase_at = now() + interval '30 days'
          where project_id = $1 and id = $2 returning erase_at",
@@ -511,13 +526,8 @@ pub async fn delete(
         .await?)
 }
 
-/// An address that somebody else took stays with them. The next save of this entry asks for a new one.
-pub async fn restore(
-    db: &mut ProjectDb,
-    id: EntryId,
-    of: TypeId,
-    slug_slot: Option<&str>,
-) -> Result<(), Error> {
+/// An address or a value that somebody else took stays with them. The next save of this entry asks for a new one.
+pub async fn restore(db: &mut ProjectDb, id: EntryId, of: &ContentType) -> Result<(), Error> {
     sqlx::query(
         "update entries set deleted_at = null, deleted_by = null, erase_at = null where project_id = $1 and id = $2",
     )
@@ -525,23 +535,30 @@ pub async fn restore(
     .bind(id)
     .execute(&mut **db)
     .await?;
-    let Some(slot) = slug_slot else {
-        return Ok(());
-    };
-    let written = sqlx::query_scalar(
-        "select language from entry_languages where project_id = $1 and entry_id = $2",
+    let addresses = |field: &&Field| matches!(field.shape, Shape::Slug {});
+    let slot = of.fields.iter().find(addresses).map(|field| &field.slot);
+    let written = sqlx::query_as(
+        "select l.language, g.main from entry_languages l join languages g on g.project_id = l.project_id and g.code = l.language
+         where l.project_id = $1 and l.entry_id = $2",
     );
-    let written: Vec<String> = written
+    let written: Vec<(String, bool)> = written
         .bind(db.project)
         .bind(id)
         .fetch_all(&mut **db)
         .await?;
-    for language in written {
+    for (language, main) in written {
         let Some((_, document)) = document(db, id, &language, None).await? else {
             continue;
         };
-        let slug = document.by_slot().get(slot).and_then(Value::as_str);
-        if slug.is_some() && claim_slug(db, id, of, &language, slug).await? {
+        let place = values::Place {
+            entry: id,
+            language: &language,
+        };
+        let rows = values::rows(of, document.by_slot(), main, values::Of::Drafts);
+        values::restore_draft(db, place, &rows).await?;
+        let slug = slot.and_then(|slot| document.by_slot().get(slot));
+        let slug = slug.and_then(Value::as_str);
+        if slug.is_some() && claim_slug(db, id, of.id, &language, slug).await? {
             sqlx::query(
                 "update entry_languages set slug = $4 where project_id = $1 and entry_id = $2 and language = $3",
             )

@@ -21,6 +21,8 @@ pub enum Setting {
     Width,
     VisibleWhen,
     Private,
+    Filter,
+    Unique,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -50,7 +52,9 @@ pub struct FieldKinds {
 
 impl Shape {
     pub fn settings(&self) -> Vec<Setting> {
-        use Setting::{Default, Placeholder, Private, Section, Unit, VisibleWhen, Width};
+        use Setting::{
+            Default, Filter, Placeholder, Private, Section, Unique, Unit, VisibleWhen, Width,
+        };
         let mut all = vec![Section, Width];
         if !matches!(self, Self::Slug {}) {
             all.extend([VisibleWhen, Private]);
@@ -72,6 +76,23 @@ impl Shape {
         }
         if matches!(self, Self::Number { .. } | Self::Decimal { .. }) {
             all.push(Unit);
+        }
+        if !matches!(
+            self,
+            Self::LongText { .. }
+                | Self::RichText(_)
+                | Self::Json {}
+                | Self::Component { .. }
+                | Self::Blocks { .. }
+        ) {
+            all.push(Filter);
+        }
+        // An address is always the only one.
+        if matches!(
+            self,
+            Self::Text { .. } | Self::Email {} | Self::Number { .. } | Self::Decimal { .. }
+        ) {
+            all.push(Unique);
         }
         all
     }

@@ -245,7 +245,7 @@ test("a kind changes only to one that keeps the values", async ({ page }) => {
   await expect(page.getByText(/The draft is saved/)).toBeVisible();
   const price = sent[0].fields.find(({ key }) => key === "price");
   expect(price.shape).toMatchObject({ kind: "decimal", places: 2, least: "0" });
-  expect(price.settings).toEqual({ unit: "KES" });
+  expect(price.settings).toEqual({ unit: "KES", filter: true });
   expect(problems).toEqual([]);
 });
 
@@ -320,6 +320,74 @@ test("stopped work can go on", async ({ page }) => {
   await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "84");
   expect(sent).toHaveLength(1);
   expect(problems).toEqual([]);
+});
+
+test("a rule that could not start names the entries, and starts again", async ({ page }) => {
+  const problems = watchForProblems(page);
+  await signInAs(page, "owner");
+  const job = { id: id(272), kind: "unique", version: 2, field_id: id(220), environment: "development" };
+  const sent = await answerApi(page, {
+    [`POST ${SITE}/types/${id(105)}/jobs/${id(272)}/retry`]: [
+      200,
+      { ...job, state: "waiting", total: 0, done: 0, skipped: 0, problem: null, stopped_by: null, entries: [] },
+    ],
+  });
+  await page.goto(`${NOTICE}/versions`);
+  await expect(page.getByText("A rule of version 2 is not active yet.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "No two entries the same, for Title" })).toBeVisible();
+  await expect(page.getByText(/^The rule did not start, because 2 entries share a value/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Table lamp" })).toHaveAttribute("href", `${SITE}/content/${id(1)}`);
+  await expect(page.getByRole("link", { name: "an entry without a title" })).toBeVisible();
+  await expect(page.getByText("Websites can filter and sort by Size in production.")).toBeVisible();
+  await expectNoProblems(page, "a rule that could not start");
+  await expectNothingCutOff(page, "a rule that could not start");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText(/Until then, entries can have the same value/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stop: No two entries the same, for Title" })).toBeVisible();
+  expect(sent).toHaveLength(1);
+  expect(problems).toEqual([]);
+});
+
+test("a field is prepared for filters, and a private one is not", async ({ page }) => {
+  const problems = watchForProblems(page);
+  await signInAs(page, "owner");
+  await answerApi(page);
+  const sent = await answerDraft(page);
+  await page.goto(ARTICLE);
+  await page.getByRole("button", { name: /^Title title/ }).click();
+  await page.getByRole("tab", { name: "Rules" }).click();
+  await page.getByLabel(/^No two entries the same/).check();
+  await expect(fields(page).first()).toContainText("no two entries the same");
+  await page.getByRole("tab", { name: "Appearance" }).click();
+  await expect(page.getByText(/Not possible here, because no two entries may have the same value/)).toBeVisible();
+  await page.getByRole("tab", { name: "API" }).click();
+  const filter = page.getByLabel(/^Filter and sort/);
+  await filter.check();
+  await expectNoProblems(page, "filter and sort");
+  await expectNothingCutOff(page, "filter and sort");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText(/The draft is saved/)).toBeVisible();
+  expect(sent[0].fields[0].settings).toEqual({ unique: true, filter: true });
+  await page.getByLabel(/^Private/).check();
+  await expect(filter).not.toBeChecked();
+  await expect(filter).toBeDisabled();
+  await expect(page.getByText("Not possible for a private field.")).toBeVisible();
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1].fields[0].settings).toEqual({ unique: true, private: true });
+  expect(problems).toEqual([]);
+});
+
+test("the API page shows how websites filter", async ({ page }) => {
+  await signInAs(page, "owner");
+  await page.goto(`${ARTICLE}/api`);
+  await expect(page.getByRole("heading", { name: "Filter and sort" })).toBeVisible();
+  await expect(page.getByText("where.price.from=0&sort=price")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy price" })).toBeVisible();
+  await expectNoProblems(page, "API of a type");
+  await page.goto(`${NOTICE}/api?of=development`);
+  await expect(page.getByText(/^No field is prepared for it/)).toBeVisible();
+  await expectNothingCutOff(page, "API of a type");
 });
 
 test("a problem in the review leads to its field", async ({ page }) => {

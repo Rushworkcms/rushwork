@@ -58,7 +58,7 @@ function problemWords(types, type, document, problem) {
   const name = [...inside.map(({ name }) => name), field?.name ?? parts.at(-1), place >= 0 && `block ${place + 1}`]
     .filter(Boolean)
     .join(", ");
-  return [name, problemText(problem)];
+  return [name, problemText(problem, field?.shape.kind)];
 }
 
 /** `entry` is empty for a new one. `document` holds the values of `language`, and `number` its version. */

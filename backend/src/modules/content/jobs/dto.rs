@@ -1,9 +1,10 @@
 use serde::Serialize;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use crate::modules::{
-    projects::ids::{FieldId, JobId},
+    projects::ids::{EntryId, FieldId, JobId},
     websites::dto::EnvironmentKind,
 };
 
@@ -15,6 +16,10 @@ pub enum JobKind {
     Fill,
     /// Takes values that became private out of the copies that websites read.
     Clean,
+    /// Prepares filtering and sorting by a field for websites.
+    Filter,
+    /// Looks for entries with the same value, and starts the rule that no two may have it.
+    Unique,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema, sqlx::Type)]
@@ -41,9 +46,9 @@ pub struct TypeJob {
     pub kind: JobKind,
     /// The version of the type that it belongs to.
     pub version: i32,
-    /// The field that is filled.
+    /// The field that is filled, or that it prepares.
     pub field_id: Option<FieldId>,
-    /// Whose copies are cleaned.
+    /// Whose copies are cleaned, or where the field can be found by its values then.
     pub environment: Option<EnvironmentKind>,
     pub state: JobState,
     /// How many entries it is about. 0 until it starts.
@@ -62,6 +67,18 @@ pub struct TypeJob {
     pub ended_at: Option<OffsetDateTime>,
     /// The person or app that stopped it.
     pub stopped_by: Option<String>,
+    #[serde(skip)]
+    pub found: Vec<Uuid>,
+    /// Up to 20 entries that share a value with another one, so that the rule could not start. Empty for whoever may not
+    /// read content.
+    #[sqlx(skip)]
+    pub entries: Vec<SameEntry>,
+}
+
+#[derive(Clone, Serialize, ToSchema, sqlx::FromRow)]
+pub struct SameEntry {
+    pub id: EntryId,
+    pub title: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]

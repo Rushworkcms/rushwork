@@ -14,6 +14,7 @@ use super::{
     shape::Schema,
     stored::{self, Stored},
     types,
+    values::{self, View},
 };
 use crate::{
     error::Error,
@@ -436,17 +437,20 @@ pub async fn publish(
     .bind(new.language)
     .fetch_optional(&mut **db)
     .await?;
-    write(db, of, &new, &ready, before.flatten().as_deref()).await?;
+    let views = values::views(db, new.environment, new.kind).await?;
+    let before = before.flatten();
+    write(db, of, &new, &ready, (before.as_deref(), &views)).await?;
     Ok(ready.left_out)
 }
 
-/// The caller has checked everything, and holds the address. `before` is the one it had until now.
+/// The caller has checked everything, and holds the address. `before` is the one it had until now, and `views` are
+/// the environments that find it by its values.
 pub(super) async fn write(
     db: &mut ProjectDb,
     of: &ContentType,
     new: &Publication<'_>,
     ready: &Ready,
-    before: Option<&str>,
+    (before, views): (Option<&str>, &[View]),
 ) -> Result<(), Error> {
     let Ready {
         number,
@@ -494,6 +498,16 @@ pub(super) async fn write(
     .bind(files)
     .execute(&mut **db)
     .await?;
+    let place = values::Place {
+        entry: new.entry,
+        language: new.language,
+    };
+    let copy = (new.environment, of.id);
+    let taken = values::keep_copy(db, views, copy, place, (document, ready.main)).await?;
+    if !taken.is_empty() {
+        let problems = values::problems(of, &taken, "taken_live");
+        return Err(Error::InvalidContent(problems));
+    }
     let shared = if !ready.main && of.shares_address() {
         main_address(db, new.environment, new.entry).await?
     } else {

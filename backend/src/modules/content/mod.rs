@@ -25,4 +25,5 @@ pub mod settings;
 pub mod shape;
 pub mod stored;
 pub mod types;
+pub mod values;
 pub mod workflow;

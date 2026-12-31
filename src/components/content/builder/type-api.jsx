@@ -11,7 +11,7 @@ import { CopyButton } from "@/components/ui/copy-button";
 import { CopyRow } from "@/components/ui/copy-row";
 import { Select } from "@/components/ui/select";
 import { TextLink } from "@/components/ui/text-link";
-import { exampleContent, exampleEntry } from "@/lib/api-answer";
+import { exampleContent, exampleEntry, exampleQuery } from "@/lib/api-answer";
 import { byKey } from "@/lib/shapes";
 import { listed } from "@/lib/type-changes";
 import { typePath } from "@/lib/types";
@@ -34,6 +34,7 @@ export function TypeApi({ project, base, type, shown, types, language, schema, f
   const active = shown.fields.filter(({ retired, retired_at }) => !retired && !retired_at);
   const hidden = active.filter(({ settings }) => settings?.private).map(({ name }) => name);
   const text = active.find(({ shape, settings }) => shape.kind === "rich_text" && !settings?.private);
+  const indexed = active.filter(({ settings }) => settings?.filter && !settings.private);
   const mayChange = project.permissions.includes("types.manage") && project.state === "active" && !type.archived_at;
 
   return (
@@ -87,6 +88,26 @@ export function TypeApi({ project, base, type, shown, types, language, schema, f
           )}
         </div>
       </SettingsGroup>
+      {type.kind === "collection" && (
+        <SettingsGroup
+          title="Filter and sort"
+          description={
+            indexed.length
+              ? "These fields are prepared for it. Most others work too, and take longer with many entries."
+              : "No field is prepared for it. Most work without that, and take longer with many entries."
+          }
+        >
+          {indexed.map((field) => (
+            <CopyRow key={field.id ?? field.key} name={field.name} value={exampleQuery(field)} />
+          ))}
+          {!indexed.length && (
+            <p className="text-muted">
+              Turn on Filter and sort under API in the settings of a field that websites look for.{" "}
+              <TextLink href="/docs/build/fetch-content#filter-and-sort">How filters work</TextLink>
+            </p>
+          )}
+        </SettingsGroup>
+      )}
       <SettingsGroup title="JSON Schema" description="Draft 2020-12, for checking content in your own programs.">
         <div className="flex flex-col gap-3">
           <p className="text-muted">Describes what a website gets. Private fields are not in it.</p>

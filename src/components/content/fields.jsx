@@ -209,7 +209,7 @@ export function FieldInput({ field, path, value, nested, siblings = {} }) {
   const id = path.join("/");
   const found = problems.find(({ path }) => path === id);
   const old = value === undefined && kept.find(({ path }) => path === id);
-  const problem = found ? problemText(found) : old ? keptText(old) : undefined;
+  const problem = found ? problemText(found, field.shape.kind) : old ? keptText(old) : undefined;
   const onChange = (next) => change(path, next);
   const side = (required || settings.private) && (
     <span className="flex flex-wrap justify-end gap-x-3 text-sm text-muted">

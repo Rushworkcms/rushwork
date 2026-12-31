@@ -26,6 +26,7 @@ use super::{
     shape::{self, Schema, Shape},
     stored::Stored,
     types::{self, Details, FieldValues, NewType},
+    values,
 };
 use crate::{
     App,
@@ -43,7 +44,7 @@ use crate::{
             settings,
         },
         webhooks::{self, dto::Event, store::Data},
-        websites::handlers::open_environment,
+        websites::{dto::EnvironmentKind, handlers::open_environment},
     },
     workers::outbox::{self, Task},
 };
@@ -415,7 +416,7 @@ pub async fn add_field(
     };
     let field = types::add_field(&mut db, of, &key, values).await?;
     fit_together(&mut db).await?;
-    types::keep_version(&mut db, id, access.user()).await?;
+    new_version(&access, &mut db, of).await?;
     access
         .record(&mut db, Action::FieldAdded, ("field", field.0))
         .await?;
@@ -427,11 +428,33 @@ async fn fit_together(db: &mut ProjectDb) -> Result<(), Error> {
     let schema = types::schema(db).await?;
     let nests = schema.nests_well();
     nests.map_err(|problem| Error::InvalidFields(vec![("shape", problem)]))?;
+    let mut apart = schema.0.values().flat_map(field_settings::apart);
+    if let Some((_, setting, problem)) = apart.next() {
+        return Err(Error::InvalidFields(vec![(setting, problem)]));
+    }
     let mut wrong = schema.0.values().flat_map(field_settings::conditions);
     match wrong.next() {
         Some((_, problem)) => Err(Error::InvalidFields(vec![("visible_when", problem)])),
         None => Ok(()),
     }
+}
+
+/// Keeps the changed type as its next version, and starts the work that its fields need.
+async fn new_version(
+    access: &ProjectAccess,
+    db: &mut ProjectDb,
+    before: &ContentType,
+) -> Result<(), Error> {
+    let Some(number) = types::keep_version(db, before.id, access.user()).await? else {
+        return Ok(());
+    };
+    let kind = EnvironmentKind::Development;
+    let development = open_environment(db, kind).await?;
+    let schema = types::schema(db).await?;
+    let new = schema.by_id(before.id).ok_or(Error::Internal)?;
+    let place = (development, kind);
+    values::settle(db, place, Some(before), (new, number), access.user()).await?;
+    Ok(())
 }
 
 /// The type of a field, and where in it the field is.
@@ -500,7 +523,7 @@ pub async fn change_field(
     let changed = types::schema(&mut db).await?;
     let changed = changed.by_id(of.id).ok_or(Error::Internal)?;
     drafts::hold_choices(&mut db, changed).await?;
-    types::keep_version(&mut db, of.id, access.user()).await?;
+    new_version(&access, &mut db, of).await?;
     access
         .record(&mut db, Action::FieldChanged, ("field", id.0))
         .await?;
@@ -519,18 +542,25 @@ async fn set_retired(
     let (of, _) = holder(&schema, id)?;
     builder::may_change_fields(&mut db, of).await?;
     if types::retire_field(&mut db, id, retired).await? {
-        let schema = types::schema(&mut db).await?;
-        if schema
+        let now = types::schema(&mut db).await?;
+        if !now
             .0
             .values()
-            .any(|of| !field_settings::conditions(of).is_empty())
+            .all(|of| field_settings::apart(of).is_empty())
         {
+            return Err(Error::Conflict(
+                "too_many",
+                "Websites can filter by at most 15 fields of a type.",
+            ));
+        }
+        let mut types = now.0.values();
+        if types.any(|of| !field_settings::conditions(of).is_empty()) {
             return Err(Error::Conflict(
                 "in_use",
                 "A field is shown only when another one has a value, and that one would be missing.",
             ));
         }
-        types::keep_version(&mut db, of.id, access.user()).await?;
+        new_version(&access, &mut db, of).await?;
         let action = if retired {
             Action::FieldRetired
         } else {
@@ -884,6 +914,7 @@ pub(super) async fn save(
         slug: slug.map(|(_, slug)| slug.as_str()),
         references: &checked.references,
         media: &checked.files(),
+        values: &values::rows(of, document.by_slot(), draft.main, values::Of::Drafts),
         user,
     };
     let problems = match entries::save(db, new).await? {
@@ -905,6 +936,7 @@ pub(super) async fn save(
             .into_iter()
             .map(|path| Problem::new(path, "chosen_already"))
             .collect(),
+        Saved::Same(fields) => values::problems(of, &fields, "taken"),
     };
     Err(Error::InvalidContent(problems))
 }
@@ -1231,15 +1263,8 @@ pub async fn restore(access: ProjectAccess, Id(id): Id<EntryId>) -> Result<Json<
     let head = entries::hold(&mut db, id).await?.ok_or(Error::NotFound)?;
     if head.deleted {
         let schema = types::schema(&mut db).await?;
-        let of = schema.0.values().find(|of| of.id == head.type_id);
-        let slug = of.and_then(|of| {
-            let slug = of
-                .fields
-                .iter()
-                .find(|field| matches!(field.shape, Shape::Slug {}));
-            slug.map(|field| field.slot.as_str())
-        });
-        entries::restore(&mut db, id, head.type_id, slug).await?;
+        let of = schema.by_id(head.type_id).ok_or(Error::Internal)?;
+        entries::restore(&mut db, id, of).await?;
         access
             .record(&mut db, Action::EntryRestored, ("entry", id.0))
             .await?;

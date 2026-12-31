@@ -22,6 +22,7 @@ use crate::{
             releases::store::hold_environment,
             shape::Schema,
             types,
+            values::{IndexState, Refill, Rule},
         },
         projects::{
             self,
@@ -44,6 +45,7 @@ enum Went {
     Over,
     /// Something that the job relies on is no longer so.
     Stopped(&'static str),
+    Failed(&'static str),
 }
 
 pub async fn run(
@@ -78,14 +80,21 @@ pub async fn run(
 /// Returns false when no job of the type is left.
 async fn step(database: &PgPool, project: ProjectId, of: TypeId) -> Result<bool, Error> {
     let mut db = ProjectDb::open(database, project).await?;
-    let held = projects::store::hold(&mut db).await?;
+    // The strong lock has to be the first one, so the job is looked at before it is held.
+    let alone = store::next_is_alone(&mut db, of).await?;
+    let held = if alone {
+        projects::store::hold_alone(&mut db).await?
+    } else {
+        projects::store::hold(&mut db).await?
+    };
     let Some(job) = store::next(&mut db, of).await? else {
         return Ok(false);
     };
     let went = match (job.kind, held) {
         (_, None) => Went::Stopped("project_deleted"),
-        (JobKind::Fill, held) => match still_open(held) {
-            Ok(()) => fill(&mut db, &job, of).await?,
+        (JobKind::Fill | JobKind::Filter | JobKind::Unique, held) => match still_open(held) {
+            Ok(()) if job.kind == JobKind::Fill => fill(&mut db, &job, of).await?,
+            Ok(()) => index(&mut db, &job, of, alone).await?,
             Err(error) => Went::Stopped(error.parts().1),
         },
         // Nobody can lose the right to this one, and an archived project has websites too.
@@ -96,6 +105,9 @@ async fn step(database: &PgPool, project: ProjectId, of: TypeId) -> Result<bool,
         Went::Over => store::end(&mut db, job.id, JobState::Finished, None, None).await?,
         Went::Stopped(why) => {
             store::end(&mut db, job.id, JobState::Stopped, Some(why), None).await?;
+        }
+        Went::Failed(why) => {
+            store::end(&mut db, job.id, JobState::Failed, Some(why), None).await?;
         }
     }
     db.commit().await?;
@@ -212,6 +224,79 @@ impl Filling<'_> {
             Err(error) => Err(error),
         }
     }
+}
+
+/// Prepares a field so that it can be found by its values, and then turns its rule on.
+async fn index(db: &mut ProjectDb, job: &Job, of: TypeId, alone: bool) -> Result<Went, Error> {
+    if !still_may_publish_types(db, job.started_by).await? {
+        return Ok(Went::Stopped("permission_denied"));
+    }
+    let environment = job.environment_id.ok_or(Error::Internal)?;
+    let field = job.field_id.ok_or(Error::Internal)?;
+    let Some(kind) = store::environment_kind(db, environment).await? else {
+        return Ok(Went::Over);
+    };
+    let schema = types::schema_in(db, environment, kind).await?;
+    let of = schema.by_id(of).filter(|of| of.version == job.version);
+    let Some(of) = of else {
+        return Ok(Went::Stopped("newer_version"));
+    };
+    let refill = Refill {
+        of,
+        field,
+        environment,
+        kind,
+    };
+    let rule = if job.kind == JobKind::Unique {
+        Rule::Unique
+    } else {
+        Rule::Filter
+    };
+    if job.state == JobState::Waiting {
+        refill.mark(db, rule, IndexState::Pending).await?;
+        let total = refill.count(db).await?;
+        store::begin(db, job.id, total).await?;
+    }
+    if job.read_all {
+        // Another worker can have come this far since this step looked, and then it does not hold the project alone.
+        return if alone {
+            start_rule(db, job, &refill).await
+        } else {
+            Ok(Went::On)
+        };
+    }
+    let count = i64::try_from(CHUNK).unwrap_or(i64::MAX);
+    let entries = refill.entries(db, job.after_entry, count).await?;
+    refill.write(db, &entries).await?;
+    if let Some(last) = entries.last() {
+        let step = Step {
+            done: i32::try_from(entries.len()).unwrap_or(i32::MAX),
+            skipped: 0,
+        };
+        store::progress(db, job.id, &step, (*last, "")).await?;
+    }
+    if entries.len() == CHUNK {
+        return Ok(Went::On);
+    }
+    if rule == Rule::Unique {
+        store::read_all(db, job.id).await?;
+        return Ok(Went::On);
+    }
+    refill.mark(db, rule, IndexState::Ready).await?;
+    Ok(Went::Over)
+}
+
+/// Nobody saves or publishes meanwhile, so an entry cannot slip in between looking and turning the rule on (ASVS 15.4.2).
+async fn start_rule(db: &mut ProjectDb, job: &Job, refill: &Refill<'_>) -> Result<Went, Error> {
+    let doubles = refill.doubles(db).await?;
+    if doubles.is_empty() {
+        refill.take(db).await?;
+        refill.mark(db, Rule::Unique, IndexState::Ready).await?;
+        return Ok(Went::Over);
+    }
+    store::found(db, job.id, &doubles).await?;
+    refill.mark(db, Rule::Unique, IndexState::Failed).await?;
+    Ok(Went::Failed("same_values"))
 }
 
 /// Every answer leaves private values out already. This takes them out of the copies themselves.

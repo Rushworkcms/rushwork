@@ -45,11 +45,14 @@ pub async fn list_jobs(access: ProjectAccess, Id(id): Id<TypeId>) -> Result<Json
     let mut db = access.db().await?;
     let schema = types::schema(&mut db).await?;
     schema.by_id(id).ok_or(Error::NotFound)?;
-    let jobs = store::list(&mut db, id).await?;
+    let mut jobs = store::list(&mut db, id).await?;
+    if access.has(Permission::ContentRead) {
+        store::name_found(&mut db, &mut jobs).await?;
+    }
     Ok(Json(TypeJobs { jobs }))
 }
 
-/// Stop filling a field. Entries that are done stay as they are.
+/// Stop filling or preparing a field. Entries that are done stay as they are.
 ///
 /// Needs `types.manage`.
 #[utoipa::path(post, path = "/api/v1/projects/{project}/types/{type_id}/jobs/{job_id}/stop", tag = "Content types", params(("project" = String, Path), ("type_id" = TypeId, Path), ("job_id" = JobId, Path)), responses(
@@ -81,7 +84,7 @@ pub async fn stop_job(access: ProjectAccess, place: Numbered) -> Result<Json<Typ
     Ok(Json(job))
 }
 
-/// Go on with work that stopped or failed. What was done is not done again.
+/// Go on with work that stopped or failed. A filled entry is not filled again. What finds values starts over.
 ///
 /// Needs `types.manage` and `types.publish`.
 #[utoipa::path(post, path = "/api/v1/projects/{project}/types/{type_id}/jobs/{job_id}/retry", tag = "Content types", params(("project" = String, Path), ("type_id" = TypeId, Path), ("job_id" = JobId, Path)), responses(
@@ -112,7 +115,17 @@ pub async fn retry_job(
         }
         JobState::Failed | JobState::Stopped => {}
     }
-    if job.kind == JobKind::Fill && job.version != newest {
+    let newest = match job.environment_id {
+        None => Some(newest),
+        // That environment can have an earlier version of the type.
+        Some(environment) => {
+            let kind = store::environment_kind(&mut db, environment).await?;
+            let kind = kind.ok_or(Error::NotFound)?;
+            let there = types::schema_in(&mut db, environment, kind).await?;
+            there.by_id(of).map(|of| of.version)
+        }
+    };
+    if job.kind != JobKind::Clean && Some(job.version) != newest {
         return Err(Error::Conflict(
             "newer_version",
             "The content type has a newer version since.",

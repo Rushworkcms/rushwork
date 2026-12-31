@@ -272,6 +272,10 @@ pub fn prepare(schema: &Schema, of: &ContentType, draft: &[DraftField]) -> Prepa
         .filter(|field| matches!(field.shape, Shape::Slug {}));
     let others = addresses.skip(usize::from(!component));
     problems.extend(others.map(|field| TypeProblem::new(field, "shape", "one_slug")));
+    for (field, setting, problem) in settings::apart(&new) {
+        let given = draft.iter().find(|given| given.id == field.id);
+        problems.extend(given.map(|given| TypeProblem::new(given, setting, problem)));
+    }
     for (field, problem) in settings::conditions(&new) {
         let given = draft.iter().find(|given| given.id == field.id);
         problems.extend(given.map(|given| TypeProblem::new(given, "visible_when", problem)));

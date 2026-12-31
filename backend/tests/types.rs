@@ -1608,3 +1608,448 @@ async fn a_reference_can_be_chosen_only_once() {
         [("related/shape".to_owned(), "chosen_twice".to_owned())]
     );
 }
+
+impl Site {
+    /// Turns settings on for a field, and lets the worker finish what that needs.
+    async fn set(&mut self, key: &str, settings: Value) -> Value {
+        let article = self.article.clone();
+        let answer = self
+            .change(&article, |draft| of(draft, key)["settings"] = settings)
+            .await;
+        self.test.send_mail().await;
+        answer
+    }
+
+    /// Articles with a number that no two may share.
+    async fn with_numbers() -> Self {
+        let mut site = Self::new().await;
+        let article = site.article.clone();
+        site.field(&article, "number", json!({ "kind": "text" }), false)
+            .await;
+        site.set("number", json!({ "unique": true })).await;
+        let job = site.job().await;
+        assert_eq!(
+            (&job["kind"], &job["state"], &job["environment"]),
+            (&json!("unique"), &json!("finished"), &json!("development"))
+        );
+        site
+    }
+
+    async fn try_entry(&mut self, address: &str, number: &str) -> Answer {
+        let document = json!({ "headline": address, "address": address, "number": number });
+        let body = json!({ "type": "article", "document": document });
+        self.post("/entries", body).await
+    }
+
+    async fn numbered(&mut self, address: &str, number: &str) -> String {
+        let answer = self.try_entry(address, number).await;
+        assert_eq!(answer.status, 201, "{answer:?}");
+        text(&answer.body["id"])
+    }
+
+    async fn renumber(&mut self, entry: &str, version: i32, number: &str) -> Answer {
+        let mut document = self.document(entry).await["document"].clone();
+        document["number"] = json!(number);
+        self.write_document(entry, version, document).await
+    }
+}
+
+fn refused(answer: &Answer, path: &str, problem: &str) {
+    expect(answer, 422, "invalid_content");
+    let expected = json!([{ "path": path, "problem": problem }]);
+    assert_eq!(answer.body["error"]["problems"], expected, "{answer:?}");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn taken_names_no_other_entry() {
+    let mut site = Site::with_numbers().await;
+    let first = site.numbered("one", "AB-1").await;
+    // Only the field is named, and that is all of the problem.
+    let answer = site.try_entry("two", "AB-1").await;
+    refused(&answer, "number", "taken");
+    assert!(!answer.text.contains(&first));
+    let count = "select count(*) from entries";
+    assert_eq!(site.test.really(count).await, 1, "nothing was saved");
+    // It is exact.
+    let second = site.numbered("two", "ab-1").await;
+    // Its own value takes nothing away.
+    assert_eq!(site.renumber(&first, 1, "AB-1").await.status, 200);
+    refused(&site.renumber(&second, 1, "AB-1").await, "number", "taken");
+    // A text that is longer than the part in the index still counts to its last letter.
+    let long = "x".repeat(400);
+    site.numbered("three", &format!("{long}a")).await;
+    site.numbered("four", &format!("{long}b")).await;
+    refused(
+        &site.try_entry("five", &format!("{long}b")).await,
+        "number",
+        "taken",
+    );
+    // Nothing is not a value.
+    for address in ["six", "seven"] {
+        site.entry(json!({ "headline": address, "address": address }))
+            .await;
+    }
+
+    // Who deletes an entry gives the value away, and does not get it back.
+    let gone = format!("/entries/{first}");
+    assert_eq!(site.write("DELETE", &gone, json!({})).await.status, 200);
+    assert_eq!(site.renumber(&second, 1, "AB-1").await.status, 200);
+    let restored = site.post(&format!("{gone}/restore"), json!({})).await;
+    assert_eq!(restored.status, 200, "{restored:?}");
+    let version = site.document(&first).await["number"].as_i64().unwrap();
+    let version = i32::try_from(version).unwrap();
+    let kept = json!({ "headline": "First", "address": "one", "number": "AB-1" });
+    refused(
+        &site.write_document(&first, version, kept).await,
+        "number",
+        "taken",
+    );
+    assert_eq!(site.renumber(&first, version, "AB-2").await.status, 200);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn two_saves_cannot_take_one_value() {
+    let mut site = Site::with_numbers().await;
+    let mut entries = Vec::new();
+    for number in 0..6 {
+        let value = format!("own-{number}");
+        entries.push(site.numbered(&value, &value).await);
+    }
+    let saves = entries.iter().map(|entry| {
+        let (mut owner, base) = (site.owner.clone(), site.base.clone());
+        let entry = entry.clone();
+        tokio::spawn(async move {
+            let path = format!("{base}/entries/{entry}/document");
+            let document = json!({ "headline": "Same", "address": entry, "number": "same" });
+            let body = json!({ "language": "en", "number": 1, "document": document });
+            owner.post(&path, body).await
+        })
+    });
+    let saves: Vec<_> = saves.collect();
+    let mut taken = 0;
+    for save in saves {
+        let answer = save.await.unwrap();
+        if answer.status == 200 {
+            taken += 1;
+        } else {
+            refused(&answer, "number", "taken");
+        }
+    }
+    assert_eq!(taken, 1);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn equal_values_are_shown_before_a_rule_starts() {
+    let mut site = Site::new().await;
+    let article = site.article.clone();
+    site.field(&article, "number", json!({ "kind": "text" }), false)
+        .await;
+    let lamp = site.numbered("table-lamp", "7").await;
+    let other = site.numbered("floor-lamp", "7").await;
+    site.numbered("desk-lamp", "8").await;
+    let published = site
+        .change(&article, |draft| {
+            of(draft, "number")["settings"] = json!({ "unique": true });
+        })
+        .await;
+    assert_eq!(published["jobs"][0]["kind"], "unique", "{published}");
+    // Nobody is refused before the rule is on.
+    let third = site.numbered("ceiling-lamp", "8").await;
+    site.test.send_mail().await;
+    let job = site.job().await;
+    assert_eq!(
+        (&job["state"], &job["problem"]),
+        (&json!("failed"), &json!("same_values")),
+        "{job}"
+    );
+    let named = job["entries"].as_array().unwrap();
+    assert_eq!(named.len(), 4, "{job}");
+    let titles: Vec<_> = named.iter().map(|entry| text(&entry["title"])).collect();
+    assert!(titles.contains(&"table-lamp".to_owned()), "{titles:?}");
+    site.numbered("wall-lamp", "8").await;
+
+    // Who may not read content learns that there are some, and not which.
+    let mut builder = site.person("builder@example.com", &["types.manage"]).await;
+    let jobs = builder
+        .get(&format!("{}/types/{article}/jobs", site.base))
+        .await;
+    assert_eq!(jobs.body["jobs"][0]["state"], "failed", "{jobs:?}");
+    assert_eq!(jobs.body["jobs"][0]["entries"], json!([]));
+    assert!(!jobs.text.contains("lamp"), "{jobs:?}");
+
+    let wall = "select count(*) from entry_values where taken";
+    assert_eq!(site.test.really(wall).await, 0);
+    assert_eq!(site.renumber(&other, 1, "9").await.status, 200);
+    assert_eq!(site.renumber(&third, 1, "10").await.status, 200);
+    // One pair is left.
+    assert_eq!(site.ask_job(&job, "retry").await.status, 200);
+    site.test.send_mail().await;
+    let job = site.job().await;
+    assert_eq!(job["entries"].as_array().unwrap().len(), 2, "{job}");
+    let last = text(&job["entries"][0]["id"]);
+    assert_eq!(site.renumber(&last, 1, "11").await.status, 200);
+    assert_eq!(site.ask_job(&job, "retry").await.status, 200);
+    site.test.send_mail().await;
+    let job = site.job().await;
+    assert_eq!(
+        (&job["state"], &job["entries"]),
+        (&json!("finished"), &json!([])),
+        "{job}"
+    );
+    refused(&site.renumber(&lamp, 1, "9").await, "number", "taken");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_rule_can_be_turned_off_and_follows_the_field() {
+    let mut site = Site::with_numbers().await;
+    let first = site.numbered("one", "5").await;
+    let article = site.article.clone();
+    // A new name needs no work, and the rule stays.
+    let renamed = site
+        .change(&article, |draft| of(draft, "number")["key"] = json!("code"))
+        .await;
+    assert_eq!(renamed["jobs"], json!([]), "{renamed}");
+    let same = |address: &str| json!({ "type": "article", "document": { "headline": address, "address": address, "code": "5" } });
+    refused(&site.post("/entries", same("two")).await, "code", "taken");
+    // "05" and "5" are two texts and one number, which nobody knew before.
+    let body = json!({ "type": "article", "document": { "headline": "Two", "address": "two", "code": "05" } });
+    assert_eq!(site.post("/entries", body).await.status, 201);
+    let changed = site
+        .change(&article, |draft| {
+            of(draft, "code")["shape"] = json!({ "kind": "number" });
+        })
+        .await;
+    assert_eq!(changed["jobs"][0]["kind"], "unique", "{changed}");
+    site.test.send_mail().await;
+    let job = site.job().await;
+    assert_eq!(job["problem"], "same_values", "{job}");
+
+    let off = site.set("code", json!({})).await;
+    assert_eq!(off["jobs"], json!([]), "{off}");
+    assert_eq!(
+        site.test.really("select count(*) from entry_values").await,
+        0
+    );
+    assert_eq!(
+        site.test.really("select count(*) from field_indexes").await,
+        0
+    );
+    let five = json!({ "type": "article", "document": { "headline": "3", "address": "three", "code": 5 } });
+    assert_eq!(site.post("/entries", five).await.status, 201);
+    assert_eq!(site.document(&first).await["document"]["code"], 5);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn an_email_is_the_same_in_any_case_and_a_language_is_alone() {
+    let mut site = Site::new().await;
+    let article = site.article.clone();
+    site.field(&article, "contact", json!({ "kind": "email" }), false)
+        .await;
+    site.field(&article, "code", json!({ "kind": "text" }), true)
+        .await;
+    site.change(&article, |draft| {
+        for key in ["contact", "code"] {
+            of(draft, key)["settings"] = json!({ "unique": true });
+        }
+    })
+    .await;
+    site.test.send_mail().await;
+    let first = site
+        .entry(json!({ "headline": "One", "address": "one", "contact": "Shop@Example.com", "code": "a" }))
+        .await;
+    let body = json!({ "type": "article", "document": { "headline": "Two", "address": "two", "contact": "shop@example.com", "code": "b" } });
+    refused(&site.post("/entries", body).await, "contact", "taken");
+    assert_eq!(
+        site.post("/languages", json!({ "code": "de" }))
+            .await
+            .status,
+        201
+    );
+    // "a" is taken in English and free in German.
+    let second = site
+        .entry(json!({ "headline": "Two", "address": "two", "code": "b" }))
+        .await;
+    let german = |code: &str| json!({ "language": "de", "number": 0, "document": { "headline": "Zwei", "address": "zwei", "code": code } });
+    let path = format!("/entries/{second}/document");
+    assert_eq!(site.post(&path, german("a")).await.status, 200);
+    let mut other = german("a");
+    other["document"]["address"] = json!("eins");
+    let path = format!("/entries/{first}/document");
+    refused(&site.post(&path, other).await, "code", "taken");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_value_is_free_on_a_website_before_somebody_else_publishes_it() {
+    let mut site = Site::with_numbers().await;
+    let first = site.numbered("one", "A").await;
+    let second = site.numbered("two", "B").await;
+    site.release().await;
+    site.test.send_mail().await;
+    for environment in ["development", "production"] {
+        for entry in [&first, &second] {
+            let answer = site.publish_to(environment, entry, 1).await;
+            assert_eq!(answer.status, 200, "{answer:?}");
+        }
+    }
+    // The drafts swap in three steps, and the copies are still as they were.
+    assert_eq!(site.renumber(&first, 1, "C").await.status, 200);
+    assert_eq!(site.renumber(&second, 1, "A").await.status, 200);
+    assert_eq!(site.renumber(&first, 2, "B").await.status, 200);
+    let early = site.publish(&second, 2).await;
+    refused(&early, "number", "taken_live");
+    assert!(!early.text.contains(&first), "{early:?}");
+    let copies = "select count(*) from published_values where taken";
+    assert_eq!(site.test.really(copies).await, 4);
+
+    // One after the other works in development. A release moves both at the same moment.
+    assert_eq!(
+        site.post(
+            &format!("/entries/{first}/unpublish"),
+            json!({ "environment": "development", "language": "en" })
+        )
+        .await
+        .status,
+        200
+    );
+    assert_eq!(site.publish(&second, 2).await.status, 200);
+    assert_eq!(site.publish(&first, 3).await.status, 200);
+    let (base, mut owner) = (site.base.clone(), site.owner.clone());
+    let to = owner.environment(&base, "production").await;
+    let path = format!("{base}/environments/{to}/promotions");
+    let alone = json!({ "from": "development", "entries": [second] });
+    let summary = owner.post(&format!("{path}/check"), alone).await;
+    let found = &summary.body["problems"][0];
+    assert_eq!(
+        (&found["problem"], &found["path"]),
+        (&json!("taken_live"), &json!("number")),
+        "{summary:?}"
+    );
+    let mut both = json!({ "from": "development", "entries": [first, second] });
+    let summary = owner.post(&format!("{path}/check"), both.clone()).await;
+    assert_eq!(summary.body["problems"], json!([]), "{summary:?}");
+    both["id"] = json!(uuid::Uuid::now_v7());
+    both["seen"] = summary.body["seen"].clone();
+    let started = owner.post(&path, both).await;
+    assert_eq!(started.status, 202, "{started:?}");
+    site.test.send_mail().await;
+    let release = format!("/releases/{}", text(&started.body["id"]));
+    assert_eq!(site.get(&release).await.body["state"], "finished");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn preparing_stops_with_the_right_and_with_a_newer_version() {
+    let mut site = Site::new().await;
+    let article = site.article.clone();
+    site.field(&article, "number", json!({ "kind": "text" }), false)
+        .await;
+    for number in 0..3 {
+        site.numbered(&format!("entry-{number}"), "same").await;
+    }
+    let published = site
+        .change(&article, |draft| {
+            of(draft, "number")["settings"] = json!({ "filter": true });
+        })
+        .await;
+    let job = published["jobs"][0].clone();
+    assert_eq!(job["kind"], "filter");
+    assert_eq!(site.ask_job(&job, "stop").await.status, 200);
+    let rights = ["types.manage", "types.publish"];
+    let mut person = site.person("builder@example.com", &rights).await;
+    let retry = format!(
+        "{}/types/{article}/jobs/{}/retry",
+        site.base,
+        text(&job["id"])
+    );
+    assert_eq!(person.post(&retry, json!({})).await.status, 200);
+    site.test
+        .as_owner("delete from role_permissions where permission = 'types.publish' returning 1")
+        .await;
+    site.test.send_mail().await;
+    let stopped = site.job().await;
+    assert_eq!(
+        (&stopped["state"], &stopped["problem"]),
+        (&json!("stopped"), &json!("permission_denied")),
+        "{stopped}"
+    );
+    let ready = "select count(*) from field_indexes where state = 'ready'";
+    assert_eq!(site.test.really(ready).await, 0);
+
+    // The next version starts it again, and the older work has nothing left to do.
+    site.change(&article, |draft| of(draft, "price")["name"] = json!("Cost"))
+        .await;
+    expect(&site.ask_job(&job, "retry").await, 409, "newer_version");
+    site.test.send_mail().await;
+    let done = site.job().await;
+    assert_eq!(
+        (&done["state"], &done["done"], &done["total"]),
+        (&json!("finished"), &json!(3), &json!(3)),
+        "{done}"
+    );
+    assert_eq!(site.test.really(ready).await, 1);
+    let rows = "select count(*) from entry_values";
+    assert_eq!(site.test.really(rows).await, 3);
+    // A step that runs a second time changes nothing.
+    site.test
+        .as_owner("update type_jobs set state = 'waiting', ended_at = null, after_entry = null where kind = 'filter' and state = 'finished' returning 1")
+        .await;
+    site.test
+        .as_owner("update outbox_jobs set done_at = null, run_at = now() where kind = 'run_type_job' returning 1")
+        .await;
+    site.test.send_mail().await;
+    assert_eq!(site.test.really(rows).await, 3);
+    assert_eq!(site.test.really(ready).await, 1);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn rules_that_make_no_sense_are_refused() {
+    let mut site = Site::new().await;
+    let (article, quote) = (site.article.clone(), site.quote.clone());
+    let mut draft = site.opened(&article).await;
+    of(&mut draft, "price")["settings"] = json!({ "private": true, "filter": true });
+    of(&mut draft, "headline")["settings"] = json!({ "unique": true, "default": "Hello" });
+    of(&mut draft, "sections")["settings"] = json!({ "filter": true });
+    of(&mut draft, "address")["settings"] = json!({ "unique": true });
+    assert_eq!(site.save(&article, &draft).await.status, 200);
+    let mut found = problems(&site.check(&article).await);
+    found.sort();
+    let expected = [
+        ("address/unique", "not_possible"),
+        ("headline/unique", "has_default"),
+        ("price/filter", "private"),
+        ("sections/filter", "not_possible"),
+    ];
+    let expected = expected.map(|(place, problem)| (place.to_owned(), problem.to_owned()));
+    assert_eq!(found, expected);
+
+    let mut draft = site.opened(&quote).await;
+    of(&mut draft, "words")["settings"] = json!({ "filter": true, "unique": true });
+    assert_eq!(site.save(&quote, &draft).await.status, 200);
+    let found = problems(&site.check(&quote).await);
+    let expected = ["words/filter", "words/unique"]
+        .map(|place| (place.to_owned(), "not_in_components".to_owned()));
+    assert_eq!(found, expected);
+
+    let revision = site.opened(&article).await["revision"].clone();
+    let discard = format!("/types/{article}/draft?revision={revision}");
+    assert_eq!(site.write("DELETE", &discard, json!({})).await.status, 204);
+    let mut draft = site.opened(&article).await;
+    let more = (0..16).map(|number| {
+        let key = format!("field_{number}");
+        json!({ "key": key, "name": key, "shape": { "kind": "text" }, "settings": { "filter": true } })
+    });
+    draft["fields"].as_array_mut().unwrap().extend(more);
+    assert_eq!(site.save(&article, &draft).await.status, 200);
+    let found = problems(&site.check(&article).await);
+    assert_eq!(
+        found,
+        [("field_15/filter".to_owned(), "too_many_filters".to_owned())]
+    );
+}

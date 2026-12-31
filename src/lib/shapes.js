@@ -58,8 +58,15 @@ const EXPECTED = {
   // The words of whoever made the field.
   pattern: (help) => help,
 };
-/** The words for a problem as the server tells it: `{ problem, expected }`. */
-export function problemText({ problem, expected }) {
+/** For fields in which no two entries may have the same. Without this rule only an address can be taken. */
+const SAME = {
+  taken: "Another entry of this type has the same value. Enter a different one.",
+  taken_live:
+    "Another entry is on the website with the same value. Publish that one with its new value first, or take it offline.",
+};
+/** The words for a problem as the server tells it: `{ problem, expected }`. `kind` is that of its field. */
+export function problemText({ problem, expected }, kind = "slug") {
+  if (kind !== "slug" && Object.hasOwn(SAME, problem)) return SAME[problem];
   if (expected != null && Object.hasOwn(EXPECTED, problem)) return EXPECTED[problem](expected);
   return Object.hasOwn(PROBLEMS, problem) ? PROBLEMS[problem] : "This value was not accepted. Check it.";
 }

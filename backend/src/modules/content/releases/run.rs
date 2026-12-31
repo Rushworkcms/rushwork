@@ -19,7 +19,7 @@ use crate::{
             changes, drafts, entries,
             jobs::{self, store::NewJob},
             publishing::{self, Publication, Wanted},
-            types,
+            types, values,
         },
         projects::{
             self,
@@ -147,6 +147,10 @@ async fn write(
                 };
                 jobs::store::add(db, new).await?;
             }
+            let place = (work.to.id, work.to.kind);
+            let released = checked.types.released().by_id(new.id);
+            let released = released.ok_or(Error::Internal)?;
+            values::settle(db, place, old, (released, new.version), by).await?;
         }
     }
     // They are sorted, so two releases take them in the same order.
@@ -154,6 +158,10 @@ async fn write(
         entries::hold_slug(db, TypeId(*of), language, slug).await?;
     }
     let before = store::free_addresses(db, work.to.id, &work.entries).await?;
+    let moving = work.entries.iter();
+    let moving = moving.map(|one| (EntryId(one.entry), one.language.as_str()));
+    values::free_copies(db, work.to.id, &moving.collect::<Vec<_>>()).await?;
+    let views = values::views(db, work.to.id, work.to.kind).await?;
     let languages = types::languages(db).await?;
     let main = languages.into_iter().find(|language| language.main);
     let main = main.ok_or(Error::Internal)?.code;
@@ -175,7 +183,7 @@ async fn write(
             };
             let of = checked.types.newest.by_id(of).ok_or(Error::Internal)?;
             let before = before.get(&place).map(String::as_str);
-            publishing::write(db, of, &new, &ready, before).await?;
+            publishing::write(db, of, &new, &ready, (before, &views)).await?;
         }
     }
     Ok(())

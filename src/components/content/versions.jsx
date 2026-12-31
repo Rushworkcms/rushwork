@@ -178,7 +178,8 @@ export function Versions({ project, base, entry, type, types, language, versions
                   <ul className="flex flex-col gap-1">
                     {problems.map((problem) => (
                       <li key={problem.path}>
-                        {problem.path}: {problemText(problem)}
+                        {problem.path}:{" "}
+                        {problemText(problem, type.fields.find(({ key }) => key === problem.path)?.shape.kind)}
                       </li>
                     ))}
                   </ul>

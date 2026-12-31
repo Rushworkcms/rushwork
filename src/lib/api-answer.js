@@ -84,6 +84,16 @@ export function exampleOf(field, types, depth = 0) {
   return shape.many && !(settings.default !== undefined && Array.isArray(value)) ? [value] : value;
 }
 
+/** A query that a website could send for this field, such as `where.price.from=5&sort=price`. */
+export function exampleQuery(field) {
+  const { key, shape } = field;
+  const value = oneValue({ ...field, settings: {} }, {}, 0);
+  const text = encodeURIComponent(value.id ?? value);
+  return ["number", "decimal", "date", "date_time"].includes(shape.kind)
+    ? `where.${key}.from=${text}&sort=${key}`
+    : `where.${key}=${text}`;
+}
+
 /** `content` of one entry. Private and retired fields are not in it. */
 export const exampleContent = (type, types, depth = 0) =>
   Object.fromEntries(
