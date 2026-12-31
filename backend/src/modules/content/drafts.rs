@@ -360,17 +360,23 @@ pub async fn written(
     after: Option<&(Uuid, String)>,
     count: i64,
 ) -> Result<Vec<Written>, Error> {
-    let (entry, language) = after.map_or((None, None), |(entry, language)| {
-        (Some(entry), Some(language))
+    let (entry, language) = after.map_or((Uuid::nil(), ""), |(entry, language)| {
+        (*entry, language.as_str())
     });
+    // PostgreSQL does not know how few they are. In a plain join it would open every version of the project on each call.
     let rows = sqlx::query_as(
-        "select l.entry_id, l.language, g.main, l.type_id, l.title, v.document
-         from entry_languages l
-         join entries e on e.project_id = l.project_id and e.id = l.entry_id and e.deleted_at is null
-         join languages g on g.project_id = l.project_id and g.code = l.language
-         join entry_versions v on v.project_id = l.project_id and v.entry_id = l.entry_id and v.language = l.language and v.number = l.number
-         where l.project_id = $1 and l.type_id = any ($2) and ($3::uuid is null or (l.entry_id, l.language) > ($3, $4))
-         order by l.entry_id, l.language limit $5",
+        "with few as materialized (
+             select l.entry_id, l.language, l.type_id, l.title, l.number from entry_languages l
+             where l.project_id = $1 and l.type_id = any ($2) and (l.entry_id, l.language) > ($3, $4)
+               and exists (select 1 from entries e where e.project_id = $1 and e.id = l.entry_id and e.deleted_at is null)
+             order by l.entry_id, l.language limit $5)
+         select f.entry_id, f.language, g.main, f.type_id, f.title, v.document
+         from few f
+         join languages g on g.project_id = $1 and g.code = f.language
+         cross join lateral (
+             select v.document from entry_versions v
+             where v.project_id = $1 and v.entry_id = f.entry_id and v.language = f.language and v.number = f.number limit 1) v
+         order by f.entry_id, f.language",
     );
     Ok(rows
         .bind(db.project)

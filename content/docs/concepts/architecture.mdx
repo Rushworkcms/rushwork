@@ -3,21 +3,23 @@ title: Architecture
 description: The parts of an installation and what each one may do.
 ---
 
-| Part                  | Does                                                                     | Never does                                                      |
-| --------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------- |
-| Caddy                 | HTTPS, size and time limits                                              |                                                                 |
-| Studio (Next.js)      | Shows the screens                                                        | Decide permissions, read the database, hold a secret            |
-| Server (Rust)         | Answers both APIs and makes every decision                               |                                                                 |
-| Worker (Rust)         | Emails, webhooks, planned changes, checking uploads, DNS checks, erasing | Answer requests                                                 |
-| PostgreSQL            | Holds the truth, also the list of waiting jobs                           |                                                                 |
-| Storage               | Holds uploaded files, the private ones apart from the public ones        | Give a private file to anyone without a signature of the server |
-| Probe (FFmpeg)        | Reads the length and a still picture from a video                        | Hold a secret, reach the internet or keep a file                |
-| ClamAV, if you use it | Looks for viruses                                                        | Reach anything but the worker and the lists of viruses          |
-| Redis                 | Shares limits between servers                                            | Hold anything that must survive                                 |
+| Part                  | Does                                                                                                      | Never does                                                      |
+| --------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Caddy                 | HTTPS, size and time limits                                                                               |                                                                 |
+| Studio (Next.js)      | Shows the screens                                                                                         | Decide permissions, read the database, hold a secret            |
+| Server (Rust)         | Answers both APIs and makes every decision                                                                |                                                                 |
+| Worker (Rust)         | Emails, webhooks, planned changes, checking uploads, DNS checks, work after a type was published, erasing | Answer requests                                                 |
+| PostgreSQL            | Holds the truth, also the list of waiting jobs                                                            |                                                                 |
+| Storage               | Holds uploaded files, the private ones apart from the public ones                                         | Give a private file to anyone without a signature of the server |
+| Probe (FFmpeg)        | Reads the length and a still picture from a video                                                         | Hold a secret, reach the internet or keep a file                |
+| ClamAV, if you use it | Looks for viruses                                                                                         | Reach anything but the worker and the lists of viruses          |
+| Redis                 | Shares limits between servers                                                                             | Hold anything that must survive                                 |
 
 The server and the worker are the same program with two commands, so you can run more of the one you need.
 
-Jobs wait in four queues: one for emails and planned changes, one for webhooks, one for files and DNS, and one for releases. A slow file or website holds up nobody's email.
+Jobs wait in four queues: one for emails and planned changes, one for webhooks, one for slow work, and one for releases. Slow work is files, DNS checks, and what follows when a content type was published. It holds up nobody's email.
+
+After a type was published, the worker may have to fill a field or prepare a filter in many entries. It takes 500 at a time and then waits for its next turn. Each time it asks again whether the person who started it may still do this.
 
 In each queue, the projects take turns. A project with a thousand waiting jobs gets one done, then it is the turn of the next project. At most 4 jobs of one project run at the same time, or [the number you set](/docs/manage/usage). Emails and planned changes are not held back by that.
 
@@ -44,9 +46,17 @@ Webhooks and DNS checks are the places where someone in a project decides where 
 
 There are no plugins that run inside of the server, because such code could read every project. A program works from outside, as an [app](/docs/build/apps) with a few permissions in one project, and hears about changes through [webhooks](/docs/build/webhooks).
 
+## A field has two names
+
+Each field has a name in the API and a storage name. The storage name is chosen once and never changes, and values are saved under it. So a renamed field needs no change in a single entry, and production keeps the earlier API name until its release.
+
+A field with another kind gets a new storage name and remembers the one before, with its kind. An old value is converted each time it is read, and stays stored as it was written. One that cannot be converted is empty for websites, and the Studio shows it to the editor.
+
+Filters are the exception to reading entries as they are. PostgreSQL can search quickly only in plain columns, so the values of a field with **Filter and sort** are kept a second time in a table made for that. It is written together with the entry, so it cannot fall behind.
+
 ## Drafts stay inside
 
-Publishing copies a version into a table of its own. The delivery role can read that table and has no right to the one with drafts, so a mistake in a filter cannot show a draft. Only a preview and a key that includes drafts use the other role.
+Publishing copies a version into a table of its own. The delivery role can read that table and has no right to the one with drafts, so a mistake in a filter cannot show a draft. A private field is not in that table at all. Only a preview and a key that includes drafts use the other role.
 
 Files work the same way. A checked file lies in a private bucket, and publishing copies it to the public one before anything online points to it. If publishing fails, the copy is removed again.
 

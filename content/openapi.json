@@ -3710,7 +3710,7 @@
           "Entries"
         ],
         "summary": "The values of an entry in one language.",
-        "description": "Needs `content.read`.",
+        "description": "Needs `content.read`. An app gets no values of private fields.",
         "operationId": "read_document",
         "parameters": [
           {
@@ -3794,7 +3794,7 @@
           "Entries"
         ],
         "summary": "Save the values of one language as a new version.",
-        "description": "Needs `content.update`.",
+        "description": "Needs `content.update`. A private field that an app leaves out keeps its value.",
         "operationId": "save_document",
         "parameters": [
           {

@@ -189,6 +189,8 @@ pub fn conditions(of: &ContentType) -> Vec<(&Field, &'static str)> {
             Some(other) if other.id == field.id => Err("not_possible"),
             Some(other) if other.settings.visible_when.is_some() => Err("chain"),
             Some(other) if other.localized != field.localized => Err("other_language"),
+            // Websites would learn the private value from whether they get the field (ASVS 8.2.3).
+            Some(other) if other.settings.private && !field.settings.private => Err("private"),
             Some(other) => match (&other.shape, &condition.is) {
                 (Shape::YesNo {}, Holds::Yes(_)) => Ok(()),
                 (Shape::Choice { options, .. }, Holds::Options(wanted)) => {

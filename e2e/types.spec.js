@@ -112,6 +112,56 @@ test("fields are ordered by keyboard, retired and brought back", async ({ page }
   expect(sent[0].fields.find(({ key }) => key === "old_color").retired).toBe(false);
 });
 
+/** Opens the form of the condition of a field, and lets `source` decide. */
+async function showOnlyWhen(page, field, source) {
+  await page.getByRole("button", { name: field }).click();
+  await page.getByRole("tab", { name: "Appearance" }).click();
+  await page.getByLabel("Show this field").selectOption("when");
+  await page.getByLabel("Field", { exact: true }).selectOption(source);
+}
+
+test("a condition stays with its field while a name is typed that another field has", async ({ page }) => {
+  await signInAs(page, "owner");
+  await answerApi(page);
+  const sent = await answerDraft(page);
+  await page.goto(ARTICLE);
+  await showOnlyWhen(page, /^Source source/, "featured");
+  await showOnlyWhen(page, /^Day day/, "emphasis");
+  await page.getByRole("button", { name: /^Featured featured/ }).click();
+  await page.getByRole("tab", { name: "General" }).click();
+  await page.getByLabel("API name").click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("emphasis");
+  await expect(page.getByText(/Another field has this API name/)).toBeVisible();
+  await page.keyboard.type("_2");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText(/The draft is saved/)).toBeVisible();
+  const conditions = sent[0].fields.filter(({ settings }) => settings.visible_when);
+  expect(conditions.map(({ key, settings }) => [key, settings.visible_when.field])).toEqual([
+    ["day", "emphasis"],
+    ["source", "emphasis_2"],
+  ]);
+});
+
+test("the preview opens parts inside of other parts", async ({ page }) => {
+  await signInAs(page, "owner");
+  await answerApi(page);
+  await page.goto(ARTICLE);
+  await page.getByRole("radio", { name: "Preview" }).check();
+  await page.getByRole("button", { name: "Add gallery" }).click();
+  await page.getByRole("group", { name: "Quotes" }).getByRole("button", { name: "Add quote" }).click();
+  await expect(page.getByRole("heading", { name: "Quote", exact: true })).toBeVisible();
+  await page.getByLabel("Person").fill("Somebody");
+  await expectNoProblems(page, "a part in the preview");
+  await expectNothingCutOff(page, "a part in the preview");
+  await page.getByRole("button", { name: "Back to Gallery" }).click();
+  await page.getByRole("button", { name: "Open Quote 1" }).click();
+  await expect(page.getByLabel("Person")).toHaveValue("Somebody");
+  await page.getByRole("button", { name: "Back to Gallery" }).click();
+  await page.getByRole("button", { name: "Back to the whole form" }).click();
+  await expect(page.getByLabel("Title")).toBeVisible();
+});
+
 test("settings are shown as text", async ({ page }) => {
   await signInAs(page, "owner");
   await answerApi(page);

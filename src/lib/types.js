@@ -36,7 +36,7 @@ export const draftField = ({ id, uid = id, key, name, help, shape, required, loc
 });
 
 /** What the server takes. */
-export const toSend = ({ uid: _, ...field }) => field;
+export const toSend = ({ uid: _, asks: __, ...field }) => field;
 
 /** The same field with other settings. An empty one is left out. */
 export function withSettings(field, changes) {
@@ -87,17 +87,22 @@ export function freeKey(name, others) {
   }
 }
 
-/** Another name in the API. The conditions of the other fields follow it. */
-export const withKey = (fields, uid, key) => {
-  const before = fields.find((field) => field.uid === uid).key;
-  return fields.map((field) => {
+/**
+ * Another name in the API. The conditions of the other fields follow it.
+ * While somebody types, two fields can have the same name for a moment. `asks` keeps which of them a condition means.
+ */
+export const withKey = (fields, uid, key) =>
+  fields.map((field) => {
     if (field.uid === uid) return { ...field, key };
     const when = field.settings.visible_when;
-    return when?.field === before ? withSettings(field, { visible_when: { ...when, field: key } }) : field;
+    if (!when) return field;
+    const named = fields.filter((other) => other.key === when.field);
+    const asked = named.find((other) => other.uid === field.asks) ?? named.find(({ retired }) => !retired);
+    const next = asked?.uid === uid ? withSettings(field, { visible_when: { ...when, field: key } }) : field;
+    return { ...next, asks: asked?.uid };
   });
-};
 
-/** Fields that decide whether `field` shows: they have no condition of their own and the same setting for languages. */
+/** Fields that decide whether `field` shows: they have no condition of their own and the same setting for languages. A private one would tell websites its value, unless they do not get `field` either. */
 export const mayDecide = (field, fields) =>
   fields.filter(
     (other) =>
@@ -105,6 +110,7 @@ export const mayDecide = (field, fields) =>
       !other.retired &&
       ["yes_no", "choice"].includes(other.shape.kind) &&
       !other.settings.visible_when &&
+      (!other.settings.private || field.settings.private) &&
       other.localized === field.localized,
   );
 

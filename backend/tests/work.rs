@@ -14,7 +14,7 @@ use axum::{
     http::{HeaderMap, Request, StatusCode, header},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use common::{Answer, Browser, Test};
+use common::{Answer, Browser, Test, all_routes};
 use hmac::{Hmac, KeyInit, Mac};
 use rushwork::modules::projects::permission::Permission;
 use serde_json::{Value, json};
@@ -862,6 +862,48 @@ async fn an_app_does_what_it_may_and_nothing_else() {
     // Its name stays with what it did.
     let read = site.get(&format!("/entries/{entry}")).await;
     assert_eq!(read.body["live"][0]["published_by"], "Translator (app)");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn the_token_of_an_app_opens_no_route_of_another_project() {
+    let mut site = Site::new().await;
+    let everything: Vec<_> = Permission::ALL
+        .iter()
+        .filter(|one| one.fits_an_app())
+        .map(|one| one.name())
+        .collect();
+    let (_, strong) = site.app(&everything).await;
+    let (_, weak) = site.app(&["project.read"]).await;
+    let other = site.owner.project("Another site").await;
+    let browser = site.test.browser();
+    let mut checked = 0;
+    for (method, path) in all_routes() {
+        let Some(path) = path.strip_prefix("/api/v1/projects/{project}/") else {
+            continue;
+        };
+        let nobody = "00000000-0000-0000-0000-000000000000";
+        let path: Vec<_> = path
+            .split('/')
+            .map(|part| if part.starts_with('{') { nobody } else { part })
+            .collect();
+        let path = path.join("/");
+        let foreign = format!("/projects/{other}/{path}");
+        let answer = call(&browser, &strong, &method, &foreign, json!({})).await;
+        assert!(
+            [401, 403, 404].contains(&answer.status.as_u16()),
+            "{method} {foreign} {answer:?}"
+        );
+        assert!(!answer.text.contains("Another site"), "{answer:?}");
+        // In its own project, an app without rights changes nothing at all.
+        if method != "GET" {
+            let own = format!("{}/{path}", site.base);
+            let answer = call(&browser, &weak, &method, &own, json!({})).await;
+            assert!(!answer.status.is_success(), "{method} {own} {answer:?}");
+        }
+        checked += 1;
+    }
+    assert!(checked > 80, "{checked}");
 }
 
 #[tokio::test]

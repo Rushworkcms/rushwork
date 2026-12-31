@@ -56,6 +56,18 @@ impl Stored {
         take_private(schema, of, &mut self.0)
     }
 
+    /// The document that an app sent, with the private values that it could not see and therefore left out.
+    pub fn with_private(
+        &self,
+        schema: &Schema,
+        of: &ContentType,
+        given: &Map<String, Value>,
+    ) -> Map<String, Value> {
+        let mut given = given.clone();
+        give_private(schema, of, &mut given, &self.read(schema, of));
+        given
+    }
+
     pub fn by_slot(&self) -> &Map<String, Value> {
         &self.0
     }
@@ -211,6 +223,41 @@ fn take_private(schema: &Schema, of: &ContentType, values: &mut Map<String, Valu
         }
     }
     found
+}
+
+/// Both documents are by key here. A `null` that was sent empties the field.
+fn give_private(
+    schema: &Schema,
+    of: &ContentType,
+    given: &mut Map<String, Value>,
+    before: &Map<String, Value>,
+) {
+    for field in &of.fields {
+        let Some(old) = before.get(&field.key) else {
+            continue;
+        };
+        if field.settings.private {
+            given
+                .entry(field.key.clone())
+                .or_insert_with(|| old.clone());
+            continue;
+        }
+        let allowed = field.shape.components();
+        let Some(value) = given.get_mut(&field.key).filter(|_| !allowed.is_empty()) else {
+            continue;
+        };
+        let parts = match value {
+            Value::Array(parts) => parts.iter_mut().collect(),
+            part => vec![part],
+        };
+        for part in parts {
+            let old = same_part(old, part);
+            let of = component(&allowed, part).and_then(|name| schema.get(name));
+            if let (Some(of), Some(values), Some(old)) = (of, part.as_object_mut(), old) {
+                give_private(schema, of, values, old);
+            }
+        }
+    }
 }
 
 /// How much of a kept value is shown.

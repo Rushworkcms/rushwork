@@ -1065,6 +1065,20 @@ async fn settings_have_to_fit_their_field() {
             .status,
         200
     );
+    // Whether websites get the field would tell them the private value.
+    let hidden = json!({ "settings": { "private": true } });
+    let tick = json!({ "kind": "yes_no" });
+    site.field(&article, "secret", tick, hidden).await;
+    let on_secret = json!({ "field": "secret", "is": false });
+    let number = json!({ "kind": "number" });
+    let public = json!({ "settings": { "visible_when": on_secret } });
+    let answer = site
+        .try_field(&article, "hint", number.clone(), public)
+        .await;
+    assert_eq!(answer.body["error"]["fields"]["visible_when"], "private");
+    let private = json!({ "settings": { "visible_when": on_secret, "private": true } });
+    let answer = site.try_field(&article, "hint", number, private).await;
+    assert_eq!(answer.status, 201, "{answer:?}");
 
     let kinds = site.get("/field-kinds").await;
     assert_eq!(

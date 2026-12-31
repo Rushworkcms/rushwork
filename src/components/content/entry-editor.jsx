@@ -149,7 +149,8 @@ export function EntryEditor(props) {
       return router.replace(`${base}/content/${data.id}`);
     }
     if (!error) {
-      setDocument(data.document);
+      // What somebody wrote while it was on its way stays, and is not saved yet.
+      setDocument((now) => (now === document ? data.document : now));
       setSaved(data.document);
       setNumber(data.number);
       setEarlier(false);
@@ -176,7 +177,7 @@ export function EntryEditor(props) {
     if (!next) return setProblem(generalProblem(error ?? {}, "saves").text);
     const after = byKey(data.types);
     const now = follow(types, after, type, document);
-    setDocument(now);
+    setDocument((written) => follow(types, after, type, written));
     setSaved(follow(types, after, type, saved));
     setRead(data.types);
     setNews({ tone: "warning", text: whatChanged(type, next, ({ key }) => valueOf(now, key) !== undefined) });

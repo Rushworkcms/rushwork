@@ -188,6 +188,8 @@ const PROBLEMS = {
     not_possible: "Its condition needs a field of the kind Yes or no or Choice.",
     chain: "Its condition needs a field that has a condition itself. Choose another field, or remove one of them.",
     other_language: "The field of its condition has another setting for languages. Give both the same one.",
+    private:
+      "The field of its condition is private, so websites could tell its value. Make this field private too, or choose another one.",
     unknown_option: "Its condition names an option that is no longer in the list.",
   },
   default: { required: "Its start value is empty." },

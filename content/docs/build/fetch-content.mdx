@@ -93,6 +93,8 @@ A word that Rushwork does not know is an error and never ignored. A typing mista
 
 A filter or a sort order opens every entry of the type, so it takes longer the more there are. With 300 long articles, one request took about 40 ms on a small server. With 10,000, it took half a second. For a field that is [prepared for filters](/docs/build/content-types#prepare-a-field-for-filters), Rushwork opens only the entries that fit. With 50,000 short entries, such a request took less than a tenth of a second. Texts are sorted by their first 200 characters there.
 
+Every list also counts all entries that fit, even without a filter. With 10,000, that took about a third of a second, and a prepared field does not make it faster.
+
 With `revalidate`, as in [the example for Next.js](#nextjs), your website keeps the answer and asks less often.
 
 ## Read the website defaults

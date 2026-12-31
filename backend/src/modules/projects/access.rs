@@ -209,6 +209,11 @@ impl Member {
         self.person.user
     }
 
+    /// A program outside, which gets no private values.
+    pub fn is_app(&self) -> bool {
+        self.publishes_to.is_some()
+    }
+
     pub fn permissions(&self) -> &BTreeSet<Permission> {
         &self.permissions
     }

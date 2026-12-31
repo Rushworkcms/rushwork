@@ -288,6 +288,27 @@ test("a value that a new kind cannot read is shown until there is another one", 
   expect(problems).toEqual([]);
 });
 
+test("what is typed while a save is on its way is kept", async ({ page }) => {
+  await signInAs(page, "owner");
+  await answerApi(page, ENTRIES);
+  let answer;
+  const asked = new Promise((resolve) => (answer = resolve));
+  await page.route(`**/api/v1${SITE}/entries/${id(120)}/document`, async (route) => {
+    const { document } = route.request().postDataJSON();
+    await asked;
+    await route.fulfill({ json: { language: "en", number: 4, document, kept: [] } });
+  });
+  await openStory(page);
+  await page.getByLabel("Title").fill("First");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByRole("button", { name: "Saving..." })).toBeVisible();
+  await page.getByLabel("Title").fill("First and second");
+  answer();
+  await expect(page.getByText("Saved as version 4.")).toBeVisible();
+  await expect(page.getByLabel("Title")).toHaveValue("First and second");
+  await expect(page.getByText("Not saved yet")).toBeVisible();
+});
+
 const PUBLISH = `POST ${SITE}/entries/${id(120)}/publish`;
 
 test("an entry is published after a question, and says what is missing", async ({ page }) => {

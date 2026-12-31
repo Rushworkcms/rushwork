@@ -1006,7 +1006,7 @@ pub async fn create(
 
 /// The values of an entry in one language.
 ///
-/// Needs `content.read`.
+/// Needs `content.read`. An app gets no values of private fields.
 #[utoipa::path(get, path = "/api/v1/projects/{project}/entries/{entry_id}/document", tag = "Entries", params(("project" = String, Path), ("entry_id" = EntryId, Path), DocumentQuery), responses(
     (status = 200, body = Document),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
@@ -1028,7 +1028,10 @@ pub async fn read_document(
     let mut earlier_texts = false;
     let mut kept = Vec::new();
     let (number, document) = match found {
-        Some((number, document)) => {
+        Some((number, mut document)) => {
+            if access.is_app() {
+                document.take_private(&schema, of);
+            }
             kept = document.kept(&schema, of);
             let mut document = document.read(&schema, of);
             earlier_texts = document::has_earlier_text(&schema, of, &document);
@@ -1099,7 +1102,7 @@ pub async fn check_entry(
 
 /// Save the values of one language as a new version.
 ///
-/// Needs `content.update`.
+/// Needs `content.update`. A private field that an app leaves out keeps its value.
 #[utoipa::path(post, path = "/api/v1/projects/{project}/entries/{entry_id}/document", tag = "Entries", params(("project" = String, Path), ("entry_id" = EntryId, Path)), request_body = SaveDocument, responses(
     (status = 200, body = Document),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
@@ -1127,17 +1130,26 @@ pub async fn save_document(
     let schema = types::schema(&mut db).await?;
     let of = schema.by_id(head.type_id).ok_or(Error::Internal)?;
     same_type(of, input.type_version)?;
+    let document = if access.is_app() {
+        let newest = entries::document(&mut db, id, &input.language, None).await?;
+        newest.map(|(_, newest)| newest.with_private(&schema, of, &input.document))
+    } else {
+        None
+    };
     let draft = Draft {
         entry: id,
         language: &input.language,
         main,
         number: input.number,
-        document: &input.document,
+        document: document.as_ref().unwrap_or(&input.document),
     };
     let user = access.user();
     save(&mut db, user, of, &schema, draft, Event::EntrySaved).await?;
     let saved = entries::document(&mut db, id, &input.language, None).await?;
-    let (number, document) = saved.ok_or(Error::Internal)?;
+    let (number, mut document) = saved.ok_or(Error::Internal)?;
+    if access.is_app() {
+        document.take_private(&schema, of);
+    }
     let kept = document.kept(&schema, of);
     let mut document = document.read(&schema, of);
     document::in_form(&schema, of, &mut document, input.blocks);

@@ -640,6 +640,57 @@ async fn an_app_gets_no_more_than_its_maker() {
 
 #[tokio::test]
 #[ignore = "needs PostgreSQL"]
+async fn an_app_never_gets_a_private_value() {
+    const SECRET: &str = "Costs us 4711";
+    let mut site = Site::new().await;
+    let (article, quote) = (site.article.clone(), site.quote.clone());
+    for (of, key) in [(&article, "note"), (&quote, "source")] {
+        let body = json!({ "key": key, "name": key, "shape": { "kind": "text" }, "settings": { "private": true } });
+        let answer = site.post(&format!("/types/{of}/fields"), body).await;
+        assert_eq!(answer.status, 201, "{answer:?}");
+    }
+    let said = |words: &str| json!({ "_type": "quote", "_key": "a", "words": words });
+    let mut with_source = said("Said");
+    with_source["source"] = json!(SECRET);
+    let entry = site
+        .entry(json!({ "headline": "One", "address": "one", "note": SECRET, "sections": [with_source] }))
+        .await;
+    let app = json!({ "name": "Translator", "permissions": ["content.read", "content.update"] });
+    let token = text(&site.post("/apps", app).await.body["token"]);
+    let path = format!("/entries/{entry}/document");
+    let query = format!("{path}?language=en");
+    for query in [query.clone(), format!("{query}&number=1")] {
+        let read = site.program(&token, "GET", &query, json!(null)).await;
+        assert_eq!(read.status, 200, "{read:?}");
+        assert_eq!(read.body["document"]["headline"], "One");
+        assert_eq!(read.body["document"]["sections"], json!([said("Said")]));
+        assert!(!read.text.contains(SECRET), "{read:?}");
+    }
+    // It saves what it read, and nothing of what it could not see is lost.
+    let document = json!({ "headline": "Two", "address": "one", "sections": [said("Told")] });
+    let body = json!({ "language": "en", "number": 1, "document": document });
+    let saved = site.program(&token, "POST", &path, body).await;
+    assert_eq!(saved.body["number"], 2, "{saved:?}");
+    assert!(!saved.text.contains(SECRET), "{saved:?}");
+    let seen = site.get(&query).await.body["document"].clone();
+    assert_eq!(seen["headline"], "Two");
+    assert_eq!(seen["note"], SECRET);
+    assert_eq!(seen["sections"][0]["words"], "Told");
+    assert_eq!(seen["sections"][0]["source"], SECRET);
+    // What it sends for the field counts, also that it is empty.
+    let document = json!({ "headline": "Two", "address": "one", "note": null });
+    let body = json!({ "language": "en", "number": 2, "document": document });
+    let saved = site.program(&token, "POST", &path, body).await;
+    assert_eq!(saved.body["number"], 3, "{saved:?}");
+    let seen = site.get(&query).await.body["document"].clone();
+    assert_eq!(
+        (&seen["note"], &seen["sections"]),
+        (&Value::Null, &Value::Null)
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
 async fn a_forbidden_block_stops_publishing() {
     let mut site = Site::new().await;
     let article = site.article.clone();
@@ -1367,6 +1418,44 @@ async fn values_are_converted_when_a_kind_changes() {
     assert_eq!(site.save(&article, &draft).await.status, 200);
     let found = problems(&site.check(&article).await);
     assert_eq!(found, [("price/shape".to_owned(), "other_kind".to_owned())]);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_check_opens_each_entry_once() {
+    let mut site = Site::new().await;
+    site.entry(json!({ "headline": "First", "address": "first", "price": 12 }))
+        .await;
+    let mut admin = site.test.admin().await;
+    for sql in [
+        "set session_replication_role = replica",
+        "create temp table more as select n, gen_random_uuid() as id from generate_series(1, 2000) n",
+        "insert into entries select r.* from entries e, more m, jsonb_populate_record(e, jsonb_build_object('id', m.id)) r",
+        "insert into entry_languages select r.* from entry_languages l, more m, jsonb_populate_record(l, jsonb_build_object('entry_id', m.id, 'slug', null)) r",
+        "insert into entry_versions select r.* from entry_versions v, more m, jsonb_populate_record(v, jsonb_build_object('entry_id', m.id)) r",
+        "analyze",
+    ] {
+        sqlx::query(sql).execute(&mut admin).await.unwrap();
+    }
+    site.test.as_owner("select pg_stat_reset()").await;
+
+    let article = site.article.clone();
+    let mut draft = site.opened(&article).await;
+    of(&mut draft, "price")["shape"] = json!({ "kind": "decimal", "places": 2 });
+    assert_eq!(site.save(&article, &draft).await.status, 200);
+    let review = site.check(&article).await.body;
+    let effects = &review["effects"];
+    assert_eq!(effects["types"][0]["entries"], 2001, "{effects}");
+    assert_eq!(
+        effects["types"][0]["fields"][0]["filled"], 2001,
+        "{effects}"
+    );
+    assert_eq!(effects["more"], false, "{effects}");
+    // A connection without work tells what it counted after 10 seconds.
+    common::wait(11_000).await;
+    let read = "select (seq_tup_read + coalesce(idx_tup_fetch, 0))::bigint from pg_stat_user_tables where relname = 'entry_versions'";
+    let read = site.test.really(read).await;
+    assert!((2001..5000).contains(&read), "{read} versions were opened");
 }
 
 #[tokio::test]

@@ -41,11 +41,13 @@ Mark a field as **Different in each language** when its value is translated. All
 
 ## Show a field only when it is needed
 
-Under **Appearance**, **Show this field** can depend on another field of the kind Yes or no or Choice, such as an offer price that only counts when "On sale" is ticked. While a field is hidden, it is not needed and websites do not get it. What was written stays in the draft.
+Under **Appearance**, **Show this field** can depend on another field of the kind Yes or no or Choice, such as an offer price that only counts when "On sale" is ticked. While a field is hidden, it is not needed and websites do not get it. What was written stays in the draft. A public field cannot depend on a private one, because websites could tell the private value from it.
 
 ## Keep a field from websites
 
 Under **API**, tick **Private** for notes that only the people in the project should read, such as what an article costs you. Websites, API keys, apps, webhooks and previews never get it. A request that names the field gets the same answer as for a field that does not exist.
+
+The first text of a type names its entries in lists, also when it is private. Websites do not get that name, but an app that may read content does. If the private field also has the rule **No two entries the same**, an app that may write can tell from a refusal that a value exists.
 
 Everyone who may read content in the Studio still sees the value, so it is no place for passwords. If a published field becomes private, development stops delivering it at once. Production stops with the next [release](/docs/build/releases), and the review says so.
 

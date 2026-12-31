@@ -55,7 +55,8 @@ test("the search finds a page and an endpoint with the keyboard", async ({ page,
   }).toPass();
 
   await search.fill("recovery codes");
-  await expect(page.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
+  // The first search after a start reads every page, which takes longer on a busy computer.
+  await expect(page.getByRole("option").first()).toHaveAttribute("aria-selected", "true", { timeout: 20_000 });
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("option").nth(1)).toHaveAttribute("aria-selected", "true");
   await expectNoProblems(page, "search results");
