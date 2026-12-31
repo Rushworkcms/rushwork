@@ -5,6 +5,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::{
     document::Problem,
+    drafts::DraftNote,
     plans::{Plan, PlannedAction},
     reviews::{Decision, Review},
     settings::Settings,
@@ -30,7 +31,7 @@ pub enum TypeKind {
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct Field {
     pub id: FieldId,
-    /// The name in the API. It never changes.
+    /// The name in the API. A draft can change it.
     #[schema(example = "headline")]
     pub key: String,
     /// The name of its value inside stored documents. `stored::TypeCopy` keeps it, and no answer shows it.
@@ -63,6 +64,10 @@ pub struct ContentType {
     pub key: String,
     #[schema(example = "Article")]
     pub name: String,
+    /// The name for several entries, above their list.
+    #[serde(default)]
+    #[schema(example = "Articles")]
+    pub plural: Option<String>,
     pub description: String,
     /// Where an entry stands on the website, for looking at drafts.
     #[schema(example = "/articles/{slug}")]
@@ -74,6 +79,16 @@ pub struct ContentType {
     /// How many entries it has, without deleted ones.
     #[serde(default)]
     pub entries: i64,
+    /// The number of its newest version. 0 before the first field, and for a copy from before versions existed.
+    #[serde(default)]
+    pub version: i32,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub changed_at: Option<OffsetDateTime>,
+    /// It takes no new entries since then. Websites keep those it has.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub archived_at: Option<OffsetDateTime>,
 }
 
 impl ContentType {
@@ -98,6 +113,8 @@ pub struct TypesQuery {
 #[derive(Serialize, ToSchema)]
 pub struct ContentTypes {
     pub types: Vec<ContentType>,
+    /// Drafts that somebody works on. Only for those who may change types, and not for an environment.
+    pub drafts: Vec<DraftNote>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -109,14 +126,24 @@ pub struct AddType {
     pub key: String,
     #[schema(example = "Article")]
     pub name: String,
+    /// The name for several entries, above their list.
+    #[serde(default)]
+    #[schema(example = "Articles")]
+    pub plural: Option<String>,
     #[serde(default)]
     pub description: String,
+    /// Start a draft with the fields of this type. Its entries are not copied.
+    #[serde(default)]
+    pub copy_of: Option<TypeId>,
 }
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChangeType {
     pub name: String,
+    /// It stays as it is when this is missing, and goes when it is empty.
+    #[serde(default)]
+    pub plural: Option<String>,
     #[serde(default)]
     pub description: String,
     /// A path that can hold `{slug}`, `{id}` and `{language}`. Missing or empty turns the preview off.
@@ -418,6 +445,8 @@ pub struct Document {
     pub language: String,
     /// The version. 0 when nothing is written in this language yet.
     pub number: i32,
+    /// The version of the type that it was read with. Send it back when you save.
+    pub type_version: i32,
     /// The values by the keys of their fields.
     #[schema(value_type = Object)]
     pub document: Map<String, Value>,
@@ -447,6 +476,9 @@ pub struct CreateEntry {
     /// The values in the main language.
     #[schema(value_type = Object)]
     pub document: Map<String, Value>,
+    /// The version of the type that your form was made for. If the type has a newer one, nothing is saved.
+    #[serde(default)]
+    pub type_version: Option<i32>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -461,6 +493,9 @@ pub struct SaveDocument {
     /// Answer with every rich text as blocks, also where websites still get the earlier form.
     #[serde(default)]
     pub blocks: bool,
+    /// The version of the type that your form was made for. If the type has a newer one, nothing is saved.
+    #[serde(default)]
+    pub type_version: Option<i32>,
 }
 
 #[derive(Deserialize, ToSchema)]

@@ -56,8 +56,9 @@ struct FieldRow {
 
 pub async fn schema(db: &mut ProjectDb) -> Result<Schema, Error> {
     let types = sqlx::query_as(
-        "select t.id, t.kind, t.key, t.name, t.description, t.preview_path, t.needs_review,
-                (select count(*) from entries e where e.project_id = t.project_id and e.type_id = t.id and e.deleted_at is null)
+        "select t.id, t.kind, t.key, t.name, t.plural, t.description, t.preview_path, t.needs_review,
+                (select count(*) from entries e where e.project_id = t.project_id and e.type_id = t.id and e.deleted_at is null) as entries,
+                t.version, t.changed_at, t.archived_at
          from content_types t where t.project_id = $1",
     );
     let types = types.bind(db.project).fetch_all(&mut **db).await?;
@@ -86,7 +87,8 @@ pub async fn delivered_schema(
         return released(db, environment).await;
     }
     let types = sqlx::query_as(
-        "select id, kind, key, name, description, preview_path, needs_review, 0::bigint from content_types where project_id = $1",
+        "select id, kind, key, name, plural, description, preview_path, needs_review, 0::bigint as entries, version, changed_at, archived_at
+         from content_types where project_id = $1",
     );
     let types = types.bind(db.project).fetch_all(&mut **db).await?;
     with_fields(db, types).await
@@ -152,16 +154,21 @@ pub async fn release(
     Ok(())
 }
 
-type TypeRow = (
-    TypeId,
-    TypeKind,
-    String,
-    String,
-    String,
-    Option<String>,
-    bool,
-    i64,
-);
+#[derive(sqlx::FromRow)]
+struct TypeRow {
+    id: TypeId,
+    kind: TypeKind,
+    key: String,
+    name: String,
+    plural: Option<String>,
+    description: String,
+    preview_path: Option<String>,
+    needs_review: bool,
+    entries: i64,
+    version: i32,
+    changed_at: Option<OffsetDateTime>,
+    archived_at: Option<OffsetDateTime>,
+}
 
 async fn with_fields(db: &mut ProjectDb, types: Vec<TypeRow>) -> Result<Schema, Error> {
     let rows: Vec<FieldRow> = sqlx::query_as(
@@ -173,22 +180,24 @@ async fn with_fields(db: &mut ProjectDb, types: Vec<TypeRow>) -> Result<Schema, 
     .await?;
     let mut types: BTreeMap<String, ContentType> = types
         .into_iter()
-        .map(
-            |(id, kind, key, name, description, preview_path, needs_review, entries)| {
-                let found = ContentType {
-                    id,
-                    kind,
-                    key: key.clone(),
-                    name,
-                    description,
-                    preview_path,
-                    needs_review,
-                    fields: Vec::new(),
-                    entries,
-                };
-                (key, found)
-            },
-        )
+        .map(|row| {
+            let found = ContentType {
+                id: row.id,
+                kind: row.kind,
+                key: row.key.clone(),
+                name: row.name,
+                plural: row.plural,
+                description: row.description,
+                preview_path: row.preview_path,
+                needs_review: row.needs_review,
+                fields: Vec::new(),
+                entries: row.entries,
+                version: row.version,
+                changed_at: row.changed_at,
+                archived_at: row.archived_at,
+            };
+            (row.key, found)
+        })
         .collect();
     for row in rows {
         if let Some(of) = types.values_mut().find(|of| of.id == row.type_id) {
@@ -209,27 +218,29 @@ async fn with_fields(db: &mut ProjectDb, types: Vec<TypeRow>) -> Result<Schema, 
     Ok(Schema(types))
 }
 
-pub async fn add(
-    db: &mut ProjectDb,
-    kind: TypeKind,
-    key: &str,
-    name: &str,
-    description: &str,
-    needs_review: bool,
-    by: UserId,
-) -> Result<TypeId, Error> {
+pub struct NewType<'a> {
+    pub kind: TypeKind,
+    pub key: &'a str,
+    pub name: &'a str,
+    pub plural: Option<&'a str>,
+    pub description: &'a str,
+    pub needs_review: bool,
+}
+
+pub async fn add(db: &mut ProjectDb, new: NewType<'_>, by: UserId) -> Result<TypeId, Error> {
     let id = TypeId::new();
     sqlx::query(
-        "insert into content_types (project_id, id, kind, key, name, description, needs_review, changed_at, changed_by)
-         values ($1, $2, $3, $4, $5, $6, $7, now(), $8)",
+        "insert into content_types (project_id, id, kind, key, name, plural, description, needs_review, changed_at, changed_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, now(), $9)",
     )
     .bind(db.project)
     .bind(id)
-    .bind(kind)
-    .bind(key)
-    .bind(name)
-    .bind(description)
-    .bind(needs_review)
+    .bind(new.kind)
+    .bind(new.key)
+    .bind(new.name)
+    .bind(new.plural)
+    .bind(new.description)
+    .bind(new.needs_review)
     .bind(by)
     .execute(&mut **db)
     .await?;
@@ -237,9 +248,13 @@ pub async fn add(
 }
 
 /// Keeps what the fields are now as the next version. Without a difference there is none.
-/// The caller holds `lock`, so two changes cannot take the same number.
-pub async fn keep_version(db: &mut ProjectDb, id: TypeId, by: UserId) -> Result<(), Error> {
-    sqlx::query(
+/// The caller holds `lock`, so two changes cannot take the same number. Returns the number of a new version.
+pub async fn keep_version(
+    db: &mut ProjectDb,
+    id: TypeId,
+    by: UserId,
+) -> Result<Option<i32>, Error> {
+    let number = sqlx::query_scalar(
         "with fields as (
              select jsonb_build_object('fields', coalesce(jsonb_agg(jsonb_build_object(
                  'id', f.id, 'key', f.key, 'slot', f.slot, 'earlier', f.earlier, 'name', f.name, 'help', f.help, 'shape', f.shape,
@@ -254,12 +269,12 @@ pub async fn keep_version(db: &mut ProjectDb, id: TypeId, by: UserId) -> Result<
              returning t.version
          )
          insert into type_versions (project_id, type_id, number, definition, hash, published_by)
-         select $1, $2, next.version, fields.definition, sha256(convert_to(fields.definition::text, 'UTF8')), $3 from next, fields",
+         select $1, $2, next.version, fields.definition, sha256(convert_to(fields.definition::text, 'UTF8')), $3 from next, fields returning number",
     )
     .bind(db.project)
     .bind(id)
     .bind(by)
-    .execute(&mut **db)
+    .fetch_optional(&mut **db)
     .await?;
     sqlx::query(
         "delete from type_versions v using content_types t
@@ -270,32 +285,59 @@ pub async fn keep_version(db: &mut ProjectDb, id: TypeId, by: UserId) -> Result<
     .bind(KEPT_VERSIONS)
     .execute(&mut **db)
     .await?;
-    Ok(())
+    Ok(number)
+}
+
+pub struct Details<'a> {
+    pub name: &'a str,
+    pub plural: Option<&'a str>,
+    pub description: &'a str,
+    pub preview_path: Option<&'a str>,
+    pub needs_review: bool,
 }
 
 pub async fn change(
     db: &mut ProjectDb,
     id: TypeId,
-    name: &str,
-    description: &str,
-    preview_path: Option<&str>,
-    needs_review: bool,
+    new: Details<'_>,
     by: UserId,
 ) -> Result<(), Error> {
     sqlx::query(
-        "update content_types set name = $3, description = $4, preview_path = $5, needs_review = $6, changed_at = now(), changed_by = $7
+        "update content_types set name = $3, plural = $4, description = $5, preview_path = $6, needs_review = $7,
+             changed_at = now(), changed_by = $8
          where project_id = $1 and id = $2",
     )
     .bind(db.project)
     .bind(id)
-    .bind(name)
-    .bind(description)
-    .bind(preview_path)
-    .bind(needs_review)
+    .bind(new.name)
+    .bind(new.plural)
+    .bind(new.description)
+    .bind(new.preview_path)
+    .bind(new.needs_review)
     .bind(by)
     .execute(&mut **db)
     .await?;
     Ok(())
+}
+
+/// Returns false when it was in that state already.
+pub async fn archive(
+    db: &mut ProjectDb,
+    id: TypeId,
+    archived: bool,
+    by: UserId,
+) -> Result<bool, Error> {
+    let done = sqlx::query(
+        "update content_types set archived_at = case when $3 then now() end, changed_at = now(), changed_by = $4
+         where project_id = $1 and id = $2 and (archived_at is not null) <> $3",
+    )
+    .bind(db.project)
+    .bind(id)
+    .bind(archived)
+    .bind(by)
+    .execute(&mut **db)
+    .await?;
+    Ok(done.rows_affected() == 1)
 }
 
 /// Returns false when it has entries, also deleted ones that can still come back.

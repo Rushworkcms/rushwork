@@ -97,7 +97,14 @@ pub fn seen(work: &Work, target: &Schema) -> Result<String, Error> {
         changes.collect::<Vec<_>>(),
         &work.entries,
     );
-    let all = serde_json::to_vec(&all).map_err(|_| Error::Internal)?;
+    fingerprint(&all)
+}
+
+/// The same for the same content, and different as soon as anything in it is.
+pub(in crate::modules::content) fn fingerprint(
+    of: &impl serde::Serialize,
+) -> Result<String, Error> {
+    let all = serde_json::to_vec(of).map_err(|_| Error::Internal)?;
     let mut text = String::with_capacity(64);
     for byte in Sha256::digest(all) {
         text.push_str(&format!("{byte:02x}"));

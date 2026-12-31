@@ -122,6 +122,7 @@ const PERMISSIONS = [
   "webhooks.manage",
   "apps.manage",
   "types.manage",
+  "types.publish",
   "content.read",
   "content.create",
   "content.update",

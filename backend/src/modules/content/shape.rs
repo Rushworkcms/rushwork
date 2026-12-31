@@ -229,7 +229,7 @@ impl Shape {
         }
     }
 
-    fn names(&self) -> Vec<&str> {
+    pub fn names(&self) -> Vec<&str> {
         match self {
             Self::Reference { types, .. } => types.iter().map(String::as_str).collect(),
             _ => self.components(),
@@ -439,11 +439,15 @@ pub(super) mod tests {
                         kind,
                         key: key.to_owned(),
                         name: key.to_owned(),
+                        plural: None,
                         description: String::new(),
                         preview_path: None,
                         needs_review: false,
                         fields,
                         entries: 0,
+                        version: 1,
+                        changed_at: None,
+                        archived_at: None,
                     };
                     (key.to_owned(), found)
                 })

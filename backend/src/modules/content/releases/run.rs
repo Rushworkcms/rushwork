@@ -16,7 +16,7 @@ use crate::{
         audit::{self, Action},
         auth::domain::ids::UserId,
         content::{
-            entries,
+            changes, drafts, entries,
             publishing::{self, Publication, Wanted},
             types,
         },
@@ -130,7 +130,14 @@ async fn write(
     checked: &Checked,
 ) -> Result<(), Error> {
     if !work.types.is_empty() && work.to.kind != EnvironmentKind::Development {
+        let before = types::schema_in(db, work.to.id, work.to.kind).await?;
         types::release(db, work.to.id, id, by, checked.types.released()).await?;
+        for new in &work.types {
+            // The release may move only the type, and leave entries there that hold a value from before.
+            let old = before.by_id(new.id);
+            let private = old.map(|old| changes::newly_private(new, old));
+            drafts::take_out(db, work.to.id, new, &private.unwrap_or_default()).await?;
+        }
     }
     // They are sorted, so two releases take them in the same order.
     for (of, language, slug) in &checked.addresses {

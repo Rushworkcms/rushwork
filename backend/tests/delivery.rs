@@ -1283,9 +1283,12 @@ async fn websites_get_the_same_answers_after_the_update() {
     let (name, owner_url) = Test::before(18).await;
     site.test.copy_to(&name).await;
     let mut owner = sqlx::PgConnection::connect(&owner_url).await.unwrap();
-    // A copy from before knows nothing of slots.
+    // A copy from before knows nothing of slots, and no role had a right of its own for publishing types.
     sqlx::raw_sql(
-        "alter table environment_types no force row level security;
+        "alter table role_permissions no force row level security;
+         delete from role_permissions where permission = 'types.publish';
+         alter table role_permissions force row level security;
+         alter table environment_types no force row level security;
          update environment_types set types = (select jsonb_agg(of - 'slots') from jsonb_array_elements(types) of);
          alter table environment_types force row level security;",
     )
@@ -1299,6 +1302,12 @@ async fn websites_get_the_same_answers_after_the_update() {
     site.owner = site.test.browser();
     let copies = "select count(*) from environment_types where types::text like '%slot%'";
     assert_eq!(site.test.really(copies).await, 0);
+    let given = "select count(*) filter (where permission = 'types.publish') * 100 + count(*) filter (where permission = 'types.manage') from role_permissions";
+    assert_eq!(
+        site.test.really(given).await,
+        202,
+        "two roles had the first"
+    );
     let mut after = Vec::new();
     for key in [&own, &live] {
         for path in questions {

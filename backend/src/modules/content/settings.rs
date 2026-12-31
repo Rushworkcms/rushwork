@@ -134,8 +134,9 @@ impl Settings {
     }
 }
 
-/// The first condition of this type that cannot work, with the key of its field.
-pub fn conditions(of: &ContentType) -> Result<(), (&str, &'static str)> {
+/// The conditions of this type that cannot work, each with its field.
+pub fn conditions(of: &ContentType) -> Vec<(&Field, &'static str)> {
+    let mut wrong = Vec::new();
     let active = || of.fields.iter().filter(|field| field.active());
     for field in active() {
         let Some(condition) = &field.settings.visible_when else {
@@ -157,9 +158,9 @@ pub fn conditions(of: &ContentType) -> Result<(), (&str, &'static str)> {
                 _ => Err("not_possible"),
             },
         };
-        answer.map_err(|problem| (field.key.as_str(), problem))?;
+        wrong.extend(answer.err().map(|problem| (field, problem)));
     }
-    Ok(())
+    wrong
 }
 
 impl Field {

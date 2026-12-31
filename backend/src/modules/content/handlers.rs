@@ -9,7 +9,9 @@ use serde_json::Map;
 use uuid::Uuid;
 
 use super::{
+    builder,
     document::{self, Checked, Problem, Purpose},
+    drafts,
     dto::{
         AddField, AddLanguage, AddType, ChangeField, ChangeType, CheckEntry, ContentType,
         ContentTypes, CreateEntry, Document, DocumentQuery, Entries, EntriesQuery, Entry, Field,
@@ -22,7 +24,7 @@ use super::{
     settings::{self as field_settings, Settings},
     shape::{self, Schema, Shape},
     stored::Stored,
-    types::{self, FieldValues},
+    types::{self, Details, FieldValues, NewType},
 };
 use crate::{
     App,
@@ -56,7 +58,7 @@ pub fn sentence(text: &str) -> Result<String, &'static str> {
         .ok_or("invalid_name")
 }
 
-async fn may_see_types(access: &ProjectAccess) -> Result<(), Error> {
+pub(super) async fn may_see_types(access: &ProjectAccess) -> Result<(), Error> {
     if access.has(Permission::TypesManage) {
         return Ok(());
     }
@@ -68,8 +70,14 @@ fn by_id(schema: Schema, id: TypeId) -> Result<ContentType, Error> {
     found.ok_or(Error::NotFound)
 }
 
+/// Missing and empty both mean that there is none.
+fn plural(text: Option<&str>) -> Result<Option<String>, &'static str> {
+    let text = text.map(str::trim).filter(|text| !text.is_empty());
+    text.map(fields::name).transpose()
+}
+
 /// The type as it is now, for the answer of every change.
-async fn done(mut db: ProjectDb, id: TypeId) -> Result<Json<ContentType>, Error> {
+pub(super) async fn done(mut db: ProjectDb, id: TypeId) -> Result<Json<ContentType>, Error> {
     let found = by_id(types::schema(&mut db).await?, id)?;
     db.commit().await?;
     Ok(Json(found))
@@ -97,9 +105,14 @@ pub async fn list_types(
         }
         None => types::schema(&mut db).await?,
     };
+    let drafts = if query.environment.is_none() && access.has(Permission::TypesManage) {
+        drafts::notes(&mut db, &schema).await?
+    } else {
+        Vec::new()
+    };
     let mut types: Vec<_> = schema.0.into_values().collect();
     types.sort_by_cached_key(|found| found.name.to_lowercase());
-    Ok(Json(ContentTypes { types }))
+    Ok(Json(ContentTypes { types, drafts }))
 }
 
 /// Add a content type or a component. It starts without fields.
@@ -120,8 +133,10 @@ pub async fn add_type(
     let mut form = Form::default();
     let key = form.read("key", shape::type_key(&input.key));
     let name = form.read("name", fields::name(&input.name));
+    let plural = form.read("plural", plural(input.plural.as_deref()));
     let description = form.read("description", sentence(&input.description));
-    let (Some(key), Some(name), Some(description)) = (key, name, description) else {
+    let (Some(key), Some(name), Some(plural), Some(description)) = (key, name, plural, description)
+    else {
         return Err(form.refuse());
     };
     let mut db = access.db_to_change().await?;
@@ -130,6 +145,11 @@ pub async fn add_type(
     if schema.get(&key).is_some() {
         return Err(Error::InvalidFields(vec![("key", "taken")]));
     }
+    let model = input.copy_of.map(|id| {
+        let model = schema.by_id(id);
+        model.ok_or_else(|| Error::InvalidFields(vec![("copy_of", "unknown")]))
+    });
+    let model = model.transpose()?;
     if schema.0.len() >= types::MOST_TYPES {
         return Err(Error::Conflict(
             "too_many",
@@ -139,19 +159,22 @@ pub async fn add_type(
     // Components are part of an entry, so nobody reviews them by themselves.
     let needs_review =
         input.kind != TypeKind::Component && settings::content(&mut db).await?.needs_review;
-    let id = types::add(
-        &mut db,
-        input.kind,
-        &key,
-        &name,
-        &description,
+    let new = NewType {
+        kind: input.kind,
+        key: &key,
+        name: &name,
+        plural: plural.as_deref(),
+        description: &description,
         needs_review,
-        access.user(),
-    )
-    .await?;
+    };
+    let id = types::add(&mut db, new, access.user()).await?;
     access
         .record(&mut db, Action::TypeCreated, ("type", id.0))
         .await?;
+    if let Some(model) = model {
+        let made = by_id(types::schema(&mut db).await?, id)?;
+        builder::copy(&access, &mut db, model, &made).await?;
+    }
     Ok((StatusCode::CREATED, done(db, id).await?))
 }
 
@@ -177,21 +200,27 @@ pub async fn change_type(
     let path = input.preview_path.as_deref().map(str::trim);
     let path = path.filter(|path| !path.is_empty());
     let path = form.read("preview_path", path.map(preview::path).transpose());
-    let (Some(name), Some(description), Some(path)) = (name, description, path) else {
+    let several = form.read("plural", plural(input.plural.as_deref()));
+    let (Some(name), Some(several), Some(description), Some(path)) =
+        (name, several, description, path)
+    else {
         return Err(form.refuse());
     };
     let mut db = access.db_to_change().await?;
-    by_id(types::schema(&mut db).await?, id)?;
-    types::change(
-        &mut db,
-        id,
-        &name,
-        &description,
-        path.as_deref(),
-        input.needs_review,
-        access.user(),
-    )
-    .await?;
+    let of = by_id(types::schema(&mut db).await?, id)?;
+    let several = if input.plural.is_some() {
+        several
+    } else {
+        of.plural
+    };
+    let new = Details {
+        name: &name,
+        plural: several.as_deref(),
+        description: &description,
+        preview_path: path.as_deref(),
+        needs_review: input.needs_review,
+    };
+    types::change(&mut db, id, new, access.user()).await?;
     access
         .record(&mut db, Action::TypeChanged, ("type", id.0))
         .await?;
@@ -214,7 +243,7 @@ pub async fn field_kinds(access: ProjectAccess) -> Result<Json<FieldKinds>, Erro
 /// What websites get of a type, as a JSON Schema (draft 2020-12). Private fields are not in it.
 ///
 /// Needs `content.read` or `types.manage`.
-#[utoipa::path(get, path = "/api/v1/projects/{project}/types/{type_id}/schema", tag = "Content types", params(("project" = String, Path), ("type_id" = TypeId, Path)), responses(
+#[utoipa::path(get, path = "/api/v1/projects/{project}/types/{type_id}/schema", tag = "Content types", params(("project" = String, Path), ("type_id" = TypeId, Path), TypesQuery), responses(
     (status = 200, body = Object, description = "The schema of `content` in an answer of the Delivery API"),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
     (status = 404, body = ErrorBody)
@@ -222,10 +251,17 @@ pub async fn field_kinds(access: ProjectAccess) -> Result<Json<FieldKinds>, Erro
 pub async fn read_schema(
     access: ProjectAccess,
     Id(id): Id<TypeId>,
+    Query(query): Query<TypesQuery>,
 ) -> Result<Json<serde_json::Value>, Error> {
     may_see_types(&access).await?;
     let mut db = access.db().await?;
-    let schema = types::schema(&mut db).await?;
+    let schema = match query.environment {
+        Some(kind) => {
+            let environment = open_environment(&mut db, kind).await?;
+            types::schema_in(&mut db, environment, kind).await?
+        }
+        None => types::schema(&mut db).await?,
+    };
     let of = schema.by_id(id).ok_or(Error::NotFound)?;
     Ok(Json(json_schema::of_type(&schema, of)))
 }
@@ -308,12 +344,12 @@ fn fits(schema: &Schema, of: &ContentType, shape: &Shape) -> Result<(), &'static
 
 /// Add a field at the end. Entries that exist are empty there.
 ///
-/// Needs `types.manage`.
+/// The type gets a new version at once. Needs `types.manage` and `types.publish`.
 #[utoipa::path(post, path = "/api/v1/projects/{project}/types/{type_id}/fields", tag = "Content types", params(("project" = String, Path), ("type_id" = TypeId, Path)), request_body = AddField, responses(
     (status = 201, body = ContentType),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
     (status = 404, body = ErrorBody),
-    (status = 409, body = ErrorBody, description = "`too_many` or `project_archived`"),
+    (status = 409, body = ErrorBody, description = "`draft_open`: publish or discard the draft first. `type_archived`. `too_many` or `project_archived`"),
     (status = 422, body = ErrorBody, description = "`invalid_fields`")
 ))]
 pub async fn add_field(
@@ -321,12 +357,13 @@ pub async fn add_field(
     Id(id): Id<TypeId>,
     Json(input): Json<AddField>,
 ) -> Result<(StatusCode, Json<ContentType>), Error> {
-    access.may_change(Permission::TypesManage).await?;
+    access.may_publish_types().await?;
     let mut db = access.db_to_change().await?;
     types::lock(&mut db).await?;
     let schema = types::schema(&mut db).await?;
     let of = schema.0.values().find(|found| found.id == id);
     let of = of.ok_or(Error::NotFound)?;
+    builder::may_change_fields(&mut db, of).await?;
     if of.fields.len() >= types::MOST_FIELDS {
         return Err(Error::Conflict(
             "too_many",
@@ -375,8 +412,11 @@ async fn fit_together(db: &mut ProjectDb) -> Result<(), Error> {
     let schema = types::schema(db).await?;
     let nests = schema.nests_well();
     nests.map_err(|problem| Error::InvalidFields(vec![("shape", problem)]))?;
-    let conditions = schema.0.values().try_for_each(field_settings::conditions);
-    conditions.map_err(|(_, problem)| Error::InvalidFields(vec![("visible_when", problem)]))
+    let mut wrong = schema.0.values().flat_map(field_settings::conditions);
+    match wrong.next() {
+        Some((_, problem)) => Err(Error::InvalidFields(vec![("visible_when", problem)])),
+        None => Ok(()),
+    }
 }
 
 /// The type of a field, and where in it the field is.
@@ -390,12 +430,12 @@ fn holder(schema: &Schema, id: FieldId) -> Result<(&ContentType, &super::dto::Fi
 
 /// Change a field. Its key and its kind stay.
 ///
-/// Needs `types.manage`.
+/// The type gets a new version at once. Needs `types.manage` and `types.publish`.
 #[utoipa::path(patch, path = "/api/v1/projects/{project}/fields/{field_id}", tag = "Content types", params(("project" = String, Path), ("field_id" = FieldId, Path)), request_body = ChangeField, responses(
     (status = 200, body = ContentType),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
     (status = 404, body = ErrorBody),
-    (status = 409, body = ErrorBody, description = "`project_archived`"),
+    (status = 409, body = ErrorBody, description = "`draft_open`: publish or discard the draft first. `type_archived`. `project_archived`"),
     (status = 422, body = ErrorBody, description = "`invalid_fields`")
 ))]
 pub async fn change_field(
@@ -403,11 +443,12 @@ pub async fn change_field(
     Id(id): Id<FieldId>,
     Json(input): Json<ChangeField>,
 ) -> Result<Json<ContentType>, Error> {
-    access.may_change(Permission::TypesManage).await?;
+    access.may_publish_types().await?;
     let mut db = access.db_to_change().await?;
     types::lock(&mut db).await?;
     let schema = types::schema(&mut db).await?;
     let (of, field) = holder(&schema, id)?;
+    builder::may_change_fields(&mut db, of).await?;
     let component = of.kind == TypeKind::Component;
     let mut form = Form::default();
     let read = read_field(&mut form, None, &input.name, &input.help);
@@ -450,17 +491,18 @@ async fn set_retired(
     id: FieldId,
     retired: bool,
 ) -> Result<Json<ContentType>, Error> {
-    access.may_change(Permission::TypesManage).await?;
+    access.may_publish_types().await?;
     let mut db = access.db_to_change().await?;
     types::lock(&mut db).await?;
     let schema = types::schema(&mut db).await?;
     let (of, _) = holder(&schema, id)?;
+    builder::may_change_fields(&mut db, of).await?;
     if types::retire_field(&mut db, id, retired).await? {
         let schema = types::schema(&mut db).await?;
         if schema
             .0
             .values()
-            .any(|of| field_settings::conditions(of).is_err())
+            .any(|of| !field_settings::conditions(of).is_empty())
         {
             return Err(Error::Conflict(
                 "in_use",
@@ -480,12 +522,12 @@ async fn set_retired(
 
 /// Hide a field from editors and websites. Its values are kept.
 ///
-/// Needs `types.manage`.
+/// The type gets a new version at once. Needs `types.manage` and `types.publish`.
 #[utoipa::path(post, path = "/api/v1/projects/{project}/fields/{field_id}/retire", tag = "Content types", params(("project" = String, Path), ("field_id" = FieldId, Path)), responses(
     (status = 200, body = ContentType),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
     (status = 404, body = ErrorBody),
-    (status = 409, body = ErrorBody, description = "`project_archived`")
+    (status = 409, body = ErrorBody, description = "`draft_open`: publish or discard the draft first. `type_archived`. `project_archived`")
 ))]
 pub async fn retire_field(
     access: ProjectAccess,
@@ -496,12 +538,12 @@ pub async fn retire_field(
 
 /// Bring a retired field back, with its values.
 ///
-/// Needs `types.manage`.
+/// The type gets a new version at once. Needs `types.manage` and `types.publish`.
 #[utoipa::path(post, path = "/api/v1/projects/{project}/fields/{field_id}/restore", tag = "Content types", params(("project" = String, Path), ("field_id" = FieldId, Path)), responses(
     (status = 200, body = ContentType),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
     (status = 404, body = ErrorBody),
-    (status = 409, body = ErrorBody, description = "`project_archived`")
+    (status = 409, body = ErrorBody, description = "`draft_open`: publish or discard the draft first. `type_archived`. `project_archived`")
 ))]
 pub async fn restore_field(
     access: ProjectAccess,
@@ -512,22 +554,23 @@ pub async fn restore_field(
 
 /// Put the fields into another order.
 ///
-/// Needs `types.manage`.
+/// The type gets a new version at once. Needs `types.manage` and `types.publish`.
 #[utoipa::path(post, path = "/api/v1/projects/{project}/types/{type_id}/order", tag = "Content types", params(("project" = String, Path), ("type_id" = TypeId, Path)), request_body = Order, responses(
     (status = 200, body = ContentType),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
     (status = 404, body = ErrorBody),
-    (status = 409, body = ErrorBody, description = "`changed_meanwhile`: a field is missing or new. Or `project_archived`")
+    (status = 409, body = ErrorBody, description = "`draft_open`: publish or discard the draft first. `type_archived`. `changed_meanwhile`: a field is missing or new. Or `project_archived`")
 ))]
 pub async fn order_fields(
     access: ProjectAccess,
     Id(id): Id<TypeId>,
     Json(input): Json<Order>,
 ) -> Result<Json<ContentType>, Error> {
-    access.may_change(Permission::TypesManage).await?;
+    access.may_publish_types().await?;
     let mut db = access.db_to_change().await?;
     types::lock(&mut db).await?;
     let of = by_id(types::schema(&mut db).await?, id)?;
+    builder::may_change_fields(&mut db, &of).await?;
     let given: BTreeSet<Uuid> = input.fields.iter().map(|field| field.0).collect();
     let known: BTreeSet<Uuid> = of.fields.iter().map(|field| field.id.0).collect();
     if given != known || given.len() != input.fields.len() {
@@ -538,7 +581,7 @@ pub async fn order_fields(
     done(db, id).await
 }
 
-fn changed_meanwhile() -> Error {
+pub(super) fn changed_meanwhile() -> Error {
     Error::Conflict(
         "changed_meanwhile",
         "Someone saved a newer version while you were working.",
@@ -833,6 +876,17 @@ async fn save(
     Err(Error::InvalidContent(vec![Problem::new(path, "taken")]))
 }
 
+/// Whoever fills in a form for an older version sees other fields than the ones that count now.
+fn same_type(of: &ContentType, version: Option<i32>) -> Result<(), Error> {
+    if version.is_none_or(|version| version == of.version) {
+        return Ok(());
+    }
+    Err(Error::Conflict(
+        "type_changed",
+        "The content type has a newer version. Read it before you save.",
+    ))
+}
+
 /// Create an entry in the main language.
 ///
 /// Needs `content.create`.
@@ -840,7 +894,7 @@ async fn save(
     (status = 201, body = Entry),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
     (status = 404, body = ErrorBody),
-    (status = 409, body = ErrorBody, description = "`already_exists`: this type has only one entry. Or `project_archived`"),
+    (status = 409, body = ErrorBody, description = "`already_exists`: this type has only one entry. `type_archived`, `type_changed` or `project_archived`"),
     (status = 422, body = ErrorBody, description = "`invalid_content` with a list of `problems`, or `invalid_fields`"),
     (status = 429, body = ErrorBody, description = "`too_many`")
 ))]
@@ -858,6 +912,13 @@ pub async fn create(
         .get(&input.r#type)
         .filter(|of| of.kind != TypeKind::Component)
         .ok_or_else(|| Error::InvalidFields(vec![("type", "unknown")]))?;
+    if of.archived_at.is_some() {
+        return Err(Error::Conflict(
+            "type_archived",
+            "This type is archived, so it takes no new entries.",
+        ));
+    }
+    same_type(of, input.type_version)?;
     let single = of.kind == TypeKind::Single;
     let id = entries::create(&mut db, of.id, single, access.user())
         .await?
@@ -902,10 +963,10 @@ pub async fn read_document(
     let main = types::is_main(&mut db, &query.language).await?;
     let main = main.ok_or(Error::NotFound)?;
     let found = entries::document(&mut db, id, &query.language, query.number).await?;
+    let schema = types::schema(&mut db).await?;
+    let of = schema.get(&entry.r#type).ok_or(Error::Internal)?;
     let (number, document) = match found {
         Some((number, document)) => {
-            let schema = types::schema(&mut db).await?;
-            let of = schema.get(&entry.r#type).ok_or(Error::Internal)?;
             let mut document = document.read(&schema, of);
             if !main {
                 document.retain(|key, _| {
@@ -922,6 +983,7 @@ pub async fn read_document(
     Ok(Json(Document {
         language: query.language,
         number,
+        type_version: of.version,
         document,
     }))
 }
@@ -974,7 +1036,7 @@ pub async fn check_entry(
     (status = 200, body = Document),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
     (status = 404, body = ErrorBody),
-    (status = 409, body = ErrorBody, description = "`changed_meanwhile`, `entry_deleted` or `project_archived`"),
+    (status = 409, body = ErrorBody, description = "`changed_meanwhile`, `type_changed`, `entry_deleted` or `project_archived`"),
     (status = 422, body = ErrorBody, description = "`invalid_content` with a list of `problems`"),
     (status = 429, body = ErrorBody, description = "`too_many`")
 ))]
@@ -995,7 +1057,8 @@ pub async fn save_document(
     let main = types::is_main(&mut db, &input.language).await?;
     let main = main.ok_or_else(|| Error::InvalidFields(vec![("language", "unknown")]))?;
     let schema = types::schema(&mut db).await?;
-    let of = schema.0.values().find(|of| of.id == head.type_id);
+    let of = schema.by_id(head.type_id).ok_or(Error::Internal)?;
+    same_type(of, input.type_version)?;
     let draft = Draft {
         entry: id,
         language: &input.language,
@@ -1003,7 +1066,6 @@ pub async fn save_document(
         number: input.number,
         document: &input.document,
     };
-    let of = of.ok_or(Error::Internal)?;
     save(&access, &mut db, of, &schema, draft, Event::EntrySaved).await?;
     let saved = entries::document(&mut db, id, &input.language, None).await?;
     let (number, document) = saved.ok_or(Error::Internal)?;
@@ -1013,6 +1075,7 @@ pub async fn save_document(
     Ok(Json(Document {
         language: input.language,
         number,
+        type_version: of.version,
         document,
     }))
 }

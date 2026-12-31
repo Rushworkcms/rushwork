@@ -196,13 +196,9 @@ impl Check<'_> {
         here: &dyn Fn(&Field) -> bool,
     ) -> Map<String, Value> {
         for name in given.keys().filter(|name| !name.starts_with('_')) {
-            match of.fields.iter().find(|field| field.key == *name) {
-                None => self.at(name, |check| check.problem("unknown_field")),
-                // A field that became shared can still have texts from before in other languages. Nobody shows them.
-                Some(field) if !here(field) && self.purpose == Purpose::Save => {
-                    self.at(name, |check| check.problem("main_language_only"));
-                }
-                Some(_) => {}
+            // A field that became shared can still have texts from before in other languages. They are left out below.
+            if !of.fields.iter().any(|field| field.key == *name) {
+                self.at(name, |check| check.problem("unknown_field"));
             }
         }
         let mut done = Map::new();
@@ -859,10 +855,9 @@ mod tests {
     #[test]
     fn other_languages_hold_only_their_own_values() {
         assert!(run(json!({ "headline": "Hallo" }), false, Purpose::Publish).is_ok());
-        let problems = run(json!({ "price": 3 }), false, Purpose::Save)
-            .err()
-            .unwrap();
-        assert_eq!(problems, [("price".to_owned(), "main_language_only")]);
+        // One that was written before the field counted for all languages is left out.
+        let checked = run(json!({ "price": 3 }), false, Purpose::Save);
+        assert!(checked.unwrap().document.is_empty());
     }
 
     #[test]

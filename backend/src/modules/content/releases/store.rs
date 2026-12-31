@@ -162,7 +162,9 @@ pub async fn approvals(
     let rows: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
         "select r.entry_id, r.language, a.name from unnest($2::uuid[], $3::text[], $4::integer[]) w (entry, language, number)
          join reviews r on r.project_id = $1 and r.entry_id = w.entry and r.language = w.language and r.number = w.number
-         left join actors a on a.id = r.decided_by where r.state = 'approved'",
+         join entries e on e.project_id = r.project_id and e.id = r.entry_id
+         join content_types t on t.project_id = e.project_id and t.id = e.type_id
+         left join actors a on a.id = r.decided_by where r.state = 'approved' and r.values_changed_in = t.values_changed_in",
     )
     .bind(db.project)
     .bind(moving.iter().map(|one| one.entry).collect::<Vec<_>>())

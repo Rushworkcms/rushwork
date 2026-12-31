@@ -424,28 +424,23 @@ async fn a_language_holds_its_own_values_only() {
         .get(&format!("/entries/{entry}/document?language=de-CH"))
         .await;
     assert_eq!(empty.body["number"], 0);
-    let shared = site
-        .save(
-            &entry,
-            "de-CH",
-            0,
-            json!({ "headline": "Eins", "price": 4 }),
-        )
-        .await;
-    assert_eq!(
-        problems(&shared),
-        [("price".to_owned(), "main_language_only".to_owned())]
-    );
-    // The same address is fine in another language.
+    // The same address is fine in another language. What counts for all of them stays with the main one.
     let saved = site
         .save(
             &entry,
             "de-CH",
             0,
-            json!({ "headline": "Eins", "address": "one" }),
+            json!({ "headline": "Eins", "address": "one", "price": 4 }),
         )
         .await;
     assert_eq!(saved.status, 200, "{saved:?}");
+    let own = site
+        .get(&format!("/entries/{entry}/document?language=de-CH"))
+        .await;
+    assert_eq!(
+        own.body["document"],
+        json!({ "headline": "Eins", "address": "one" })
+    );
     let unknown = site.save(&entry, "fr", 0, json!({})).await;
     assert_eq!(unknown.body["error"]["fields"]["language"], "unknown");
     let read = site.get(&format!("/entries/{entry}")).await;

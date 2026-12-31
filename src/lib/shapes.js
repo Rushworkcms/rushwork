@@ -53,7 +53,6 @@ export const PROBLEMS = {
   taken_live:
     "Another entry is on the website at this address. Publish that one with its new address first, or take it offline.",
   not_released: "This fits only the newest content type. Release the type first, or change the value.",
-  main_language_only: "This value belongs to the main language.",
   not_allowed: "This text has formatting that cannot be stored. Paste it again without formatting.",
   too_deep: "This is nested too deeply.",
   too_many_blocks: "This text has too many blocks. Remove some.",

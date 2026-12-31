@@ -52,6 +52,12 @@ All of them have status `409`, because the request was right but the project is 
 | `in_use`                   | Entries, types or fields still use it                                                            |
 | `is_share_picture`         | This picture is the share picture in the settings of the project. Choose another one there first |
 | `has_entries`              | Something that is possible only without entries. Deleted entries count for 30 days               |
+| `type_changed`             | The type of this entry has a newer version. Read the type and the entry again                    |
+| `type_archived`            | The type takes no new entries and no changes. Reopen it first                                    |
+| `not_archived`             | The type is not archived, so it cannot be reopened                                               |
+| `not_for_components`       | Only types with entries of their own can be archived                                             |
+| `draft_open`               | The type has a draft. Publish or discard it before you change single fields                      |
+| `no_changes`               | The draft is the same as the newest version                                                      |
 | `entry_deleted`            | Restore the entry first                                                                          |
 | `still_live`               | The entry is published. Take it offline first                                                    |
 | `main_language_first`      | Publish the main language before the others                                                      |

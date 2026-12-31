@@ -1376,8 +1376,30 @@ fn changes() -> Vec<(&'static str, &'static str, Value)> {
         ),
         ("DELETE", "/types/{type_id}", nothing.clone()),
         ("PATCH", "/types/{type_id}", json!({ "name": "Article" })),
+        ("POST", "/types/{type_id}/archive", nothing.clone()),
+        (
+            "DELETE",
+            "/types/{type_id}/draft?revision=1",
+            nothing.clone(),
+        ),
+        (
+            "PUT",
+            "/types/{type_id}/draft",
+            json!({ "revision": 0, "based_on": 1, "fields": [] }),
+        ),
+        (
+            "POST",
+            "/types/{type_id}/draft/from/{number}",
+            json!({ "revision": 0 }),
+        ),
         ("POST", "/types/{type_id}/fields", field),
         ("POST", "/types/{type_id}/order", json!({ "fields": [] })),
+        (
+            "POST",
+            "/types/{type_id}/publish",
+            json!({ "revision": 1, "seen": "" }),
+        ),
+        ("POST", "/types/{type_id}/reopen", nothing.clone()),
         (
             "POST",
             "/webhook-messages/{message_id}/again",
@@ -1419,11 +1441,18 @@ async fn nothing_is_saved_after_archiving() {
     owner.add_phone().await;
     let project = owner.project("Example site").await;
 
-    // A new route that changes something has to join the list. These four are about the state itself.
-    let state = ["", "/archive", "/reopen", "/restore"];
+    // A new route that changes something has to join the list. The first four are about the state itself,
+    // and the last one reads for seconds, so it holds nothing.
+    let state = [
+        "",
+        "/archive",
+        "/reopen",
+        "/restore",
+        "/types/{type_id}/draft/check",
+    ];
     let mut known: Vec<_> = changes()
         .iter()
-        .map(|(method, path, _)| format!("{method} {path}"))
+        .map(|(method, path, _)| format!("{method} {}", path.split('?').next().unwrap()))
         .collect();
     let mut all: Vec<_> = all_routes()
         .into_iter()

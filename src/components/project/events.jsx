@@ -1,4 +1,5 @@
 import {
+  ArchiveIcon,
   ArrowsLeftRightIcon,
   ArticleIcon,
   BrowserIcon,
@@ -74,6 +75,11 @@ const ACTIONS = {
   "type.created": [TextColumnsIcon, "Content type created"],
   "type.changed": [TextColumnsIcon, "Content type renamed"],
   "type.deleted": [TextColumnsIcon, "Content type deleted"],
+  "type.draft_saved": [TextColumnsIcon, "Draft of a content type saved"],
+  "type.draft_discarded": [TextColumnsIcon, "Draft of a content type discarded"],
+  "type.published": [TextColumnsIcon, "Content type published"],
+  "type.archived": [ArchiveIcon, "Content type archived"],
+  "type.reopened": [TextColumnsIcon, "Content type reopened"],
   "field.added": [TextColumnsIcon, "Field added"],
   "field.changed": [TextColumnsIcon, "Field changed"],
   "field.retired": [TextColumnsIcon, "Field retired"],

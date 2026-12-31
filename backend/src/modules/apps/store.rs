@@ -178,7 +178,7 @@ pub async fn environments(
 }
 
 /// Empty when no app of this project has this ID.
-async fn permissions(db: &mut ProjectDb, id: UserId) -> Result<BTreeSet<Permission>, Error> {
+pub async fn permissions(db: &mut ProjectDb, id: UserId) -> Result<BTreeSet<Permission>, Error> {
     let permissions: Option<Vec<String>> = sqlx::query_scalar(
         "select permissions from apps where project_id = $1 and id = $2 and removed_at is null",
     )
@@ -197,17 +197,6 @@ pub async fn may_publish(
 ) -> Result<bool, Error> {
     let permissions = permissions(db, id).await?;
     Ok(permissions.contains(&Permission::ContentPublish)
-        && environments(db, id.0).await?.contains(&kind))
-}
-
-/// For a release that an app started.
-pub async fn may_release_types(
-    db: &mut ProjectDb,
-    id: UserId,
-    kind: EnvironmentKind,
-) -> Result<bool, Error> {
-    let permissions = permissions(db, id).await?;
-    Ok(permissions.contains(&Permission::TypesManage)
         && environments(db, id.0).await?.contains(&kind))
 }
 

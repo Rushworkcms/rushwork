@@ -118,30 +118,36 @@ struct Released {
     named: Schema,
 }
 
-impl Released {
-    fn new(own: Schema, newest: &Schema) -> Self {
-        let mut named = own.clone();
-        for of in named.0.values_mut() {
-            let fields = newest.by_id(of.id).map(|of| &of.fields);
-            let names: BTreeMap<String, String> = of
-                .fields
-                .iter()
-                .filter_map(|field| {
-                    let now = fields?.iter().find(|now| now.id == field.id)?;
-                    Some((field.key.clone(), now.key.clone()))
-                })
-                .collect();
-            for field in &mut of.fields {
-                if let Some(now) = names.get(&field.key) {
-                    field.key.clone_from(now);
-                }
-                if let Some(condition) = &mut field.settings.visible_when
-                    && let Some(now) = names.get(&condition.field)
-                {
-                    condition.field.clone_from(now);
-                }
+/// The same types with the keys that their fields have in the newest ones.
+pub(super) fn with_newest_keys(own: &Schema, newest: &Schema) -> Schema {
+    let mut named = own.clone();
+    for of in named.0.values_mut() {
+        let fields = newest.by_id(of.id).map(|of| &of.fields);
+        let names: BTreeMap<String, String> = of
+            .fields
+            .iter()
+            .filter_map(|field| {
+                let now = fields?.iter().find(|now| now.id == field.id)?;
+                Some((field.key.clone(), now.key.clone()))
+            })
+            .collect();
+        for field in &mut of.fields {
+            if let Some(now) = names.get(&field.key) {
+                field.key.clone_from(now);
+            }
+            if let Some(condition) = &mut field.settings.visible_when
+                && let Some(now) = names.get(&condition.field)
+            {
+                condition.field.clone_from(now);
             }
         }
+    }
+    named
+}
+
+impl Released {
+    fn new(own: Schema, newest: &Schema) -> Self {
+        let named = with_newest_keys(&own, newest);
         Self { own, named }
     }
 }

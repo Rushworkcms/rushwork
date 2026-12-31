@@ -886,7 +886,12 @@ async fn an_app_never_gets_more_than_its_maker() {
     let list = developer.get(&format!("{base}/apps")).await;
     assert_eq!(
         list.body["may_have"],
-        json!(["project.read", "types.manage", "content.read"])
+        json!([
+            "project.read",
+            "types.manage",
+            "types.publish",
+            "content.read"
+        ])
     );
     let body = json!({ "name": "App", "permissions": ["content.delete"] });
     expect(

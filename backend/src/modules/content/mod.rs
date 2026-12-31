@@ -1,8 +1,12 @@
 //! Content types, components, entries, their versions, and what is published of them.
 
+pub mod builder;
+pub mod changes;
 pub mod decimal;
 pub mod document;
+pub mod drafts;
 pub mod dto;
+pub mod effects;
 pub mod entries;
 pub mod handlers;
 pub mod json_schema;

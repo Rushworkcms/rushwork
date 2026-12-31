@@ -36,7 +36,8 @@ export const PERMISSION_GROUPS = [
     name: "Content",
     text: "What is written, and when it goes live.",
     items: [
-      ["types.manage", "Change content types and fields"],
+      ["types.manage", "Prepare content types and fields, and read how entries are built"],
+      ["types.publish", "Publish content types, and move them with a release"],
       ["content.read", "Read content"],
       ["content.create", "Write new content"],
       ["content.update", "Change content"],
@@ -61,13 +62,15 @@ const may = (project, permission) => project.state === "active" && project.permi
 // Production asks for a second right. The server decides. This only leaves out what it would refuse.
 export const mayPublishTo = (project, kind) =>
   may(project, "content.publish") && (kind !== "production" || may(project, "content.publish_production"));
+/** Whoever only prepares a type sees what it would do, and somebody else publishes it. */
+export const mayPublishTypes = (project) => may(project, "types.manage") && may(project, "types.publish");
 /** What may move there with a release. Development has no types of its own. */
 export function mayRelease(project, kind) {
   const publishes = mayPublishTo(project, kind);
   const reads = may(project, "content.read");
   return {
     entries: reads && publishes,
-    types: reads && kind !== "development" && may(project, "types.manage") && (kind !== "production" || publishes),
+    types: reads && kind !== "development" && mayPublishTypes(project) && (kind !== "production" || publishes),
   };
 }
 /** Whether there is any place that this person may release to. */
@@ -83,4 +86,5 @@ export const mayManageKeysOf = (project, kind) =>
 export const NEEDS = {
   "keys.manage_production": "keys.manage",
   "content.publish_production": "content.publish",
+  "types.publish": "types.manage",
 };

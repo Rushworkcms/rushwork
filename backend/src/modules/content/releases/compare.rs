@@ -125,7 +125,11 @@ pub fn types_between(from: &Schema, to: &Schema, newest: &Schema) -> Vec<TypeDif
 }
 
 /// The type itself and every component in it.
-fn with_components<'a>(schema: &'a Schema, key: &'a str, found: &mut BTreeSet<&'a str>) {
+pub(in crate::modules::content) fn with_components<'a>(
+    schema: &'a Schema,
+    key: &'a str,
+    found: &mut BTreeSet<&'a str>,
+) {
     if !found.insert(key) {
         return;
     }
