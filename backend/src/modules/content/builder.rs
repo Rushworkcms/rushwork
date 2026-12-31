@@ -320,7 +320,7 @@ fn named(
     }
     let own: BTreeSet<Uuid> = of.fields.iter().map(|field| field.id.0).collect();
     let mut seen = BTreeSet::new();
-    let mut fields = Vec::with_capacity(given.len());
+    let mut fields = Vec::new();
     for field in given {
         let id = field.id.unwrap_or_else(FieldId::new);
         let known = own.contains(&id.0) || before.iter().any(|field| field.id == id);
