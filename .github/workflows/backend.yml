@@ -52,4 +52,6 @@ jobs:
           RUSHWORK_DELIVERY_PASSWORD: ci-only
       - name: The committed API description is current
         run: cargo run --locked -- openapi | diff ../content/openapi.json -
+      - name: One test looks into a real video
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends ffmpeg
       - run: cargo test --locked -- --include-ignored
