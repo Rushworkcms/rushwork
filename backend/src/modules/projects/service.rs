@@ -172,8 +172,12 @@ pub async fn delete(member: &Member) -> Result<time::OffsetDateTime, Error> {
 pub async fn erase(database: &sqlx::PgPool, project: ProjectId) -> Result<(), Error> {
     let mut db = ProjectDb::open(database, project).await?;
     let files = media::store::all(&mut db).await?;
+    let copies = media::moves::all(&mut db).await?;
     if store::erase(&mut db).await? {
         media::service::erase(&mut db, &files).await?;
+        for (bucket, files) in copies {
+            media::service::erase_keys(&mut db, bucket, files).await?;
+        }
         let client = Client::on_the_server();
         let target = ("project", project.0);
         audit::record_in(&mut db, &client, Action::ProjectErased, None, target).await?;

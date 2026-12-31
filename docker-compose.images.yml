@@ -12,5 +12,8 @@ services:
     image: ${RUSHWORK_IMAGES:?}/server:${RUSHWORK_VERSION:?}
     pull_policy: missing
   worker: *server
+  probe:
+    build: !reset null
+    image: ${RUSHWORK_IMAGES:?}/probe:${RUSHWORK_VERSION:?}
   prepare-storage: *server
   migrate: *server

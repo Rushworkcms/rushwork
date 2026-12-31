@@ -3,15 +3,17 @@ title: Architecture
 description: The parts of an installation and what each one may do.
 ---
 
-| Part             | Does                                                                     | Never does                                                 |
-| ---------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| Caddy            | HTTPS, size and time limits                                              |                                                            |
-| Studio (Next.js) | Shows the screens                                                        | Decide permissions, read the database, hold a secret       |
-| Server (Rust)    | Answers both APIs and makes every decision                               |                                                            |
-| Worker (Rust)    | Emails, webhooks, planned changes, checking uploads, DNS checks, erasing | Answer requests                                            |
-| PostgreSQL       | Holds the truth, also the list of waiting jobs                           |                                                            |
-| Storage          | Holds uploaded files                                                     | Hold anything that is not public, except uploads for a day |
-| Redis            | Shares limits between servers                                            | Hold anything that must survive                            |
+| Part                  | Does                                                                     | Never does                                                      |
+| --------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| Caddy                 | HTTPS, size and time limits                                              |                                                                 |
+| Studio (Next.js)      | Shows the screens                                                        | Decide permissions, read the database, hold a secret            |
+| Server (Rust)         | Answers both APIs and makes every decision                               |                                                                 |
+| Worker (Rust)         | Emails, webhooks, planned changes, checking uploads, DNS checks, erasing | Answer requests                                                 |
+| PostgreSQL            | Holds the truth, also the list of waiting jobs                           |                                                                 |
+| Storage               | Holds uploaded files, the private ones apart from the public ones        | Give a private file to anyone without a signature of the server |
+| Probe (FFmpeg)        | Reads the length and a still picture from a video                        | Hold a secret, reach the internet or keep a file                |
+| ClamAV, if you use it | Looks for viruses                                                        | Reach anything but the worker and the lists of viruses          |
+| Redis                 | Shares limits between servers                                            | Hold anything that must survive                                 |
 
 The server and the worker are the same program with two commands, so you can run more of the one you need.
 
@@ -46,12 +48,16 @@ There are no plugins that run inside of the server, because such code could read
 
 Publishing copies a version into a table of its own. The delivery role can read that table and has no right to the one with drafts, so a mistake in a filter cannot show a draft. Only a preview and a key that includes drafts use the other role.
 
+Files work the same way. A checked file lies in a private bucket, and publishing copies it to the public one before anything online points to it. If publishing fails, the copy is removed again.
+
 ## When a part is down
 
 | Part        | What happens                                                                                                                |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------- |
 | Redis       | Everything works. Limits count in each server alone                                                                         |
 | Mail server | Jobs wait and are tried again. The screens say that emails are late                                                         |
-| Storage     | Files cannot be uploaded or shown. Everything else works                                                                    |
+| Storage     | Files cannot be uploaded or shown, and an entry with private files cannot be published. Everything else works               |
+| ClamAV      | New files wait. Files from before work                                                                                      |
+| Probe       | New videos have no still picture                                                                                            |
 | Worker      | Emails, webhooks, planned changes, uploads and DNS checks wait. A job that stopped halfway is taken over by the next worker |
 | PostgreSQL  | Everything answers "not available". Nobody gets in by accident                                                              |

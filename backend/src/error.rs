@@ -75,6 +75,9 @@ pub enum Error {
     /// A code and a sentence for something that cannot be done as things are now.
     #[error("{1}")]
     Conflict(&'static str, &'static str),
+    /// These files have to be copied to the other bucket first. Callers do that and try again, see `media::moves`.
+    #[error("The files are still being copied to their new place. Try again in a moment.")]
+    NeedsMove(Vec<uuid::Uuid>),
     #[error("{0}")]
     LimitReached(Full),
     #[error("This link was already used, or its time ran out.")]
@@ -117,6 +120,7 @@ impl Error {
             Self::BrowserRefused => (StatusCode::FORBIDDEN, "browser_refused"),
             Self::AddressNotAllowed => (StatusCode::FORBIDDEN, "address_not_allowed"),
             Self::Conflict(code, _) => (StatusCode::CONFLICT, code),
+            Self::NeedsMove(_) => (StatusCode::CONFLICT, "files_not_ready"),
             Self::LimitReached(_) => (StatusCode::CONFLICT, "limit_reached"),
             Self::LinkInvalid => (StatusCode::GONE, "link_invalid"),
             Self::TooMany(_) => (StatusCode::TOO_MANY_REQUESTS, "too_many"),

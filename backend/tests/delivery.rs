@@ -569,8 +569,8 @@ async fn others_come_as_deep_as_asked_and_circles_end() {
     let mut site = Site::new().await;
     site.test
         .as_owner(
-            "insert into media (project_id, id, name, file_name, folder, state, bytes, kind, content_type, extension, width, height, sizes, descriptions)
-             select id, '019b0000-0000-7000-8000-000000000001', 'Harbour.jpg', 'harbour', repeat('a', 32), 'ready', 5, 'image', 'image/jpeg', 'jpg', 900, 600, '{320}', '{\"en\": \"A harbour\"}'
+            "insert into media (project_id, id, name, file_name, folder, state, bytes, kind, content_type, extension, width, height, sizes, descriptions, visibility)
+             select id, '019b0000-0000-7000-8000-000000000001', 'Harbour.jpg', 'harbour', repeat('a', 32), 'ready', 5, 'image', 'image/jpeg', 'jpg', 900, 600, '{320}', '{\"en\": \"A harbour\"}', 'public'
              from projects returning 1",
         )
         .await;

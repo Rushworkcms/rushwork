@@ -5,14 +5,17 @@ description: Where uploads go, and how to use another S3 service.
 
 Pictures and other files are not in the database. They are in a storage that speaks S3. Both setups in these docs come with one, [SeaweedFS](https://github.com/seaweedfs/seaweedfs), so there is nothing to choose.
 
-## Two buckets
+## Three buckets
 
-| Bucket             | Who can read it               | What is in it                                        |
-| ------------------ | ----------------------------- | ---------------------------------------------------- |
-| `rushwork-uploads` | Only the worker               | Uploads that nobody has checked. Emptied after a day |
-| `rushwork-media`   | Everyone who knows an address | Files that passed the check                          |
+| Bucket             | Who can read it                                 | What is in it                                                        |
+| ------------------ | ----------------------------------------------- | -------------------------------------------------------------------- |
+| `rushwork-uploads` | Only the worker                                 | Uploads that nobody has checked. Emptied after a day                 |
+| `rushwork-private` | Who gets a signed address, which ends by itself | Files that passed the check and that nobody published, and the trash |
+| `rushwork-media`   | Everyone who knows an address                   | Files that something published shows, or that somebody made public   |
 
-A browser sends a file straight to the first bucket. The server signs an address for exactly one file of exactly one size, and it works for 15 minutes. The worker then checks the file and writes the result to the second bucket.
+A browser sends a file straight to the first bucket. The server signs an address for exactly one file of exactly one size, and it works for 15 minutes. Over 64 MB, a file goes in parts of 16 MB with an address for each. The worker then checks the file and writes the result to the second bucket. Publishing copies it to the third and removes it from the second.
+
+An address in the second bucket works for 30 minutes and only for one file. The server makes the copy when somebody publishes, so it needs a way to the storage, like the worker.
 
 ## On your computer
 
@@ -30,7 +33,7 @@ Files get their own hostname, `media.` plus the one of your CMS. A file that tri
 
 Any service with the S3 interface should work, such as Amazon S3 or Cloudflare R2. We test only with the one that comes with Rushwork.
 
-1. Create a key that may read, write and delete in two buckets.
+1. Create a key that may read, write and delete in three buckets.
 
 2. Write these into `backend/.env.production`:
 
@@ -41,24 +44,53 @@ Any service with the S3 interface should work, such as Amazon S3 or Cloudflare R
    STORAGE_KEY_ID=your-key-id
    STORAGE_SECRET_KEY='your-secret-key'
    STORAGE_UPLOAD_BUCKET=example-uploads
+   STORAGE_PRIVATE_BUCKET=example-private
    STORAGE_MEDIA_BUCKET=example-media
    MEDIA_URL=https://media.example.com
    RUSHWORK_MEDIA_ORIGINS="https://s3.eu-central-1.amazonaws.com https://media.example.com"
    ```
 
-   `MEDIA_URL` is the public address of the second bucket. The last line lets the Studio send files to the one address and show them from the other.
+   `MEDIA_URL` is the public address of the third bucket. The last line lets the Studio send files to the one address and show them from the other.
 
 3. Start again with `npm run production`. The service `prepare-storage` creates the buckets and sets their rules. Its log says when a service does not accept a rule, and what to set by hand:
 
    - The first bucket accepts `PUT` from the address of your CMS (CORS).
-   - Everyone may read single files in the second bucket, but not list them.
+   - Everyone may read single files in the third bucket, but not list them.
+   - Unfinished uploads in parts are removed after 2 days, and everything else in the first bucket after 10 days. The worker does that much earlier. This is for what it could not reach.
 
 <Warning>
 
-Never give the first bucket a public address. Nobody has checked what is in it.
+Never make the first two buckets public. Nobody has checked what is in the first one, and nobody published what is in the second.
 
 </Warning>
 
+An installation from before private files has only two buckets. When you update it, let your key use the third one too. Then `prepare-storage` creates it.
+
+## Look for viruses
+
+Rushwork can ask [ClamAV](https://www.clamav.net) about every file. It is off at first, because it needs about 1.5 GB of memory.
+
+1. Write these into `backend/.env.production`:
+
+   ```bash
+   COMPOSE_PROFILES=scanner
+   CLAMAV_ADDRESS=clamav:3310
+   ```
+
+2. Run `npm run production`. The first start fetches the lists of known viruses, which takes some minutes. Later, the scanner fetches new ones each day.
+
+From then on, a file is ready only after the scanner called it clean. While the scanner does not answer, new files wait and are asked about again for 7 days. Nothing passes without an answer. The scanner looks into files up to 2 GB, so `MEDIA_MAX_MB` can be at most 2000. It stops after 4 minutes, and then refuses the file. In our test, a busy computer with 4 processor cores managed 100 MB in half a minute, so try your largest files before you raise that limit.
+
+Files from before were not looked at. Their details say so, and **Look for viruses again** in the menu of a file changes that. A file with a virus goes to the trash at once, also when a website shows it.
+
+A scanner finds what is known. It cannot open archives and documents with a password, and it does not remove scripts from a PDF. So Rushwork never shows documents in the browser and only offers them as downloads.
+
+## Still pictures of videos
+
+The service `probe` finds out how long a video is and takes one still picture from it. It uses FFmpeg, a large program that reads formats which are hard to read safely. So it is a container of its own: without a secret, without the internet, and connected only to the worker, which gives it one file at a time.
+
+Without it, everything works, but videos have no still picture and no length. To leave it out, set `PROBE_URL=''`.
+
 ## Move to another storage
 
-Copy everything from the media bucket to the new one with the same names, then change the settings. The database holds only the names, so all addresses follow `MEDIA_URL`.
+Copy everything from the private and the media bucket to the new one with the same names, then change the settings. The database holds only the names, so all addresses follow `MEDIA_URL`.

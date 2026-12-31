@@ -28,7 +28,6 @@ use crate::{
     modules::{
         audit::Action,
         auth::domain::{fields, ids::UserId},
-        media,
         projects::{
             access::{Id, ProjectAccess, ProjectDb},
             ids::{EntryId, FieldId, TypeId},
@@ -700,17 +699,8 @@ async fn save(
     let mut files: Vec<Uuid> = checked.media.iter().map(|shown| shown.target).collect();
     files.sort_unstable();
     files.dedup();
-    let known = media::store::kinds_of(db, &files).await?;
-    let unknown = checked.media.into_iter().filter(|shown| {
-        !known
-            .get(&shown.target)
-            .is_some_and(|kind| shown.kinds.contains(kind))
-    });
     let mut missing = missing;
-    missing.extend(unknown.map(|shown| Problem {
-        path: shown.path,
-        problem: "unknown_file",
-    }));
+    missing.extend(publishing::unknown_files(db, &checked.media).await?);
     if !missing.is_empty() {
         return Err(Error::InvalidContent(missing));
     }

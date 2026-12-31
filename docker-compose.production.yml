@@ -29,9 +29,11 @@ x-settings: &settings
   STORAGE_KEY_ID: ${STORAGE_KEY_ID:?}
   STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:?}
   STORAGE_UPLOAD_BUCKET: ${STORAGE_UPLOAD_BUCKET:-}
+  STORAGE_PRIVATE_BUCKET: ${STORAGE_PRIVATE_BUCKET:-}
   STORAGE_MEDIA_BUCKET: ${STORAGE_MEDIA_BUCKET:-}
   MEDIA_URL: ${MEDIA_URL:-https://${MEDIA_DOMAIN:?}/rushwork-media}
   MEDIA_MAX_MB: ${MEDIA_MAX_MB:-}
+  CLAMAV_ADDRESS: ${CLAMAV_ADDRESS:-}
   RUSHWORK_PASSWORD_KEY: ${RUSHWORK_PASSWORD_KEY:?}
   RUSHWORK_PASSWORD_KEY_OLD: ${RUSHWORK_PASSWORD_KEY_OLD:-}
   RUSHWORK_TWO_STEP_KEY: ${RUSHWORK_TWO_STEP_KEY:?}
@@ -68,7 +70,7 @@ services:
 
   server:
     <<: *hardened
-    build: { context: backend, dockerfile: ../docker/server/Dockerfile }
+    build: { context: backend, dockerfile: ../docker/server/Dockerfile, target: server }
     image: rushwork-server
     environment:
       <<: *settings
@@ -90,7 +92,8 @@ services:
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       PASSWORD_MEMORY_MIB: ${PASSWORD_MEMORY_MIB:-}
       PASSWORD_SLOTS: ${PASSWORD_SLOTS:-}
-    networks: [inside, data, outgoing]
+    # `files`, because publishing copies a private file to the public bucket before it answers.
+    networks: [inside, data, files, outgoing]
     # Longer than the time open requests get to finish.
     stop_grace_period: 25s
     depends_on:
@@ -106,11 +109,57 @@ services:
       <<: *settings
       SMTP_URL: ${SMTP_URL:?Write your mail server into backend/.env.production first}
       MAIL_FROM: ${MAIL_FROM:?Write the sender of your emails into backend/.env.production first}
-    networks: [data, files, outgoing]
+      PROBE_URL: ${PROBE_URL-http://probe:8090}
+    networks: [data, files, outgoing, probing, scanning]
     depends_on:
       migrate: { condition: service_completed_successfully }
     # A picture with 50 megapixels needs up to 400 MB while it is checked.
     mem_limit: 1g
+
+  # Finds out how long a video is and takes a still picture from it. FFmpeg has new holes all the time, so this has no
+  # secret, no internet, and shares its only network with the worker alone. Without it, videos only have no still picture.
+  probe:
+    <<: *hardened
+    build: { context: backend, dockerfile: ../docker/server/Dockerfile, target: probe }
+    image: rushwork-probe
+    environment:
+      MEDIA_MAX_MB: ${MEDIA_MAX_MB:-}
+      RUSHWORK_LOG: ${RUSHWORK_LOG:-info}
+    # Holds one file at a time, and is emptied after each.
+    volumes: ["probe:/work"]
+    networks: [probing]
+    mem_limit: 1g
+    cpus: 2
+    pids_limit: 128
+
+  # The virus scanner. It needs about 1.5 GB of memory, so it is off until backend/.env.production has these two:
+  # COMPOSE_PROFILES=scanner and CLAMAV_ADDRESS=clamav:3310
+  clamav:
+    <<: *hardened
+    profiles: ["scanner"]
+    image: clamav/clamav:1.5.5_base@sha256:ee425afd8686954aa1cb6588d92d38ede7b26323e8a1c16b4a9fa1d05032463a
+    user: clamav
+    # A file that it was looking into when it was stopped is still there.
+    entrypoint: ["sh", "-c", "rm -rf /var/log/clamav/* && exec /init-unprivileged"]
+    volumes:
+      - ./docker/clamav/clamd.conf:/etc/clamav/clamd.conf:ro
+      - ./docker/clamav/freshclam.conf:/etc/clamav/freshclam.conf:ro
+      - viruses:/var/lib/clamav
+      # The folder for logs already belongs to its user. The logs themselves go to Docker.
+      - scanning:/var/log/clamav
+    tmpfs: ["/tmp:uid=100,gid=101,size=64m"]
+    # Only the worker can reach it. The second network is for fetching the lists of viruses.
+    networks: [scanning, viruses]
+    mem_limit: 3g
+    pids_limit: 128
+    healthcheck:
+      # The script of the image asks `localhost`, which can mean IPv6, and the scanner listens on IPv4.
+      test: ["CMD", "clamdscan", "--ping", "1", "--config-file=/etc/clamav/clamd.conf"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      # The first start fetches about 200 MB.
+      start_period: 10m
 
   prepare-storage:
     <<: *hardened
@@ -149,7 +198,7 @@ services:
     user: "1000:1000"
     volumes: ["storage:/data"]
     tmpfs: ["/tmp:uid=1000,gid=1000"]
-    # Its inner ports ask for no password, so only the worker and Caddy share a network with it.
+    # Its inner ports ask for no password. So only Caddy, and the server and the worker, which have the key anyway, share a network with it.
     networks: [files, uploads]
     mem_limit: 1g
     healthcheck:
@@ -217,6 +266,9 @@ networks:
   data: { internal: true }
   files: { internal: true }
   uploads: { internal: true }
+  probing: { internal: true }
+  scanning: { internal: true }
+  viruses:
   # Caddy and the server share only this network, so the server always sees Caddy at its one trusted address.
   inside:
     internal: true
@@ -227,3 +279,6 @@ volumes:
   postgres:
   storage:
   certificates:
+  probe:
+  viruses:
+  scanning:

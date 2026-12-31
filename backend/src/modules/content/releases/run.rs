@@ -1,6 +1,6 @@
 //! The worker's part of a release.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 use sqlx::PgPool;
 
@@ -20,6 +20,7 @@ use crate::{
             publishing::{self, Publication, Wanted},
             types,
         },
+        media::moves,
         projects::{
             self,
             access::{ProjectDb, still_may_release, still_open},
@@ -27,6 +28,7 @@ use crate::{
         },
         websites::dto::EnvironmentKind,
     },
+    storage::Storage,
 };
 
 /// After this many tries it says that it failed, and somebody can start it again. That is about 8 minutes.
@@ -35,13 +37,20 @@ const MOST_TRIES: i32 = 5;
 /// All of it or nothing. Running it again changes nothing, because it is over then.
 pub async fn run(
     database: &PgPool,
+    storage: Option<&Arc<Storage>>,
     project: ProjectId,
     id: ReleaseId,
     tries: i32,
 ) -> Result<(), Error> {
-    let problems = match attempt(database, project, id).await {
+    let patience = moves::FOR_A_RELEASE;
+    let done = moves::with_copies(database, storage, project, patience, || {
+        attempt(database, project, id)
+    });
+    let problems = match done.await {
         Ok(problems) => problems,
-        Err(error @ (Error::Internal | Error::Unavailable)) if tries < MOST_TRIES => {
+        Err(error @ (Error::Internal | Error::Unavailable | Error::NeedsMove(_)))
+            if tries < MOST_TRIES =>
+        {
             return Err(error);
         }
         Err(error) => vec![ReleaseProblem {
@@ -129,6 +138,8 @@ async fn write(
     work: &Work,
     checked: &Checked,
 ) -> Result<(), Error> {
+    // All files at once, so the copies are made in one go.
+    moves::open(db, &checked.files).await?;
     if !work.types.is_empty() && work.to.kind != EnvironmentKind::Development {
         types::release(db, work.to.id, id, by, checked.types.released()).await?;
     }

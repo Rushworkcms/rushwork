@@ -6,7 +6,11 @@ use uuid::Uuid;
 
 use super::{
     auth::domain::ids::UserId,
-    projects::{access::ProjectDb, ids::ProjectId},
+    media::dto::MediaEvent,
+    projects::{
+        access::ProjectDb,
+        ids::{MediaId, ProjectId},
+    },
     websites::dto::EnvironmentKind::{self, Development, Production, Staging},
 };
 use crate::{error::Error, middleware::client::Client};
@@ -122,7 +126,20 @@ pub enum Action {
     ReleaseFinished,
     ReleaseFailed,
     MediaUploaded,
+    MediaChanged,
+    MediaMoved,
+    MediaReplaced,
+    MediaVersionRestored,
+    MediaVersionErased,
+    MediaOpened,
+    MediaClosed,
+    MediaInfected,
     MediaDeleted,
+    MediaRestored,
+    MediaErased,
+    FolderCreated,
+    FolderChanged,
+    FolderDeleted,
     AccessDenied,
     SignInPageChanged,
 }
@@ -246,7 +263,20 @@ impl Action {
             Self::ReleaseFinished => "release.finished",
             Self::ReleaseFailed => "release.failed",
             Self::MediaUploaded => "media.uploaded",
+            Self::MediaChanged => "media.changed",
+            Self::MediaMoved => "media.moved",
+            Self::MediaReplaced => "media.replaced",
+            Self::MediaVersionRestored => "media.version_restored",
+            Self::MediaVersionErased => "media.version_erased",
+            Self::MediaOpened => "media.made_public",
+            Self::MediaClosed => "media.made_private",
+            Self::MediaInfected => "media.infected",
             Self::MediaDeleted => "media.deleted",
+            Self::MediaRestored => "media.restored",
+            Self::MediaErased => "media.erased",
+            Self::FolderCreated => "media_folder.created",
+            Self::FolderChanged => "media_folder.changed",
+            Self::FolderDeleted => "media_folder.deleted",
             Self::AccessDenied => "access.denied",
             Self::SignInPageChanged => "installation.sign_in_page_changed",
         }
@@ -394,6 +424,24 @@ pub async fn in_project(
     let more = events.len() > most;
     events.truncate(most);
     Ok(ProjectActivity { events, more })
+}
+
+/// What happened to one file, the newest first. Without the device, because everybody in the project may read this.
+pub async fn of_media(
+    db: &mut ProjectDb,
+    media: MediaId,
+    most: i64,
+) -> Result<Vec<MediaEvent>, Error> {
+    let events = sqlx::query_as(
+        "select e.at, e.action, u.name as who from audit_events e left join actors u on u.id = e.actor_id
+         where e.project_id = $1 and e.target_type = 'media' and e.target_id = $2 order by e.at desc, e.id desc limit $3",
+    );
+    Ok(events
+        .bind(db.project)
+        .bind(media)
+        .bind(most)
+        .fetch_all(&mut **db)
+        .await?)
 }
 
 /// The newest refused sign-in of the last 7 days.

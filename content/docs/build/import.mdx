@@ -66,6 +66,8 @@ export async function upload(path) {
 }
 ```
 
+A file over 64 MB has no `url` but `parts`: ask `POST /media/{id}/parts` for the address of each one, send the parts in any order, then call `uploaded` as above. The [endpoints](/docs/reference/endpoints/media) show it.
+
 Do not send a `content-type` or the token to the storage. The server finds out by itself what the file is.
 
 ## Import articles

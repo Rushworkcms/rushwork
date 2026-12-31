@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     net::SocketAddr,
     sync::{Arc, Mutex},
     time::Duration,
@@ -73,9 +73,18 @@ impl Names {
 /// Stands in for the object storage. It does not check signatures: `storage.rs` compares those with the
 /// published examples. It keeps what was sent under `/bucket/key`, with the headers.
 #[derive(Clone, Default)]
-pub struct Shelf(Arc<Mutex<HashMap<String, Stored>>>);
+pub struct Shelf(Arc<Mutex<Inside>>);
 
 pub type Stored = (Vec<u8>, HeaderMap);
+
+#[derive(Default)]
+struct Inside {
+    files: HashMap<String, Stored>,
+    /// Uploads that are not finished, by their place and with their parts.
+    parts: HashMap<String, BTreeMap<u64, Vec<u8>>>,
+    /// Copies wait until a test lets them go on.
+    slow: bool,
+}
 
 impl Shelf {
     pub async fn start() -> (Self, String) {
@@ -97,15 +106,30 @@ impl Shelf {
         headers: HeaderMap,
         body: Bytes,
     ) -> Response {
-        let mut files = shelf.0.lock().unwrap();
+        while headers.contains_key("x-amz-copy-source") && shelf.0.lock().unwrap().slow {
+            wait(20).await;
+        }
+        let mut inside = shelf.0.lock().unwrap();
         let path = uri.path().to_owned();
-        let signed = headers.contains_key("authorization")
-            || uri
-                .query()
-                .is_some_and(|query| query.contains("X-Amz-Signature="));
+        let query = uri.query().unwrap_or_default();
+        let signed = headers.contains_key("authorization") || query.contains("X-Amz-Signature=");
         if !signed {
             return StatusCode::FORBIDDEN.into_response();
         }
+        let asked = |name: &str| {
+            let mut pairs = url::form_urlencoded::parse(query.as_bytes());
+            pairs
+                .find(|(key, _)| key == name)
+                .map(|pair| pair.1.into_owned())
+        };
+        if asked("uploads").is_some() {
+            inside.parts.insert(path, BTreeMap::new());
+            return "<UploadId>one+two</UploadId>".into_response();
+        }
+        if asked("uploadId").is_some() {
+            return Self::in_parts(&mut inside, &method, path, asked("partNumber"), &body);
+        }
+        let files = &mut inside.files;
         match method {
             Method::PUT => {
                 let source = headers.get("x-amz-copy-source");
@@ -127,10 +151,15 @@ impl Shelf {
                 let Some((bytes, _)) = files.get(&path) else {
                     return StatusCode::NOT_FOUND.into_response();
                 };
-                let range = headers["range"].to_str().unwrap();
-                let last: usize = range.rsplit('-').next().unwrap().parse().unwrap();
-                let part = bytes[..bytes.len().min(last + 1)].to_vec();
-                let range = format!("bytes 0-{}/{}", part.len() - 1, bytes.len());
+                let Some(range) = headers.get("range") else {
+                    return bytes.clone().into_response();
+                };
+                let range = range.to_str().unwrap().strip_prefix("bytes=").unwrap();
+                let (first, last) = range.split_once('-').unwrap();
+                let first: usize = first.parse().unwrap();
+                let last = last.parse::<usize>().unwrap().min(bytes.len() - 1);
+                let part = bytes[first..=last].to_vec();
+                let range = format!("bytes {first}-{last}/{}", bytes.len());
                 (
                     StatusCode::PARTIAL_CONTENT,
                     [("content-range", range)],
@@ -141,25 +170,123 @@ impl Shelf {
         }
     }
 
+    fn in_parts(
+        inside: &mut Inside,
+        method: &Method,
+        path: String,
+        number: Option<String>,
+        body: &[u8],
+    ) -> Response {
+        let Some(parts) = inside.parts.get_mut(&path) else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        match *method {
+            Method::PUT => {
+                parts.insert(number.unwrap().parse().unwrap(), body.to_vec());
+            }
+            Method::GET => {
+                let parts = parts.iter().map(|(number, bytes)| {
+                    format!("<Part><PartNumber>{number}</PartNumber><ETag>&quot;{number}&quot;</ETag><Size>{}</Size></Part>", bytes.len())
+                });
+                return parts.collect::<String>().into_response();
+            }
+            Method::POST => {
+                assert!(body.starts_with(b"<CompleteMultipartUpload><Part>"));
+                let whole = inside.parts.remove(&path).unwrap();
+                let whole = whole.into_values().flatten().collect();
+                inside.files.insert(path, (whole, HeaderMap::new()));
+            }
+            _ => {
+                inside.parts.remove(&path);
+            }
+        }
+        StatusCode::OK.into_response()
+    }
+
     pub fn put(&self, path: &str, bytes: &[u8]) {
         let file = (bytes.to_vec(), HeaderMap::new());
-        self.0.lock().unwrap().insert(path.to_owned(), file);
+        self.0.lock().unwrap().files.insert(path.to_owned(), file);
     }
 
     pub fn get(&self, path: &str) -> Option<Stored> {
-        self.0.lock().unwrap().get(path).cloned()
+        self.0.lock().unwrap().files.get(path).cloned()
     }
 
     pub fn paths(&self, bucket: &str) -> Vec<String> {
         let start = format!("/{bucket}/");
-        let files = self.0.lock().unwrap();
-        let mut paths: Vec<_> = files
+        let inside = self.0.lock().unwrap();
+        let mut paths: Vec<_> = inside
+            .files
             .keys()
             .filter(|path| path.starts_with(&start))
             .cloned()
             .collect();
         paths.sort();
         paths
+    }
+
+    /// What the browser does with the address for one part.
+    pub async fn put_part(&self, url: &Url, part: &[u8]) {
+        let request = reqwest::Client::new().put(url.as_str());
+        let answer = request.body(part.to_vec()).send().await.unwrap();
+        assert_eq!(answer.status(), 200);
+    }
+
+    pub fn unfinished(&self) -> usize {
+        self.0.lock().unwrap().parts.len()
+    }
+
+    pub fn slow_copies(&self, slow: bool) {
+        self.0.lock().unwrap().slow = slow;
+    }
+}
+
+/// Stands in for clamd. What it says comes from the test, and `None` closes the door without a word.
+#[derive(Clone, Default)]
+pub struct Scanner {
+    pub says: Arc<Mutex<Option<&'static str>>>,
+    /// Everything it was given, one after the other.
+    pub given: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl Scanner {
+    pub async fn start() -> (Self, String) {
+        let scanner = Self::default();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let own = scanner.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let _ = own.answer(stream).await;
+            }
+        });
+        (scanner, address)
+    }
+
+    pub fn say(&self, words: Option<&'static str>) {
+        *self.says.lock().unwrap() = words;
+    }
+
+    async fn answer(&self, mut stream: tokio::net::TcpStream) -> std::io::Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let Some(words) = *self.says.lock().unwrap() else {
+            return Ok(());
+        };
+        let mut start = [0; 10];
+        stream.read_exact(&mut start).await?;
+        assert_eq!(&start, b"zINSTREAM\0");
+        let mut whole = Vec::new();
+        loop {
+            let length = stream.read_u32().await?;
+            if length == 0 {
+                break;
+            }
+            let mut piece = vec![0; length as usize];
+            stream.read_exact(&mut piece).await?;
+            whole.extend(piece);
+        }
+        self.given.lock().unwrap().push(whole);
+        stream.write_all(words.as_bytes()).await
     }
 }
 
@@ -533,6 +660,17 @@ pub struct Browser {
 }
 
 impl Browser {
+    /// The bytes of a file. `send` reads text.
+    pub async fn download(&mut self, path: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let mut request = self.request("GET", path).body(Body::empty()).unwrap();
+        let peer: SocketAddr = format!("{}:40000", self.address).parse().unwrap();
+        request.extensions_mut().insert(ConnectInfo(peer));
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let (status, headers) = (response.status(), response.headers().clone());
+        let bytes = to_bytes(response.into_body(), 1 << 24).await.unwrap();
+        (status, headers, bytes.to_vec())
+    }
+
     pub async fn send(&mut self, mut request: Request<Body>) -> Answer {
         let peer: SocketAddr = format!("{}:40000", self.address).parse().unwrap();
         request.extensions_mut().insert(ConnectInfo(peer));

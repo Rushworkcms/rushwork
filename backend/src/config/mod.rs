@@ -1,6 +1,9 @@
 //! Every setting is read and checked once, at start. A wrong one stops the server.
 
-use std::net::{IpAddr, SocketAddr};
+use std::{
+    net::{IpAddr, SocketAddr},
+    path::PathBuf,
+};
 
 use anyhow::{Context, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -17,6 +20,7 @@ use crate::{
 pub type Key = SecretBox<[u8; 32]>;
 
 pub const GB: i64 = 1024 * 1024 * 1024;
+const MOST_SCANNED_MB: u64 = 2000;
 
 #[derive(Debug)]
 pub struct Settings {
@@ -50,6 +54,10 @@ pub struct Settings {
     pub providers: Vec<ProviderSettings>,
     /// Without it there are no uploads.
     pub storage: Option<StorageSettings>,
+    /// Host and port of clamd. With it, no file is ready before it was found clean.
+    pub scanner: Option<String>,
+    /// The service that looks into videos and sounds. Without it they have no still picture and no duration.
+    pub probe: Option<Url>,
     pub limits: Limits,
 }
 
@@ -153,6 +161,8 @@ impl Settings {
             password_slots: number(get, "PASSWORD_SLOTS", cores(), 1, 256)?,
             providers: providers(get)?,
             storage: storage(get)?,
+            scanner: scanner(get)?,
+            probe: probe(get)?,
             limits: Limits::read(get)?,
         };
         ensure!(
@@ -216,6 +226,18 @@ impl MailSettings {
 
 pub fn migration_url() -> anyhow::Result<SecretString> {
     Ok(required(&|name| std::env::var(name).ok(), "DATABASE_MIGRATION_URL")?.into())
+}
+
+/// For `rushwork probe`, which has none of the other settings: where it listens, its own folder, and the largest file.
+pub fn probe_service() -> anyhow::Result<(SocketAddr, PathBuf, u64)> {
+    let get = |name: &str| std::env::var(name).ok();
+    let listen = required(&get, "RUSHWORK_LISTEN")?;
+    let listen = listen
+        .parse()
+        .context("RUSHWORK_LISTEN must be an address and a port, like 0.0.0.0:8090")?;
+    let folder = required(&get, "PROBE_FOLDER")?.into();
+    let most: u64 = number(&get, "MEDIA_MAX_MB", 100, 1, 5000)?;
+    Ok((listen, folder, most * 1024 * 1024))
 }
 
 fn optional(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<String> {
@@ -296,6 +318,37 @@ fn tenant(text: Option<String>) -> anyhow::Result<String> {
     Ok(text)
 }
 
+fn scanner(get: &dyn Fn(&str) -> Option<String>) -> anyhow::Result<Option<String>> {
+    let Some(address) = optional(get, "CLAMAV_ADDRESS") else {
+        return Ok(None);
+    };
+    let parts = address.rsplit_once(':');
+    ensure!(
+        parts.is_some_and(|(host, port)| !host.is_empty()
+            && !host.contains('/')
+            && port.parse::<u16>().is_ok_and(|port| port > 0)),
+        "CLAMAV_ADDRESS must be a host and a port, like clamav:3310"
+    );
+    Ok(Some(address))
+}
+
+fn probe(get: &dyn Fn(&str) -> Option<String>) -> anyhow::Result<Option<Url>> {
+    let Some(address) = optional(get, "PROBE_URL") else {
+        return Ok(None);
+    };
+    let url = Url::parse(&address).context("PROBE_URL is not a valid address")?;
+    ensure!(
+        matches!(url.scheme(), "http" | "https")
+            && url.has_host()
+            && url.path() == "/"
+            && url.query().is_none()
+            && url.username().is_empty()
+            && url.password().is_none(),
+        "PROBE_URL must be only an address, like http://probe:8090"
+    );
+    Ok(Some(url))
+}
+
 /// All of it, or nothing. Half a storage would fail at the first upload.
 fn storage(get: &dyn Fn(&str) -> Option<String>) -> anyhow::Result<Option<StorageSettings>> {
     if optional(get, "STORAGE_URL").is_none() {
@@ -351,13 +404,18 @@ fn storage(get: &dyn Fn(&str) -> Option<String>) -> anyhow::Result<Option<Storag
         Ok(bucket)
     };
     let uploads = bucket("STORAGE_UPLOAD_BUCKET", "rushwork-uploads")?;
+    let private = bucket("STORAGE_PRIVATE_BUCKET", "rushwork-private")?;
     let media = bucket("STORAGE_MEDIA_BUCKET", "rushwork-media")?;
     ensure!(
-        uploads != media,
-        "STORAGE_UPLOAD_BUCKET and STORAGE_MEDIA_BUCKET must differ. Only checked files may be public"
+        uploads != media && private != media && uploads != private,
+        "STORAGE_UPLOAD_BUCKET, STORAGE_PRIVATE_BUCKET and STORAGE_MEDIA_BUCKET must differ. Only checked files that somebody made public may be public"
     );
     // One request can send at most 5 GB.
     let most: u64 = number(get, "MEDIA_MAX_MB", 100, 1, 5000)?;
+    ensure!(
+        most <= MOST_SCANNED_MB || optional(get, "CLAMAV_ADDRESS").is_none(),
+        "MEDIA_MAX_MB can be at most {MOST_SCANNED_MB} together with CLAMAV_ADDRESS. ClamAV does not look into larger files"
+    );
     Ok(Some(StorageSettings {
         url,
         upload_url,
@@ -365,6 +423,7 @@ fn storage(get: &dyn Fn(&str) -> Option<String>) -> anyhow::Result<Option<Storag
         key_id: required(get, "STORAGE_KEY_ID")?,
         secret: required(get, "STORAGE_SECRET_KEY")?.into(),
         uploads,
+        private,
         media,
         media_url: media_url.as_str().trim_end_matches('/').to_owned(),
         most_bytes: most * 1024 * 1024,

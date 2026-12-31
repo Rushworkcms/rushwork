@@ -99,14 +99,19 @@ The developers of Rushwork did this review themselves in December 2026. Nobody o
 
 ## Files
 
-| Requirement | How it is met                                                              | Test                                                                                      |
-| ----------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| 5.2.1       | Each upload is signed for one exact size, and the size is checked again    | `only_the_announced_size_counts`                                                          |
-| 5.2.2       | The content decides what a file is. Pictures are decoded and written again | `what_a_file_is_comes_from_its_bytes`, `a_picture_is_written_again_before_anyone_sees_it` |
-| 5.2.6       | Pictures over 50 megapixels are refused before they are decoded            | `broken_and_enormous_pictures_are_refused`                                                |
-| 5.3.2       | The server makes the path of each file from random characters              | `a_picture_is_written_again_before_anyone_sees_it`                                        |
+| Requirement    | How it is met                                                                                                                        | Test                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| 5.2.1          | Each upload is signed for one exact size, and the size is checked again. A large file counts only when every part is there           | `only_the_announced_size_counts`, `a_large_file_goes_in_parts_and_only_as_a_whole`        |
+| 5.2.2          | The content decides what a file is. Pictures are decoded and written again                                                           | `what_a_file_is_comes_from_its_bytes`, `a_picture_is_written_again_before_anyone_sees_it` |
+| 5.2.3, 5.2.5   | The list inside of an archive is read, and nothing is unpacked. Links, paths that lead out, macros and enormous contents are refused | `an_archive_is_looked_into_without_unpacking_it`                                          |
+| 5.2.6          | Pictures over 50 megapixels are refused before they are decoded                                                                      | `broken_and_enormous_pictures_are_refused`                                                |
+| 5.3.2          | The server makes the path of each file from random characters                                                                        | `a_picture_is_written_again_before_anyone_sees_it`                                        |
+| 5.4.3          | With a scanner, a file is ready only after a clear answer. No answer is no "yes"                                                     | `with_a_scanner_only_clean_files_are_ready`                                               |
+| 8.2.2          | Files, folders and versions of another project do not exist                                                                          | `files_of_another_project_do_not_exist`                                                   |
+| 14.2.1, 14.3.2 | A file is private until something with it is published, and its address ends after 30 minutes                                        | `publishing_opens_a_file_and_closing_ends_its_address`                                    |
+| 15.2.5         | FFmpeg runs in a container without a secret, the internet or other files                                                             |                                                                                           |
 
-Files have their own hostname, so a script in one could not reach the CMS. Documents are always downloaded and never shown in the browser. Rushwork does not look for viruses in documents.
+Files have their own hostname, so a script in one could not reach the CMS. Documents are always downloaded and never shown in the browser. Without a [virus scanner](/docs/run/storage#look-for-viruses), nobody looks for viruses in them. A PDF is never cleaned of scripts, and an archive with a password cannot be looked into.
 
 ## Content and websites
 

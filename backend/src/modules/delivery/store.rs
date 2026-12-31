@@ -30,7 +30,8 @@ use crate::{
 pub struct Scope {
     /// The own environment, and production below it.
     environments: Vec<Uuid>,
-    drafts: bool,
+    /// Then it also shows files that are private.
+    pub drafts: bool,
     preview: Option<EntryId>,
     /// By the key of the type.
     sharing: Json<BTreeMap<String, Sharing>>,

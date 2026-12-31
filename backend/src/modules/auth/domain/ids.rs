@@ -8,6 +8,8 @@ macro_rules! id {
             Debug,
             PartialEq,
             Eq,
+            PartialOrd,
+            Ord,
             Hash,
             serde::Serialize,
             serde::Deserialize,

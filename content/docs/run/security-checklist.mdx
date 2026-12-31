@@ -7,7 +7,8 @@ The setup in these docs does most of this for you. Check it anyway, above all af
 
 - People open Rushwork with `https://`, and the database, Redis, the server and the Studio cannot be reached from outside.
 - `RUSHWORK_PASSWORD_KEY` and `RUSHWORK_TWO_STEP_KEY` are saved somewhere else than the database backup.
-- Uploaded files have another hostname than the CMS, and the bucket for new uploads is not public.
+- Uploaded files have another hostname than the CMS, and the buckets for new uploads and for private files are not public.
+- If strangers can upload files, or people open documents from the library, a [virus scanner](/docs/run/storage#look-for-viruses) is on.
 - You have restored a backup once.
 - `REGISTRATION_MODE` is `invite`, unless strangers are supposed to have accounts.
 - `TRUSTED_PROXIES` names your proxy and nothing else. A wrong value lets visitors choose the address that limits are counted for.

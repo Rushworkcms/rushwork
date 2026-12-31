@@ -39,12 +39,13 @@ jobs:
     needs: [version, tests]
     strategy:
       matrix:
-        image: [server, studio, caddy]
+        image: [server, probe, studio, caddy]
         machine: [amd64, arm64]
         include:
-          - { image: server, context: backend }
-          - { image: studio, context: . }
-          - { image: caddy, context: docker/caddy }
+          - { image: server, context: backend, folder: server, target: server }
+          - { image: probe, context: backend, folder: server, target: probe }
+          - { image: studio, context: ., folder: studio }
+          - { image: caddy, context: docker/caddy, folder: caddy }
           - { machine: amd64, runner: ubuntu-24.04 }
           - { machine: arm64, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
@@ -61,12 +62,13 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      # Nothing has a version name yet. That happens in the next job, once all six parts are built.
+      # Nothing has a version name yet. That happens in the next job, once all eight parts are built.
       - id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context }}
-          file: docker/${{ matrix.image }}/Dockerfile
+          file: docker/${{ matrix.folder }}/Dockerfile
+          target: ${{ matrix.target }}
           platforms: linux/${{ matrix.machine }}
           provenance: mode=max
           sbom: true
@@ -99,7 +101,7 @@ jobs:
       packages: write
     strategy:
       matrix:
-        image: [server, studio, caddy]
+        image: [server, probe, studio, caddy]
     env:
       NAME: ${{ needs.version.outputs.images }}/${{ matrix.image }}
       VERSION: ${{ needs.version.outputs.version }}
@@ -145,7 +147,7 @@ jobs:
           {
             echo "Finished images for Intel, AMD and ARM servers:"
             echo
-            for image in server studio caddy; do echo "- \`$IMAGES/$image:$VERSION\`"; done
+            for image in server probe studio caddy; do echo "- \`$IMAGES/$image:$VERSION\`"; done
             echo
             echo "To use them, write these two lines into \`backend/.env.production\` and run \`npm run production:images\`:"
             echo

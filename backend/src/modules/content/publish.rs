@@ -16,6 +16,7 @@ use crate::{
     middleware::limiter::MINUTE,
     modules::{
         audit::Action,
+        media::moves,
         projects::{
             access::{Id, ProjectAccess},
             ids::EntryId,
@@ -25,14 +26,14 @@ use crate::{
     },
 };
 
-/// Give the newest version of one language to the websites of an environment.
+/// Give the newest version of one language to the websites of an environment. Its private files become public.
 ///
 /// Needs `content.publish`, and for production also `content.publish_production`.
 #[utoipa::path(post, path = "/api/v1/projects/{project}/entries/{entry_id}/publish", tag = "Publishing", params(("project" = String, Path), ("entry_id" = EntryId, Path)), request_body = Publish, responses(
     (status = 200, body = Published),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
     (status = 404, body = ErrorBody),
-    (status = 409, body = ErrorBody, description = "`review_needed`, `changed_meanwhile`, `main_language_first`, `types_not_released`: this environment gets the type with a release. `entry_deleted`, `environment_archived` or `project_archived`"),
+    (status = 409, body = ErrorBody, description = "`review_needed`, `changed_meanwhile`, `main_language_first`, `types_not_released`: this environment gets the type with a release. `entry_deleted`, `environment_archived`, `project_archived`, or `files_not_ready`: its files are still being made public, so try again in a moment"),
     (status = 422, body = ErrorBody, description = "`invalid_content` with a list of `problems`, such as `required`, or `not_released` for what only a release can put right. Or `invalid_fields`"),
     (status = 429, body = ErrorBody, description = "`too_many`")
 ))]
@@ -45,6 +46,22 @@ pub async fn publish(
     access.may_publish(input.environment).await?;
     app.limit("publish", &access.user().0.to_string(), 120, MINUTE)
         .await?;
+    let published = moves::with_copies(
+        &app.database,
+        app.storage.as_ref(),
+        access.project.id,
+        moves::FOR_A_PERSON,
+        || publish_once(&access, id, &input),
+    )
+    .await?;
+    Ok(Json(published))
+}
+
+async fn publish_once(
+    access: &ProjectAccess,
+    id: EntryId,
+    input: &Publish,
+) -> Result<Published, Error> {
     let mut db = access.db_to_change().await?;
     let head = entries::hold(&mut db, id).await?.ok_or(Error::NotFound)?;
     if head.deleted {
@@ -67,11 +84,11 @@ pub async fn publish(
     let missing = publishing::missing(&mut db, environment, id, &input.language).await?;
     let entry = whole(&mut db, id, access.user()).await?;
     db.commit().await?;
-    Ok(Json(Published {
+    Ok(Published {
         entry,
         missing,
         left_out,
-    }))
+    })
 }
 
 /// Take an entry off the websites of an environment. The draft stays.
