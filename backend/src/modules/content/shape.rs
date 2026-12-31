@@ -89,6 +89,9 @@ pub enum Shape {
     /// Other entries, by their ID.
     Reference {
         types: Vec<String>,
+        /// Two entries cannot choose the same one. Drafts and deleted entries count.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        once: bool,
         #[serde(default)]
         many: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -221,6 +224,11 @@ impl Schema {
 }
 
 impl Shape {
+    /// Whether no two entries may choose the same one.
+    pub fn once(&self) -> bool {
+        matches!(self, Self::Reference { once: true, .. })
+    }
+
     pub fn components(&self) -> Vec<&str> {
         match self {
             Self::Component { component, .. } => vec![component],
@@ -361,7 +369,30 @@ impl Shape {
         }
     }
 
-    /// Stored values must stay readable, so a field never becomes something else.
+    /// The word for its kind in JSON, and whether it takes several values where there is a choice.
+    pub fn word(&self) -> (&'static str, Option<bool>) {
+        match self {
+            Self::Text { .. } => ("text", None),
+            Self::LongText { .. } => ("long_text", None),
+            Self::RichText(_) => ("rich_text", None),
+            Self::Slug {} => ("slug", None),
+            Self::Email {} => ("email", None),
+            Self::Number { .. } => ("number", None),
+            Self::Decimal { .. } => ("decimal", None),
+            Self::YesNo {} => ("yes_no", None),
+            Self::Date {} => ("date", None),
+            Self::DateTime {} => ("date_time", None),
+            Self::Choice { many, .. } => ("choice", Some(*many)),
+            Self::Link {} => ("link", None),
+            Self::Reference { many, .. } => ("reference", Some(*many)),
+            Self::Media { many, .. } => ("media", Some(*many)),
+            Self::Component { many, .. } => ("component", Some(*many)),
+            Self::Blocks { .. } => ("blocks", None),
+            Self::Json {} => ("json", None),
+        }
+    }
+
+    /// Whether values of this kind are read as they are. Every other change needs `convert`.
     pub fn may_become(&self, new: &Self) -> bool {
         match (self, new) {
             (Self::Choice { many, .. }, Self::Choice { many: now, .. })
@@ -398,6 +429,7 @@ pub(super) mod tests {
             id: FieldId::new(),
             key: key.to_owned(),
             slot: key.to_owned(),
+            earlier: Vec::new(),
             name: key.to_owned(),
             help: String::new(),
             shape,

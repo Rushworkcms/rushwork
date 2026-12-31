@@ -88,7 +88,7 @@ export const TYPES = [
     description: "",
     needs_review: true,
     entries: 2,
-    fields: [field("title", "text", { ...own, required: true })],
+    fields: [field("title", "text", { ...own, required: true }), field("size", { kind: "number", whole: false })],
   },
 ].map((type, index) => ({
   id: id(100 + index),
@@ -110,17 +110,43 @@ const note = (field, change, more) => ({
   ...more,
 });
 const NOTICE_TYPE = TYPES[5];
-const ADDED = { ...inDraft(field("urgent", "yes_no")), id: id(260) };
+const ADDED = { ...inDraft(field("urgent", "yes_no", { settings: { default: false } })), id: id(260) };
+const SIZE = { ...inDraft(NOTICE_TYPE.fields[1]), shape: { kind: "decimal", places: 2 } };
 export const DRAFT = {
   type_id: NOTICE_TYPE.id,
   revision: 4,
   based_on: 2,
-  fields: [{ ...inDraft(NOTICE_TYPE.fields[0]), key: "headline" }, ADDED],
-  changes: [note({ ...NOTICE_TYPE.fields[0], key: "headline" }, "renamed", { old_key: "title" }), note(ADDED, "new")],
+  fields: [{ ...inDraft(NOTICE_TYPE.fields[0]), key: "headline" }, SIZE, ADDED],
+  changes: [
+    note({ ...NOTICE_TYPE.fields[0], key: "headline" }, "renamed", { old_key: "title" }),
+    note(SIZE, "kind_changed", { settings: ["places", "whole"] }),
+    note(ADDED, "new"),
+  ],
   moved: false,
   changed_at: "2026-10-05T22:50:00Z",
   changed_by: "Second Owner",
 };
+
+const job = (number, more) => ({
+  id: id(270 + number),
+  kind: "fill",
+  version: 2,
+  field_id: NOTICE_TYPE.fields[0].id,
+  environment: null,
+  state: "finished",
+  total: 128,
+  done: 128,
+  skipped: 0,
+  problem: null,
+  created_at: "2026-10-05T22:40:00Z",
+  ended_at: "2026-10-05T22:41:00Z",
+  stopped_by: null,
+  ...more,
+});
+const JOBS = [
+  job(0, { state: "stopped", done: 84, stopped_by: "Your Name" }),
+  job(1, { kind: "clean", field_id: null, environment: "production" }),
+];
 
 function types(at, more, last, { empty, manages, search }) {
   if (!at) {
@@ -153,6 +179,8 @@ function types(at, more, last, { empty, manages, search }) {
           apps: 1,
         },
       ];
+    case "jobs":
+      return [200, { jobs: type.key === "notice" ? JOBS : [] }];
     case "versions": {
       const about = (number) => ({
         number,
@@ -500,7 +528,11 @@ export function content(rest, empty, manages) {
       const language = searchParams.get("language");
       if (!LANGUAGES.some(({ code }) => code === language)) return problem(404, "not_found");
       // The entry without a title stands for one that was written before blocks.
-      const form = { language, type_version: 2, earlier_texts: !entry.title };
+      const form = { language, type_version: 2, earlier_texts: !entry.title, kept: [] };
+      if (entry.title === LONG) {
+        const kept = [{ path: "price", value: "12.505", problem: "too_many_places", expected: 2 }];
+        return [200, { ...form, kept, number: 1, document: { title: LONG } }];
+      }
       if (!entry.languages.includes(language)) return [200, { ...form, number: 0, document: {} }];
       const number = Number(searchParams.get("number") ?? newest);
       if (number > newest || !number) return problem(404, "not_found");

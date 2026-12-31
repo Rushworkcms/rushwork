@@ -28,7 +28,8 @@ use crate::{
         auth::handlers::{self as auth, connected, devices, passkeys, two_step},
         collaboration::handlers as people,
         content::{
-            builder, handlers as content, publish, releases::handlers as releases, workflow,
+            builder, handlers as content, jobs::handlers as type_jobs, publish,
+            releases::handlers as releases, workflow,
         },
         delivery, installation,
         media::handlers as media,
@@ -227,6 +228,18 @@ pub fn router(app: App) -> Router {
         .route(
             "/projects/{project}/types/{type_id}/reopen",
             post(builder::reopen),
+        )
+        .route(
+            "/projects/{project}/types/{type_id}/jobs",
+            get(type_jobs::list_jobs),
+        )
+        .route(
+            "/projects/{project}/types/{type_id}/jobs/{job_id}/stop",
+            post(type_jobs::stop_job),
+        )
+        .route(
+            "/projects/{project}/types/{type_id}/jobs/{job_id}/retry",
+            post(type_jobs::retry_job),
         )
         .route("/projects/{project}/field-kinds", get(content::field_kinds))
         .route(
@@ -616,6 +629,9 @@ pub fn with_layers(routes: Router) -> Router {
         builder::uses,
         builder::archive,
         builder::reopen,
+        type_jobs::list_jobs,
+        type_jobs::stop_job,
+        type_jobs::retry_job,
         content::field_kinds,
         content::read_schema,
         content::change_type,

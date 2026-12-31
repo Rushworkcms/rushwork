@@ -112,6 +112,17 @@ fn public<'a>(of: &'a ContentType, key: &str) -> Option<&'a Field> {
         .find(|field| field.key == key && field.is_public())
 }
 
+/// Values from before a change of kind are converted when they are read, and a query cannot do that.
+fn ready(field: &Field) -> Result<&Field, Error> {
+    if field.earlier.is_empty() {
+        return Ok(field);
+    }
+    Err(Error::Conflict(
+        "filter_not_ready",
+        "This field got another kind, so websites cannot filter or sort by it yet.",
+    ))
+}
+
 const fn has_order(shape: &Shape) -> bool {
     matches!(
         shape,
@@ -137,7 +148,7 @@ pub fn many(query: Option<&str>, of: &ContentType) -> Result<(Reading, Listing, 
     let sort = sort.map(|sort| sort.trim_start_matches('-'));
     let sort = sort.map(|sort| {
         let field = public(of, sort).filter(|field| has_order(&field.shape));
-        field.ok_or_else(|| refuse(("sort", "unknown_field")))
+        ready(field.ok_or_else(|| refuse(("sort", "unknown_field")))?)
     });
     let sort = sort.transpose()?;
 
@@ -154,6 +165,7 @@ pub fn many(query: Option<&str>, of: &ContentType) -> Result<(Reading, Listing, 
             Some((key, end)) => (key, Some(end)),
         };
         let field = public(of, key).ok_or_else(|| refuse(("where", "unknown_field")))?;
+        let field = ready(field)?;
         let value = document::typed(&field.shape, text);
         let value = value.ok_or_else(|| refuse(("where", "wrong_kind")))?;
         let Some(end) = end else {

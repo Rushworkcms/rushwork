@@ -8,6 +8,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
+    document::Reference,
     dto::{EntriesQuery, EntryLanguage, EntryRow, Version},
     stored::Stored,
 };
@@ -338,15 +339,23 @@ pub struct NewVersion<'a> {
     pub document: &'a Stored,
     pub title: Option<&'a str>,
     pub slug: Option<&'a str>,
-    pub references: &'a [Uuid],
+    pub references: &'a [Reference],
     pub media: &'a [Uuid],
     pub user: UserId,
 }
 
-/// Returns false when another entry of this type has the same address.
-pub async fn save(db: &mut ProjectDb, new: NewVersion<'_>) -> Result<bool, Error> {
+pub enum Saved {
+    Done,
+    /// Another entry of this type has the same address.
+    AddressTaken,
+    /// The paths of entries that another one has chosen already.
+    Chosen(Vec<String>),
+}
+
+/// After anything but `Done`, the caller has to give up the transaction.
+pub async fn save(db: &mut ProjectDb, new: NewVersion<'_>) -> Result<Saved, Error> {
     if !claim_slug(db, new.entry, new.of, new.language, new.slug).await? {
-        return Ok(false);
+        return Ok(Saved::AddressTaken);
     }
     sqlx::query(
         "insert into entry_versions (project_id, entry_id, language, number, document, saved_by) values ($1, $2, $3, $4, $5, $6)",
@@ -383,16 +392,35 @@ pub async fn save(db: &mut ProjectDb, new: NewVersion<'_>) -> Result<bool, Error
     .bind(new.language)
     .execute(&mut **db)
     .await?;
-    sqlx::query(
-        "insert into entry_references (project_id, entry_id, language, target_id) select $1, $2, $3, unnest($4::uuid[])
-         on conflict do nothing",
+    let targets: Vec<Uuid> = new.references.iter().map(|one| one.target).collect();
+    let fields: Vec<Uuid> = new.references.iter().map(|one| one.field.0).collect();
+    let once: Vec<bool> = new.references.iter().map(|one| one.once).collect();
+    // In one order, so that two saves never wait for each other. The index decides who was first (ASVS 2.3.4).
+    let taken: Vec<i32> = sqlx::query_scalar(
+        "with wanted as (
+             select * from unnest($4::uuid[], $5::uuid[], $6::boolean[]) with ordinality w (target_id, field_id, once, place)
+         ), added as (
+             insert into entry_references (project_id, entry_id, language, target_id, field_id, once, position)
+             select $1, $2, $3, target_id, field_id, once, place from wanted order by target_id, field_id, place
+             on conflict do nothing returning position
+         )
+         select place::integer from wanted where place not in (select position from added) order by place",
     )
     .bind(db.project)
     .bind(new.entry)
     .bind(new.language)
-    .bind(new.references)
-    .execute(&mut **db)
+    .bind(targets)
+    .bind(fields)
+    .bind(once)
+    .fetch_all(&mut **db)
     .await?;
+    if !taken.is_empty() {
+        let found = taken.into_iter().filter_map(|place| {
+            let place = usize::try_from(place).ok()?.checked_sub(1)?;
+            Some(new.references.get(place)?.path.clone())
+        });
+        return Ok(Saved::Chosen(found.collect()));
+    }
     sqlx::query(
         "delete from entry_media where project_id = $1 and entry_id = $2 and language = $3",
     )
@@ -418,7 +446,7 @@ pub async fn save(db: &mut ProjectDb, new: NewVersion<'_>) -> Result<bool, Error
     .bind(new.user)
     .execute(&mut **db)
     .await?;
-    Ok(true)
+    Ok(Saved::Done)
 }
 
 /// Two that want the same address wait for each other here, so the second one gets a clear answer.

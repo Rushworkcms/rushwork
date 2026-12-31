@@ -33,6 +33,7 @@ export const PROBLEMS = {
     "Another entry is on the website at this address. Publish that one with its new address first, or take it offline.",
   not_released: "This fits only the newest content type. Release the type first, or change the value.",
   not_allowed: "This text has formatting that cannot be stored. Paste it again without formatting.",
+  chosen_already: "Another entry has chosen this one already. Choose a different one.",
   too_deep: "This is nested too deeply.",
   too_many_blocks: "This text has too many blocks. Remove some.",
   block_not_allowed: "This field does not take this kind of block. Remove it.",
@@ -62,6 +63,20 @@ export function problemText({ problem, expected }) {
   if (expected != null && Object.hasOwn(EXPECTED, problem)) return EXPECTED[problem](expected);
   return Object.hasOwn(PROBLEMS, problem) ? PROBLEMS[problem] : "This value was not accepted. Check it.";
 }
+
+const UNFIT = {
+  too_many_places: (places) =>
+    places ? `has more than ${count(places, "decimal place", "decimal places")}` : "is no whole number",
+  too_many_digits: () => "has too many digits",
+  invalid_date: () => "is no day, such as 2026-12-29",
+  unknown_option: () => "is no option of this field",
+  wrong_kind: () => "cannot be read as this kind",
+};
+/** Why a value from before a field changed its kind does not fit, after "It" or "The earlier value". */
+export const unfitText = ({ problem, expected }) =>
+  Object.hasOwn(UNFIT, problem) ? UNFIT[problem](expected) : "does not fit this field";
+
+export const isUnfit = ({ problem }) => Object.hasOwn(UNFIT, problem);
 
 /** Without what every object has, because a type may be called "constructor". */
 export const byKey = (types) => Object.assign(Object.create(null), ...types.map((type) => ({ [type.key]: type })));
@@ -120,6 +135,12 @@ export const formWords = (what) => ({
     invalid_pattern_help: ["Say in one sentence what the pattern asks for.", "Explain the pattern"],
     not_in_earlier_form: ["The earlier form has no pictures, tables or checklists.", "Choose other blocks"],
     too_many: ["Use at most 100 options.", "Remove some options"],
+    other_kind: ["Its values cannot become this kind. Add a new field instead.", "Choose another kind"],
+    too_many_kinds: ["It has changed its kind five times already. Add a new field instead.", "Keep the kind"],
+    chosen_twice: [
+      "Some entries have chosen the same one, so this rule cannot start. Change those entries first.",
+      "Allow the same entry several times",
+    ],
   },
   localized: {
     has_entries: [

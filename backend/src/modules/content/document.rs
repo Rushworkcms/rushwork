@@ -15,7 +15,7 @@ use super::{
     shape::{LONGEST_LONG_TEXT, LONGEST_TEXT, MOST_IN_A_LIST, Schema, Shape},
     stored,
 };
-use crate::modules::{auth::domain::fields::Email, media::dto::MediaKind};
+use crate::modules::{auth::domain::fields::Email, media::dto::MediaKind, projects::ids::FieldId};
 
 const TITLE: usize = 200;
 const MOST_PROBLEMS: usize = 50;
@@ -75,6 +75,9 @@ pub struct Reference {
     pub path: String,
     pub target: Uuid,
     pub types: Vec<String>,
+    pub field: FieldId,
+    /// No other entry may choose it.
+    pub once: bool,
 }
 
 /// A file that a document shows, and the kinds it may have there.
@@ -124,6 +127,8 @@ struct Check<'a> {
     schema: &'a Schema,
     purpose: Purpose,
     path: Vec<String>,
+    /// The one that is looked at.
+    field: FieldId,
     problems: Vec<Problem>,
     references: Vec<Reference>,
     media: Vec<Shown>,
@@ -141,6 +146,7 @@ pub fn check(
         schema,
         purpose,
         path: Vec::new(),
+        field: FieldId(Uuid::nil()),
         problems: Vec::new(),
         references: Vec::new(),
         media: Vec::new(),
@@ -208,6 +214,7 @@ impl Check<'_> {
                 continue;
             }
             let (references, media) = (self.references.len(), self.media.len());
+            self.field = field.id;
             let value = self.at(&field.key, |check| {
                 let value = given
                     .get(&field.key)
@@ -352,7 +359,10 @@ impl Check<'_> {
                 "" => None,
                 text => Some(rich_text::link(text)?.into()),
             },
-            Shape::Reference { types, many, .. } => {
+            Shape::Reference {
+                types, many, once, ..
+            } => {
+                let field = self.field;
                 self.words(value, *many, &mut |check, word| {
                     let target: Uuid = word.parse().map_err(|_| "unknown_entry")?;
                     let path = check.path.join("/");
@@ -360,6 +370,8 @@ impl Check<'_> {
                         path,
                         target,
                         types: types.clone(),
+                        field,
+                        once: *once,
                     });
                     Ok(target.to_string())
                 })?
@@ -546,6 +558,7 @@ pub fn value(schema: &Schema, shape: &Shape, value: &Value) -> Result<Option<Val
         schema,
         purpose: Purpose::Publish,
         path: Vec::new(),
+        field: FieldId(Uuid::nil()),
         problems: Vec::new(),
         references: Vec::new(),
         media: Vec::new(),
@@ -708,7 +721,7 @@ pub fn typed(shape: &Shape, text: &str) -> Option<Value> {
     })
 }
 
-fn date(text: &str) -> Option<String> {
+pub(super) fn date(text: &str) -> Option<String> {
     let format = time::macros::format_description!("[year]-[month]-[day]");
     Date::parse(text, format).ok()?;
     Some(text.to_owned())
@@ -760,6 +773,7 @@ mod tests {
             many: true,
             fewest: None,
             most: None,
+            once: false,
         };
         let sections = Shape::Blocks {
             components: vec!["quote".to_owned()],

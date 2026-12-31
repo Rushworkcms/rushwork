@@ -1393,6 +1393,16 @@ fn changes() -> Vec<(&'static str, &'static str, Value)> {
             json!({ "revision": 0 }),
         ),
         ("POST", "/types/{type_id}/fields", field),
+        (
+            "POST",
+            "/types/{type_id}/jobs/{job_id}/retry",
+            nothing.clone(),
+        ),
+        (
+            "POST",
+            "/types/{type_id}/jobs/{job_id}/stop",
+            nothing.clone(),
+        ),
         ("POST", "/types/{type_id}/order", json!({ "fields": [] })),
         (
             "POST",

@@ -9,6 +9,7 @@ use axum::{
 };
 use common::{Answer, Browser, Shelf, Test};
 use serde_json::{Value, json};
+use sqlx::Row;
 
 struct Site {
     test: Test,
@@ -1643,4 +1644,117 @@ async fn a_picture_block_follows_its_field() {
         refused.body["error"]["problems"],
         json!([{ "path": "body/i1", "problem": "unknown_file" }])
     );
+}
+
+impl Site {
+    /// Gives a field of the articles another shape, through a draft as the builder does.
+    async fn reshape(&mut self, key: &str, shape: Value) {
+        let of = self.type_of("article").await;
+        let mut fields = of["fields"].clone();
+        for field in fields.as_array_mut().unwrap() {
+            field.as_object_mut().unwrap().remove("retired_at");
+            if field["key"] == key {
+                field["shape"] = shape.clone();
+            }
+        }
+        let path = format!("/types/{}", text(&of["id"]));
+        let draft = json!({ "revision": 0, "based_on": of["version"], "fields": fields });
+        let saved = self.write("PUT", &format!("{path}/draft"), draft).await;
+        assert_eq!(saved.status, 200, "{saved:?}");
+        let review = self
+            .post(&format!("{path}/draft/check"), json!({}))
+            .await
+            .body;
+        let body = json!({ "revision": review["revision"], "seen": review["seen"] });
+        let done = self.post(&format!("{path}/publish"), body).await;
+        assert_eq!(done.status, 200, "{done:?}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn websites_get_values_of_the_new_kind() {
+    let mut site = Site::new().await;
+    let own = site.new_key("secret", "development", false).await;
+    let live = site.key.clone();
+    for (name, price) in [("fits", json!(10)), ("long", json!(12.505))] {
+        let entry = json!({ "headline": name, "address": name, "price": price });
+        let entry = site.article(entry).await;
+        site.publish(&entry, "en", 1).await;
+    }
+    site.reshape("price", json!({ "kind": "decimal", "places": 2 }))
+        .await;
+
+    // Production keeps the earlier kind until its release, and filters by it as before.
+    let price = |answer: &Answer| answer.body["content"].get("price").cloned();
+    let there = site.ask(&live, "/content/article/fits", &[]).await;
+    assert_eq!(price(&there), Some(json!(10)));
+    assert_eq!(site.headlines(&live, "where.price=10").await, ["fits"]);
+    let here = site.ask(&own, "/content/article/fits", &[]).await;
+    assert_eq!(price(&here), Some(json!("10.00")));
+
+    site.release_types().await;
+    let there = site.ask(&live, "/content/article/fits", &[]).await;
+    assert_eq!(price(&there), Some(json!("10.00")));
+    // A value that does not fit is not there, and no word says so.
+    let there = site.ask(&live, "/content/article/long", &[]).await;
+    assert!(
+        matches!(price(&there), None | Some(Value::Null)),
+        "{there:?}"
+    );
+    assert!(!there.text.contains("12.505"), "{there:?}");
+    for query in ["where.price=10.00", "where.price.from=1"] {
+        let path = format!("/content/article?{query}");
+        expect(&site.ask(&live, &path, &[]).await, 409, "filter_not_ready");
+    }
+    assert_eq!(
+        site.headlines(&live, "sort=headline").await,
+        ["fits", "long"]
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn references_know_their_field_after_the_update() {
+    let mut site = Site::new().await;
+    let one = site
+        .article(json!({ "headline": "One", "address": "one" }))
+        .await;
+    let two = site
+        .article(json!({ "headline": "Two", "address": "two" }))
+        .await;
+    let quote = json!({ "_type": "quote", "_key": "q", "text": "Said", "about": one });
+    let all =
+        json!({ "headline": "All", "address": "all", "related": [two, one], "sections": [quote] });
+    let all = site.article(all).await;
+    // The same field, the same targets, each as often as the text names them.
+    let pointing = "select f.key || ' ' || r.target_id || ' ' || r.language from entry_references r
+         left join content_fields f on f.project_id = r.project_id and f.id = r.field_id order by 1";
+    let read = async |test: &Test| -> Vec<Option<String>> {
+        let rows = test.as_owner(pointing).await;
+        rows.iter().map(|row| row.get(0)).collect()
+    };
+    let before = read(&site.test).await;
+    assert_eq!(before.len(), 3, "{before:?}");
+
+    let (name, owner_url) = Test::before(21).await;
+    // The older table has one row for each target, whatever fields name it.
+    let mut twice = site.test.admin().await;
+    sqlx::query(
+        "delete from entry_references r using entry_references n
+         where n.entry_id = r.entry_id and n.language = r.language and n.target_id = r.target_id and n.position < r.position",
+    )
+    .execute(&mut twice)
+    .await
+    .unwrap();
+    site.test.copy_to(&name).await;
+    rushwork::database::migrate(&owner_url.clone().into())
+        .await
+        .unwrap();
+    site.test = Test::on(name, owner_url, &[]).await;
+    site.owner = site.test.browser();
+    let after = read(&site.test).await;
+    assert_eq!(before, after, "{all}");
+    let open = "select count(*) from pg_class where relnamespace = 'public'::regnamespace and relrowsecurity and not relforcerowsecurity";
+    assert_eq!(site.test.really(open).await, 0);
 }

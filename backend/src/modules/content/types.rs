@@ -6,6 +6,7 @@ use sqlx::types::Json;
 use time::OffsetDateTime;
 
 use super::{
+    convert::Earlier,
     dto::{ContentType, Field, Language, TypeKind},
     settings::Settings,
     shape::{Schema, Shape},
@@ -45,6 +46,7 @@ struct FieldRow {
     id: FieldId,
     key: String,
     slot: String,
+    earlier: Json<Vec<Earlier>>,
     name: String,
     help: String,
     shape: Json<Shape>,
@@ -172,7 +174,7 @@ struct TypeRow {
 
 async fn with_fields(db: &mut ProjectDb, types: Vec<TypeRow>) -> Result<Schema, Error> {
     let rows: Vec<FieldRow> = sqlx::query_as(
-        "select type_id, id, key, slot, name, help, shape, required, localized, settings, retired_at
+        "select type_id, id, key, slot, earlier, name, help, shape, required, localized, settings, retired_at
          from content_fields where project_id = $1 order by position, id",
     )
     .bind(db.project)
@@ -205,6 +207,7 @@ async fn with_fields(db: &mut ProjectDb, types: Vec<TypeRow>) -> Result<Schema, 
                 id: row.id,
                 key: row.key,
                 slot: row.slot,
+                earlier: row.earlier.0,
                 name: row.name,
                 help: row.help,
                 shape: row.shape.0,
@@ -286,6 +289,18 @@ pub async fn keep_version(
     .execute(&mut **db)
     .await?;
     Ok(number)
+}
+
+/// Approvals of entries of these types no longer count, because the versions can show another value now.
+pub async fn end_approvals(db: &mut ProjectDb, types: &[TypeId]) -> Result<(), Error> {
+    sqlx::query(
+        "update content_types set values_changed_in = values_changed_in + 1 where project_id = $1 and id = any($2)",
+    )
+    .bind(db.project)
+    .bind(types.iter().map(|id| id.0).collect::<Vec<_>>())
+    .execute(&mut **db)
+    .await?;
+    Ok(())
 }
 
 pub struct Details<'a> {

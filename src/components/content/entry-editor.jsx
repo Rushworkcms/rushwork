@@ -28,7 +28,7 @@ import { readAt, trail, valueOf, writeAt } from "@/lib/document";
 import { PLACES } from "@/lib/environments";
 import { languageName } from "@/lib/languages";
 import { useLeaving } from "@/lib/leaving";
-import { mayPublishTo } from "@/lib/permissions";
+import { mayPublishTo, mayRelease } from "@/lib/permissions";
 import { leaveNews } from "@/lib/news";
 import { generalProblem } from "@/lib/problems";
 import { blocksOf } from "@/lib/rich-text";
@@ -82,6 +82,8 @@ export function EntryEditor(props) {
   const [saving, setSaving] = useState(false);
   const [place, setPlace] = useState([]);
   const [opened, setOpened] = useState(null);
+  const [kept, setKept] = useState(start.kept ?? []);
+  const [behind, setBehind] = useState(null);
   const [earlier, setEarlier] = useState(Boolean(start.earlier_texts));
   const column = useRef(null);
   const unsaved = !same(document, saved);
@@ -139,6 +141,7 @@ export function EntryEditor(props) {
     setNewer(null);
     setProblem(null);
     setRefused("saved");
+    setBehind(null);
     setProblems(error?.problems ?? []);
     if (!error && !entry) {
       setSaved(document);
@@ -150,6 +153,7 @@ export function EntryEditor(props) {
       setSaved(data.document);
       setNumber(data.number);
       setEarlier(false);
+      setKept(data.kept ?? []);
       setNews(`Saved as version ${data.number}.`);
       return router.refresh();
     }
@@ -208,6 +212,7 @@ export function EntryEditor(props) {
         if (error.problems?.length) {
           close();
           setRefused("published");
+          setBehind(error.problems.some(({ problem }) => problem === "not_released") ? environment : null);
           setProblems(error.problems);
           goTo(error.problems[0].path);
           return " ";
@@ -251,6 +256,9 @@ export function EntryEditor(props) {
     );
   };
 
+  const unread = kept
+    .filter(({ path }) => readAt(document, path.split("/")) === undefined)
+    .map((one) => ({ path: one.path, name: problemWords(types, type, document, one)[0] }));
   const steps = trail(types, type, document, place);
   const notAllowed = disabled ? [] : refusedTexts(types, type, document);
   const holder = place.length ? readAt(document, place) : document;
@@ -294,6 +302,24 @@ export function EntryEditor(props) {
       }}
     >
       <News news={news} />
+      {unread.length > 0 && !deleted && (
+        <div className="border-b px-edge py-3.5">
+          <Note tone="warning">
+            {listed(unread.map(({ name }) => name))} {unread.length > 1 ? "have" : "has"} a new kind, and the earlier{" "}
+            {unread.length > 1 ? "values" : "value"} of this entry {unread.length > 1 ? "do" : "does"} not fit.{" "}
+            {unread.map(({ path, name }) => (
+              <button
+                key={path}
+                type="button"
+                onClick={() => goTo(path)}
+                className="mr-3 rounded-md underline decoration-control underline-offset-[3px] hover:decoration-foreground"
+              >
+                Go to {name}
+              </button>
+            ))}
+          </Note>
+        </div>
+      )}
       {notAllowed.length > 0 && (
         <div className="border-b px-edge py-3.5">
           <Note tone="warning">
@@ -487,6 +513,17 @@ export function EntryEditor(props) {
               })}
             </ul>
           )}
+          {behind && (
+            <p className="mt-2 pl-[26px]">
+              {PLACES[behind]} still has an earlier version of {type.name}. It takes what is written here after the next
+              release.{" "}
+              {mayRelease(project, behind).types && (
+                <TextLink href={`${base}/releases/new?from=development&to=${behind}`}>
+                  Release {type.name} to {PLACES[behind].toLowerCase()}
+                </TextLink>
+              )}
+            </p>
+          )}
         </div>
       )}
       {deleted && (
@@ -562,6 +599,7 @@ export function EntryEditor(props) {
                 base,
                 types,
                 problems,
+                kept,
                 disabled,
                 mayUpload: may("media.upload"),
                 change,

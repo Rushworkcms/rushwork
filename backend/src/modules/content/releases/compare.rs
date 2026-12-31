@@ -46,6 +46,7 @@ fn change(new: Option<&Field>, old: Option<&Field>) -> Vec<FieldChange> {
     match (new, old) {
         (Some(new), Some(old)) if new_active && old_active => {
             let same = noticed(new) == noticed(old)
+                && (&new.slot, &new.earlier) == (&old.slot, &old.earlier)
                 && new.required == old.required
                 && new.localized == old.localized;
             let mut changes = Vec::new();
@@ -88,7 +89,9 @@ pub fn difference(new: &ContentType, old: Option<&ContentType>) -> Option<TypeDi
                     filled_in: None,
                     old_key: renamed.map(|before| before.key.clone()),
                     new_key: renamed.map(|_| field.key.clone()),
-                    slot: before.unwrap_or(field).slot.clone(),
+                    slots: (before.unwrap_or(field).slots())
+                        .map(str::to_owned)
+                        .collect(),
                 });
             }
         }

@@ -49,6 +49,33 @@ export function withSettings(field, changes) {
   return { ...field, settings };
 }
 
+/** The change that leads from the published kind of a field to `shape` and keeps its values, or nothing. */
+export const conversionOf = (before, shape, kinds) =>
+  kinds[before.shape.kind]?.conversions.find(
+    ({ kind, many }) => kind === shape.kind && (many === undefined || many === shape.many),
+  );
+export const isOtherKind = (field, before) =>
+  field.shape.kind !== before.shape.kind || Boolean(field.shape.many) !== Boolean(before.shape.many);
+
+/** What changes in a field that gets another kind. Rules and settings that the new kind knows too stay. */
+export function withKind({ shape, settings }, kind, before) {
+  const back = before.shape.kind === kind.kind;
+  const rules = Object.entries(shape).filter(([rule, value]) => kind.rules.includes(rule) && value != null);
+  // The limits of a decimal are texts, so that every digit stays.
+  const kept = rules.map(([rule, value]) => [
+    rule,
+    kind.kind === "decimal" && typeof value === "number" ? String(value) : value,
+  ]);
+  const known = Object.entries(settings).filter(([name]) => name !== "default" && kind.settings.includes(name));
+  return {
+    shape: back ? before.shape : { ...kind.start, ...Object.fromEntries(kept) },
+    settings: {
+      ...Object.fromEntries(known),
+      ...(back && "default" in before.settings && { default: before.settings.default }),
+    },
+  };
+}
+
 /** The name in the API for this name, with a number when another field has it already. */
 export function freeKey(name, others) {
   const taken = new Set(others.map(({ key }) => key));
@@ -213,6 +240,7 @@ export function aboutField({ shape, required, localized, settings = {} }, { kind
     inside.length > 0 && inside.map((key) => types[key]?.name ?? key).join(" or "),
     settings.unit,
     shape.many && "several",
+    shape.once && "each entry only once",
     required && "needed to publish",
     localized && "different in each language",
     settings.visible_when && conditionOf({ settings }, fields),
@@ -228,9 +256,7 @@ export function markOf(field, published) {
   const before = published.find(({ id }) => id === field.id);
   if (!before) return field.retired ? null : "new";
   if (field.retired) return before.retired ? null : "retired";
-  if (before.shape.kind !== field.shape.kind || Boolean(before.shape.many) !== Boolean(field.shape.many)) {
-    return "kind_changed";
-  }
+  if (isOtherKind(field, before)) return "kind_changed";
   if (before.key !== field.key) return "renamed";
   return sameField(toSend(before), toSend(field)) ? null : "changed";
 }

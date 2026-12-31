@@ -17,7 +17,7 @@ use super::{
 use crate::{
     error::Error,
     modules::{
-        content::{shape::Schema, stored::Stored},
+        content::{dto::Field, shape::Schema, stored::Stored},
         projects::{
             access::ProjectDb,
             ids::{EntryId, TypeId},
@@ -72,7 +72,8 @@ impl Scope {
                         let slots = |localized: bool| {
                             let fields = of.fields.iter();
                             let fields = fields.filter(|field| field.localized == localized);
-                            fields.map(|field| field.slot.clone()).collect()
+                            let slots = fields.flat_map(Field::slots);
+                            slots.map(str::to_owned).collect()
                         };
                         let sharing = Sharing {
                             own: slots(true),
@@ -195,7 +196,7 @@ macro_rules! filtered {
         "where l.type_id = $6 and l.language = $7 and ($8 = '{}' or d.document @> $8)
          and not exists (
              select 1 from unnest($9::text[], $10::jsonb[], $11::jsonb[]) r (slot, least, most)
-             where d.document -> r.slot is null or d.document -> r.slot < r.least or d.document -> r.slot > r.most)"
+             where coalesce(d.document -> r.slot, 'null') = 'null' or d.document -> r.slot < r.least or d.document -> r.slot > r.most)"
     };
 }
 
@@ -251,8 +252,8 @@ pub async fn list(
         scope,
         rows!(concat!(
             filtered!(),
-            " order by case when $12 is not null and not $13 then d.document -> $12 end asc nulls last,
-                       case when $12 is not null and $13 then d.document -> $12 end desc nulls last,
+            " order by case when $12 is not null and not $13 then nullif(d.document -> $12, 'null') end asc nulls last,
+                       case when $12 is not null and $13 then nullif(d.document -> $12, 'null') end desc nulls last,
                        l.first_published_at desc, l.entry_id desc
               limit $14 offset $15"
         )),

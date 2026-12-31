@@ -15,12 +15,12 @@ import { Select } from "@/components/ui/select";
 import { TextArea } from "@/components/ui/text-area";
 import { cn } from "@/lib/cn";
 import { addressOf, newKey, summary, valueOf } from "@/lib/document";
-import { active, problemText } from "@/lib/shapes";
+import { active, problemText, unfitText } from "@/lib/shapes";
 import { inSections, isShown, startValues } from "@/lib/types";
 
 /**
  * `{ base, types, problems, disabled, mayUpload, change(path, value), enter(path) }` for every field below.
- * `trying` is the form of a type that is being built. Nothing in it is saved.
+ * `kept` are values from before a field changed its kind. `trying` is the form of a type that is being built. Nothing in it is saved.
  */
 export const Editing = createContext(null);
 
@@ -187,13 +187,29 @@ function JsonField({ id, value, disabled, onChange, problem, ...common }) {
   );
 }
 
+/** For a value that its field cannot read any more. The input is empty, so this is the only place that shows it. */
+const keptText = ({ value, ...problem }) =>
+  `The earlier value${value ? ` ${value}` : ""} ${unfitText(problem)}. Rushwork keeps it, but websites get nothing here until there is a new value.`;
+
 /** The input for one field. `path` is its place in the document. */
 export function FieldInput({ field, path, value, nested, siblings = {} }) {
-  const { base, types, disabled, mayUpload, change, enter, problems, trying, startWith } = useContext(Editing);
+  const {
+    base,
+    types,
+    disabled,
+    mayUpload,
+    change,
+    enter,
+    problems,
+    kept = [],
+    trying,
+    startWith,
+  } = useContext(Editing);
   const { shape, name: label, help, required, settings = {} } = field;
   const id = path.join("/");
   const found = problems.find(({ path }) => path === id);
-  const problem = found && problemText(found);
+  const old = value === undefined && kept.find(({ path }) => path === id);
+  const problem = found ? problemText(found) : old ? keptText(old) : undefined;
   const onChange = (next) => change(path, next);
   const side = (required || settings.private) && (
     <span className="flex flex-wrap justify-end gap-x-3 text-sm text-muted">

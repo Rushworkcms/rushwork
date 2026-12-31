@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use crate::{
     error::Error,
@@ -58,6 +59,22 @@ pub struct Review {
     pub decided_at: Option<OffsetDateTime>,
     /// It was approved, and then a field got another kind. The approval no longer counts.
     pub ended: bool,
+}
+
+/// Entries of these types whose newest version is approved.
+pub async fn approved(db: &mut ProjectDb, types: &[Uuid]) -> Result<i64, Error> {
+    let count = sqlx::query_scalar(
+        "select count(distinct r.entry_id) from reviews r
+         join entry_languages l on l.project_id = r.project_id and l.entry_id = r.entry_id and l.language = r.language and l.number = r.number
+         join entries e on e.project_id = l.project_id and e.id = l.entry_id and e.deleted_at is null
+         join content_types t on t.project_id = l.project_id and t.id = l.type_id and t.values_changed_in = r.values_changed_in
+         where r.project_id = $1 and r.state = 'approved' and l.type_id = any ($2)",
+    );
+    Ok(count
+        .bind(db.project)
+        .bind(types)
+        .fetch_one(&mut **db)
+        .await?)
 }
 
 pub async fn of(db: &mut ProjectDb, entry: EntryId) -> Result<Vec<Review>, Error> {

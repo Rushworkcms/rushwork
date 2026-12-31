@@ -58,6 +58,10 @@ All of them have status `409`, because the request was right but the project is 
 | `not_for_components`       | Only types with entries of their own can be archived                                             |
 | `draft_open`               | The type has a draft. Publish or discard it before you change single fields                      |
 | `no_changes`               | The draft is the same as the newest version                                                      |
+| `job_over`, `job_done`     | This work in the background has ended, so there is nothing to stop or to continue                |
+| `job_not_over`             | This work in the background is still running                                                     |
+| `job_must_finish`          | It takes private values out of what websites read, so it cannot be stopped                       |
+| `newer_version`            | The type has a newer version since, so work for the earlier one cannot go on                     |
 | `entry_deleted`            | Restore the entry first                                                                          |
 | `still_live`               | The entry is published. Take it offline first                                                    |
 | `main_language_first`      | Publish the main language before the others                                                      |
@@ -114,3 +118,4 @@ A project you do not belong to answers `404`, the same as one that never existed
 | 403    | `origin_not_allowed`  | The website is not verified for the environment of this public key                       |
 | 403    | `browser_refused`     | A secret key came from a browser. Revoke it                                              |
 | 403    | `address_not_allowed` | The key is right, but works only from [other networks](/docs/build/api-keys#limit-a-key) |
+| 409    | `filter_not_ready`    | This field got another kind, so websites cannot filter or sort by it yet                 |

@@ -1,9 +1,11 @@
 //! What websites get of a text, and its plain words.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Block, Data, Item, Pieces, Text, TextForm, earlier};
+use super::{Block, Data, Item, ListStyle, MOST_BLOCKS, Piece, Pieces, Text, TextForm, earlier};
 
 fn escape(text: &str, done: &mut String) {
     for letter in text.chars() {
@@ -144,6 +146,80 @@ impl Text {
             }
         }
         lines
+    }
+
+    /// Each block as plain words, with an empty line between them. Pictures and lines between parts are left out.
+    pub fn plain(&self) -> String {
+        fn listed(items: &[Item], style: ListStyle, depth: usize, lines: &mut Vec<String>) {
+            for (place, item) in items.iter().enumerate() {
+                let mark = match style {
+                    ListStyle::Ordered => format!("{}.", place + 1),
+                    ListStyle::Unordered | ListStyle::Checklist => "-".to_owned(),
+                };
+                lines.push(format!(
+                    "{}{mark} {}",
+                    "  ".repeat(depth),
+                    words(&item.content)
+                ));
+                listed(&item.items, item.style.unwrap_or(style), depth + 1, lines);
+            }
+        }
+        let blocks = self.blocks.iter().filter_map(|block| {
+            Some(match &block.data {
+                Data::Paragraph { text } | Data::Header { text, .. } => words(text),
+                Data::List { style, items, .. } => {
+                    let mut lines = Vec::new();
+                    listed(items, *style, 0, &mut lines);
+                    lines.join("\n")
+                }
+                Data::Quote { text, caption } => format!("{}\n{}", words(text), words(caption))
+                    .trim_end()
+                    .to_owned(),
+                Data::Table { content, .. } => {
+                    let rows = content.iter();
+                    let rows =
+                        rows.map(|row| row.iter().map(words).collect::<Vec<_>>().join(" | "));
+                    rows.collect::<Vec<_>>().join("\n")
+                }
+                Data::Code { code, .. } => code.clone(),
+                Data::Image { .. } | Data::Delimiter {} => return None,
+            })
+        });
+        let blocks: Vec<String> = blocks.filter(|text| !text.is_empty()).collect();
+        blocks.join("\n\n")
+    }
+
+    /// A paragraph for each part between empty lines.
+    pub fn of_lines(text: &str) -> Self {
+        let mut parts: Vec<String> = Vec::new();
+        let mut open = false;
+        for line in text.lines() {
+            let empty = line.trim().is_empty();
+            match parts.last_mut().filter(|_| open) {
+                Some(part) if !empty => part.push_str(&format!("\n{line}")),
+                None if !empty => parts.push(line.to_owned()),
+                _ => {}
+            }
+            open = !empty;
+        }
+        // Nothing is lost when there are more than a text may have.
+        if parts.len() > MOST_BLOCKS {
+            let rest = parts.split_off(MOST_BLOCKS - 1);
+            parts.push(rest.join("\n\n"));
+        }
+        let mut ids = BTreeSet::new();
+        let blocks = parts.iter().map(|part| {
+            let id = earlier::fresh_id(&part.as_str().into(), &ids);
+            ids.insert(id.clone());
+            let text = vec![Piece::plain(part)];
+            Block {
+                id,
+                data: Data::Paragraph { text },
+            }
+        });
+        Self {
+            blocks: blocks.collect(),
+        }
     }
 
     pub fn letters(&self) -> usize {

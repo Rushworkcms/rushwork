@@ -14,6 +14,7 @@ use crate::{
     error::Error,
     modules::{
         content::{
+            convert::present,
             dto::{ContentType, Field},
             rich_text::{Text, TextForm},
             shape::{Schema, Shape},
@@ -164,6 +165,7 @@ impl Reader<'_> {
         document: &Map<String, Value>,
         levels: usize,
     ) -> Result<Map<String, Value>, Error> {
+        let document = &*present(of, document);
         let mut done = Map::new();
         for field in chosen(of, only, document) {
             let Some(value) = document.get(&field.slot) else {
@@ -247,6 +249,7 @@ fn collect(
     entries: &mut BTreeSet<Uuid>,
     files: &mut BTreeSet<Uuid>,
 ) {
+    let document = &*present(of, document);
     for field in chosen(of, only, document) {
         let Some(value) = document.get(&field.slot) else {
             continue;

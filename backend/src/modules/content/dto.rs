@@ -4,6 +4,7 @@ use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 
 use super::{
+    convert::Earlier,
     document::Problem,
     drafts::DraftNote,
     plans::{Plan, PlannedAction},
@@ -37,6 +38,9 @@ pub struct Field {
     /// The name of its value inside stored documents. `stored::TypeCopy` keeps it, and no answer shows it.
     #[serde(skip)]
     pub slot: String,
+    /// Where its values were before its kind changed, the newest first.
+    #[serde(skip)]
+    pub earlier: Vec<Earlier>,
     /// The name that editors see.
     #[schema(example = "Headline")]
     pub name: String,
@@ -462,6 +466,25 @@ pub struct Document {
     /// The values by the keys of their fields.
     #[schema(value_type = Object)]
     pub document: Map<String, Value>,
+    /// Values from before a field changed its kind that do not fit the new one. The field is empty in `document`,
+    /// and saving without it keeps them.
+    pub kept: Vec<KeptValue>,
+}
+
+#[derive(Debug, PartialEq, Serialize, ToSchema)]
+pub struct KeptValue {
+    /// Keys of fields and blocks with `/` between them.
+    #[schema(example = "price")]
+    pub path: String,
+    /// The earlier value, where one line can show it.
+    #[schema(example = "12.505")]
+    pub value: Option<String>,
+    #[schema(example = "too_many_places")]
+    pub problem: &'static str,
+    /// The rule that it breaks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>, example = 2)]
+    pub expected: Option<Value>,
 }
 
 #[derive(Deserialize, IntoParams)]

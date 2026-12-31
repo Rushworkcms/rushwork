@@ -10,7 +10,35 @@
         "longest": null
       },
       "rules": ["shortest", "longest", "pattern"],
-      "settings": ["section", "width", "visible_when", "private", "default", "placeholder"]
+      "settings": ["section", "width", "visible_when", "private", "default", "placeholder"],
+      "conversions": [
+        {
+          "kind": "long_text",
+          "explanation": "Every value fits.",
+          "loses": false
+        },
+        {
+          "kind": "number",
+          "explanation": "Fits where the whole text is a number.",
+          "loses": false
+        },
+        {
+          "kind": "decimal",
+          "explanation": "Fits where the whole text is a number, with no more places than you allow.",
+          "loses": false
+        },
+        {
+          "kind": "date",
+          "explanation": "Fits where the whole text is a day, such as 2026-12-29.",
+          "loses": false
+        },
+        {
+          "kind": "choice",
+          "many": false,
+          "explanation": "Fits where the text is the name or the API name of an option.",
+          "loses": false
+        }
+      ]
     },
     {
       "kind": "long_text",
@@ -22,7 +50,14 @@
         "longest": null
       },
       "rules": ["shortest", "longest"],
-      "settings": ["section", "width", "visible_when", "private", "default", "placeholder"]
+      "settings": ["section", "width", "visible_when", "private", "default", "placeholder"],
+      "conversions": [
+        {
+          "kind": "rich_text",
+          "explanation": "Every value fits. An empty line starts a new text block.",
+          "loses": false
+        }
+      ]
     },
     {
       "kind": "rich_text",
@@ -35,7 +70,14 @@
         "form": "blocks"
       },
       "rules": ["blocks", "largest_heading", "longest", "form"],
-      "settings": ["section", "width", "visible_when", "private", "default"]
+      "settings": ["section", "width", "visible_when", "private", "default"],
+      "conversions": [
+        {
+          "kind": "long_text",
+          "explanation": "Headings, lists, tables and links become plain text. Pictures are left out.",
+          "loses": true
+        }
+      ]
     },
     {
       "kind": "slug",
@@ -46,7 +88,8 @@
         "kind": "slug"
       },
       "rules": [],
-      "settings": ["section", "width", "placeholder"]
+      "settings": ["section", "width", "placeholder"],
+      "conversions": []
     },
     {
       "kind": "email",
@@ -57,7 +100,8 @@
         "kind": "email"
       },
       "rules": [],
-      "settings": ["section", "width", "visible_when", "private", "default", "placeholder"]
+      "settings": ["section", "width", "visible_when", "private", "default", "placeholder"],
+      "conversions": []
     },
     {
       "kind": "link",
@@ -68,7 +112,8 @@
         "kind": "link"
       },
       "rules": [],
-      "settings": ["section", "width", "visible_when", "private", "default", "placeholder"]
+      "settings": ["section", "width", "visible_when", "private", "default", "placeholder"],
+      "conversions": []
     },
     {
       "kind": "number",
@@ -82,7 +127,19 @@
         "most": null
       },
       "rules": ["whole", "least", "most"],
-      "settings": ["section", "width", "visible_when", "private", "default", "placeholder", "unit"]
+      "settings": ["section", "width", "visible_when", "private", "default", "placeholder", "unit"],
+      "conversions": [
+        {
+          "kind": "decimal",
+          "explanation": "Keeps every digit. Values with more places than you allow read as empty.",
+          "loses": false
+        },
+        {
+          "kind": "text",
+          "explanation": "Every value fits.",
+          "loses": false
+        }
+      ]
     },
     {
       "kind": "decimal",
@@ -94,7 +151,8 @@
         "places": 2
       },
       "rules": ["places", "least", "most"],
-      "settings": ["section", "width", "visible_when", "private", "default", "placeholder", "unit"]
+      "settings": ["section", "width", "visible_when", "private", "default", "placeholder", "unit"],
+      "conversions": []
     },
     {
       "kind": "date",
@@ -105,7 +163,14 @@
         "kind": "date"
       },
       "rules": [],
-      "settings": ["section", "width", "visible_when", "private", "default"]
+      "settings": ["section", "width", "visible_when", "private", "default"],
+      "conversions": [
+        {
+          "kind": "date_time",
+          "explanation": "Every value fits, as midnight in UTC.",
+          "loses": false
+        }
+      ]
     },
     {
       "kind": "date_time",
@@ -116,7 +181,14 @@
         "kind": "date_time"
       },
       "rules": [],
-      "settings": ["section", "width", "visible_when", "private", "default"]
+      "settings": ["section", "width", "visible_when", "private", "default"],
+      "conversions": [
+        {
+          "kind": "date",
+          "explanation": "Every value fits, as the day in UTC. The time is not shown.",
+          "loses": false
+        }
+      ]
     },
     {
       "kind": "yes_no",
@@ -127,7 +199,14 @@
         "kind": "yes_no"
       },
       "rules": [],
-      "settings": ["section", "width", "visible_when", "private", "default"]
+      "settings": ["section", "width", "visible_when", "private", "default"],
+      "conversions": [
+        {
+          "kind": "text",
+          "explanation": "Every value fits, as true or false.",
+          "loses": false
+        }
+      ]
     },
     {
       "kind": "choice",
@@ -140,7 +219,21 @@
         "many": false
       },
       "rules": ["options", "many", "fewest", "most"],
-      "settings": ["section", "width", "visible_when", "private", "default"]
+      "settings": ["section", "width", "visible_when", "private", "default"],
+      "conversions": [
+        {
+          "kind": "choice",
+          "many": true,
+          "explanation": "Every value fits, as a list of one.",
+          "loses": false
+        },
+        {
+          "kind": "choice",
+          "many": false,
+          "explanation": "Only the first of several values is shown.",
+          "loses": true
+        }
+      ]
     },
     {
       "kind": "media",
@@ -153,7 +246,21 @@
         "many": false
       },
       "rules": ["kinds", "many", "fewest", "most"],
-      "settings": ["section", "width", "visible_when", "private"]
+      "settings": ["section", "width", "visible_when", "private"],
+      "conversions": [
+        {
+          "kind": "media",
+          "many": true,
+          "explanation": "Every value fits, as a list of one.",
+          "loses": false
+        },
+        {
+          "kind": "media",
+          "many": false,
+          "explanation": "Only the first of several values is shown.",
+          "loses": true
+        }
+      ]
     },
     {
       "kind": "reference",
@@ -165,8 +272,22 @@
         "types": [],
         "many": false
       },
-      "rules": ["types", "many", "fewest", "most"],
-      "settings": ["section", "width", "visible_when", "private"]
+      "rules": ["types", "many", "fewest", "most", "once"],
+      "settings": ["section", "width", "visible_when", "private"],
+      "conversions": [
+        {
+          "kind": "reference",
+          "many": true,
+          "explanation": "Every value fits, as a list of one.",
+          "loses": false
+        },
+        {
+          "kind": "reference",
+          "many": false,
+          "explanation": "Only the first of several values is shown.",
+          "loses": true
+        }
+      ]
     },
     {
       "kind": "component",
@@ -179,7 +300,21 @@
         "many": false
       },
       "rules": ["component", "many", "fewest", "most"],
-      "settings": ["section", "width", "visible_when", "private"]
+      "settings": ["section", "width", "visible_when", "private"],
+      "conversions": [
+        {
+          "kind": "component",
+          "many": true,
+          "explanation": "Every value fits, as a list of one.",
+          "loses": false
+        },
+        {
+          "kind": "component",
+          "many": false,
+          "explanation": "Only the first of several values is shown.",
+          "loses": true
+        }
+      ]
     },
     {
       "kind": "blocks",
@@ -191,7 +326,8 @@
         "components": []
       },
       "rules": ["components", "fewest", "most"],
-      "settings": ["section", "width", "visible_when", "private"]
+      "settings": ["section", "width", "visible_when", "private"],
+      "conversions": []
     },
     {
       "kind": "json",
@@ -202,7 +338,8 @@
         "kind": "json"
       },
       "rules": [],
-      "settings": ["section", "width", "visible_when", "private", "default"]
+      "settings": ["section", "width", "visible_when", "private", "default"],
+      "conversions": []
     }
   ]
 }

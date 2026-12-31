@@ -2,6 +2,7 @@
 
 pub mod builder;
 pub mod changes;
+pub mod convert;
 pub mod decimal;
 pub mod document;
 pub mod drafts;
@@ -9,6 +10,7 @@ pub mod dto;
 pub mod effects;
 pub mod entries;
 pub mod handlers;
+pub mod jobs;
 pub mod json_schema;
 pub mod kinds;
 pub mod pattern;

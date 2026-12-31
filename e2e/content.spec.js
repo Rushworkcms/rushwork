@@ -262,6 +262,32 @@ async function openStory(page) {
   await expect(body(page)).toBeVisible();
 }
 
+test("a value that a new kind cannot read is shown until there is another one", async ({ page }) => {
+  const problems = watchForProblems(page);
+  await signInAs(page, "owner");
+  const address = `/entries/${id(122)}/document`;
+  const sent = await answerApi(page, {
+    ...ENTRIES,
+    [`POST ${SITE}${address}`]: [200, { language: "en", number: 2, document: {}, kept: [] }],
+  });
+  await page.goto(`${SITE}/content/${id(122)}`);
+  const note = page.getByText(/^Price has a new kind, and the earlier value of this entry does not fit/);
+  await expect(note).toBeVisible();
+  await expect(page.getByText(/^The earlier value 12.505 has more than 2 decimal places/)).toBeVisible();
+  await expectNoProblems(page, "an entry with a kept value");
+  await expectNothingCutOff(page, "an entry with a kept value");
+  await page.getByRole("button", { name: "Go to Price" }).click();
+  const price = page.getByRole("spinbutton", { name: /^Price/ });
+  await expect(price).toBeFocused();
+  await expect(price).toHaveValue("");
+  await page.keyboard.type("12.51");
+  await expect(note).toBeHidden();
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Saved as version 2.")).toBeVisible();
+  expect(writes(sent)[0].document.price).toBe(12.51);
+  expect(problems).toEqual([]);
+});
+
 const PUBLISH = `POST ${SITE}/entries/${id(120)}/publish`;
 
 test("an entry is published after a question, and says what is missing", async ({ page }) => {

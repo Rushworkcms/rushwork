@@ -2,14 +2,15 @@
 //! Everybody outside knows the field by its key, which can. This file turns one into the other,
 //! and `delivery::render` does it for websites, which get only some of the fields.
 
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::{
-    dto::{ContentType, Field},
+    convert::{self, Earlier, Held},
+    dto::{ContentType, Field, KeptValue},
     shape::Schema,
 };
 
@@ -22,20 +23,37 @@ impl Stored {
     pub fn write(schema: &Schema, of: &ContentType, document: &Map<String, Value>) -> Self {
         let names = Names {
             schema,
-            from: |field| &field.key,
-            to: |field| &field.slot,
+            reading: false,
         };
-        Self(names.change(of, document))
+        let mut stored = Self(names.change(of, document));
+        after(schema, of, &mut stored.0, None);
+        stored
+    }
+
+    /// Values of an earlier kind that the reader of `before` could not see are not lost by saving without them.
+    pub fn keep(&mut self, schema: &Schema, of: &ContentType, before: &Self) {
+        after(schema, of, &mut self.0, Some(&before.0));
+    }
+
+    /// What `read` leaves empty although a value is there.
+    pub fn kept(&self, schema: &Schema, of: &ContentType) -> Vec<KeptValue> {
+        let mut found = Vec::new();
+        unfit(schema, of, &self.0, "", &mut found);
+        found
     }
 
     /// With the keys that the fields have in this schema.
     pub fn read(&self, schema: &Schema, of: &ContentType) -> Map<String, Value> {
         let names = Names {
             schema,
-            from: |field| &field.slot,
-            to: |field| &field.key,
+            reading: true,
         };
         names.change(of, &self.0)
+    }
+
+    /// Takes out what websites may not see. Returns whether there was anything.
+    pub fn take_private(&mut self, schema: &Schema, of: &ContentType) -> bool {
+        take_private(schema, of, &mut self.0)
     }
 
     pub fn by_slot(&self) -> &Map<String, Value> {
@@ -49,22 +67,35 @@ impl Stored {
 
 struct Names<'a> {
     schema: &'a Schema,
-    from: fn(&Field) -> &str,
-    to: fn(&Field) -> &str,
+    /// From slots to keys. Otherwise the other way round.
+    reading: bool,
 }
 
 impl Names<'_> {
     fn change(&self, of: &ContentType, values: &Map<String, Value>) -> Map<String, Value> {
+        let values = if self.reading {
+            convert::present(of, values)
+        } else {
+            Cow::Borrowed(values)
+        };
+        let names = |field: &'_ Field| -> (String, String) {
+            let (slot, key) = (field.slot.clone(), field.key.clone());
+            if self.reading {
+                (slot, key)
+            } else {
+                (key, slot)
+            }
+        };
+        let names: Vec<_> = of.fields.iter().map(names).collect();
         let mut done = Map::new();
-        for field in &of.fields {
-            if let Some(value) = values.get((self.from)(field)) {
-                done.insert((self.to)(field).to_owned(), self.inside(field, value));
+        for (field, (from, to)) in of.fields.iter().zip(&names) {
+            if let Some(value) = values.get(from).filter(|value| !value.is_null()) {
+                done.insert(to.clone(), self.inside(field, value));
             }
         }
         // What no field knows stays, but never in the place of another field.
-        for (name, value) in values {
-            let known = |field: &Field| (self.from)(field) == name || (self.to)(field) == name;
-            if !of.fields.iter().any(known) {
+        for (name, value) in values.iter() {
+            if !names.iter().any(|(from, to)| from == name || to == name) {
                 done.insert(name.clone(), value.clone());
             }
         }
@@ -91,17 +122,161 @@ impl Names<'_> {
     }
 }
 
+/// Marks fields as empty that had another kind `before`, or an earlier value would come back.
+/// A value from then that is still the same stays where it was, so an environment with the earlier kind can take it.
+fn after(
+    schema: &Schema,
+    of: &ContentType,
+    values: &mut Map<String, Value>,
+    before: Option<&Map<String, Value>>,
+) {
+    for field in &of.fields {
+        if !field.earlier.is_empty() {
+            let own = values.get(&field.slot).filter(|value| !value.is_null());
+            let old = before.map(|before| convert::before_change(field, before));
+            match (own, old.flatten()) {
+                // Nobody changed it, or nobody could see it.
+                (Some(own), Some((slot, value, Ok(read)))) if *own == read => {
+                    values.remove(&field.slot);
+                    values.insert(slot.to_owned(), value.clone());
+                    continue;
+                }
+                (None, Some((slot, value, Err(_)))) => {
+                    values.remove(&field.slot);
+                    values.insert(slot.to_owned(), value.clone());
+                    continue;
+                }
+                (None, _) => {
+                    values.insert(field.slot.clone(), Value::Null);
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        let allowed = field.shape.components();
+        let Some(value) = values.get_mut(&field.slot).filter(|_| !allowed.is_empty()) else {
+            continue;
+        };
+        let old = before.map(|before| convert::held(field, before));
+        let old = match &old {
+            Some(Held::Value(old)) => Some(old.as_ref()),
+            _ => None,
+        };
+        let parts = match value {
+            Value::Array(parts) => parts.iter_mut().collect(),
+            part => vec![part],
+        };
+        for part in parts {
+            let old = old.and_then(|old| same_part(old, part));
+            let of = component(&allowed, part).and_then(|name| schema.get(name));
+            if let (Some(of), Some(values)) = (of, part.as_object_mut()) {
+                after(schema, of, values, old);
+            }
+        }
+    }
+}
+
+/// The part that stood in the same place, by its `_key`, if it is of the same component.
+fn same_part<'a>(old: &'a Value, part: &Value) -> Option<&'a Map<String, Value>> {
+    let found = match old {
+        Value::Array(parts) => parts.iter().find(|old| old.get("_key") == part.get("_key")),
+        one => Some(one),
+    };
+    let found = found.filter(|old| old.get("_type") == part.get("_type"));
+    found.and_then(Value::as_object)
+}
+
+fn take_private(schema: &Schema, of: &ContentType, values: &mut Map<String, Value>) -> bool {
+    let mut found = false;
+    for field in &of.fields {
+        let allowed = field.shape.components();
+        for slot in field.slots() {
+            if field.settings.private {
+                found |= values.remove(slot).is_some();
+                continue;
+            }
+            let Some(value) = values.get_mut(slot).filter(|_| !allowed.is_empty()) else {
+                continue;
+            };
+            let parts = match value {
+                Value::Array(parts) => parts.iter_mut().collect(),
+                part => vec![part],
+            };
+            for part in parts {
+                let of = component(&allowed, part).and_then(|name| schema.get(name));
+                if let (Some(of), Some(values)) = (of, part.as_object_mut()) {
+                    found |= take_private(schema, of, values);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// How much of a kept value is shown.
+const SHOWN: usize = 200;
+
+fn unfit(
+    schema: &Schema,
+    of: &ContentType,
+    values: &Map<String, Value>,
+    path: &str,
+    found: &mut Vec<KeptValue>,
+) {
+    for field in of.fields.iter().filter(|field| field.active()) {
+        let here = format!("{path}{}", field.key);
+        let value = match convert::held(field, values) {
+            Held::Nothing => continue,
+            Held::Value(value) => value,
+            Held::Unfit(value, fault) => {
+                found.push(KeptValue {
+                    path: here,
+                    value: match value {
+                        Value::String(text) => Some(text.chars().take(SHOWN).collect()),
+                        Value::Number(_) | Value::Bool(_) => Some(value.to_string()),
+                        _ => None,
+                    },
+                    problem: fault.problem,
+                    expected: fault.expected,
+                });
+                continue;
+            }
+        };
+        let allowed = field.shape.components();
+        if allowed.is_empty() {
+            continue;
+        }
+        let listed = value.is_array();
+        let parts = value
+            .as_array()
+            .map_or(std::slice::from_ref(value.as_ref()), |all| all);
+        for part in parts {
+            let of = component(&allowed, part).and_then(|name| schema.get(name));
+            let place = part.get("_key").and_then(Value::as_str).filter(|_| listed);
+            let below =
+                place.map_or_else(|| format!("{here}/"), |place| format!("{here}/{place}/"));
+            if let (Some(of), Some(values)) = (of, part.as_object()) {
+                unfit(schema, of, values, &below, found);
+            }
+        }
+    }
+}
+
 /// Which component a part is. It can be missing where only one is allowed.
 pub fn component<'a>(allowed: &[&'a str], part: &'a Value) -> Option<&'a str> {
     let named = part.get("_type").and_then(Value::as_str);
     named.or(allowed.first().copied())
 }
 
-/// The slot of a new field: its key, unless a field that was renamed still has that one.
+/// A slot for new values: the key, unless some field has or had that one.
 pub fn free_slot(of: &ContentType, key: &str) -> String {
     let mut slot = key.to_owned();
     let mut number = 1;
-    while of.fields.iter().any(|field| field.slot == slot) {
+    while of
+        .fields
+        .iter()
+        .any(|field| field.slots().any(|taken| taken == slot))
+    {
         number += 1;
         slot = format!("{key}_{number}");
     }
@@ -116,6 +291,9 @@ pub struct TypeCopy {
     /// By the ID of the field. Copies from before slots existed have none, and there the key is the slot.
     #[serde(default)]
     slots: BTreeMap<Uuid, String>,
+    /// Only of fields that had another kind before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    earlier: BTreeMap<Uuid, Vec<Earlier>>,
 }
 
 impl From<&ContentType> for TypeCopy {
@@ -124,6 +302,10 @@ impl From<&ContentType> for TypeCopy {
         Self {
             slots: slots
                 .map(|field| (field.id.0, field.slot.clone()))
+                .collect(),
+            earlier: (of.fields.iter())
+                .filter(|field| !field.earlier.is_empty())
+                .map(|field| (field.id.0, field.earlier.clone()))
                 .collect(),
             of: of.clone(),
         }
@@ -135,6 +317,7 @@ impl From<TypeCopy> for ContentType {
         for field in &mut copy.of.fields {
             let slot = copy.slots.remove(&field.id.0);
             field.slot = slot.unwrap_or_else(|| field.key.clone());
+            field.earlier = copy.earlier.remove(&field.id.0).unwrap_or_default();
         }
         copy.of
     }

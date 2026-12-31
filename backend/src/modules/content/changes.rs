@@ -8,6 +8,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use super::{
+    convert,
     dto::{ContentType, Field, TypeKind},
     handlers::sentence,
     releases::compare::with_components,
@@ -166,7 +167,7 @@ pub struct TypeProblem {
 }
 
 impl TypeProblem {
-    fn new(field: &DraftField, setting: &'static str, problem: &'static str) -> Self {
+    pub(super) fn new(field: &DraftField, setting: &'static str, problem: &'static str) -> Self {
         Self {
             field: field.id,
             key: field.key.clone(),
@@ -212,9 +213,6 @@ pub fn prepare(schema: &Schema, of: &ContentType, draft: &[DraftField]) -> Prepa
         });
         let localized = given.localized && !component;
         if let Some(before) = before {
-            if !before.shape.may_become(&given.shape) {
-                wrong("shape", "other_kind");
-            }
             // Translations keep the address that they had, so it cannot change sides.
             if matches!(before.shape, Shape::Slug {})
                 && before.localized != localized
@@ -223,14 +221,21 @@ pub fn prepare(schema: &Schema, of: &ContentType, draft: &[DraftField]) -> Prepa
                 wrong("localized", "has_entries");
             }
         }
-        let slot = before.map_or_else(
-            || stored::free_slot(&slots, &key),
-            |before| before.slot.clone(),
+        let place = before.map_or_else(
+            || Ok((stored::free_slot(&slots, &key), Vec::new())),
+            |before| convert::moved(&slots, before, &key, &given.shape),
         );
+        let (slot, earlier) = place.unwrap_or_else(|problem| {
+            wrong("shape", problem);
+            before.map_or_else(Default::default, |before| {
+                (before.slot.clone(), before.earlier.clone())
+            })
+        });
         let field = Field {
             id: given.id,
             key,
             slot,
+            earlier,
             name,
             help,
             shape: given.shape.clone(),
@@ -242,9 +247,8 @@ pub fn prepare(schema: &Schema, of: &ContentType, draft: &[DraftField]) -> Prepa
                 since.unwrap_or_else(OffsetDateTime::now_utc)
             }),
         };
-        if before.is_none() {
-            slots.fields.push(field.clone());
-        }
+        // Two fields of one draft never get the same new slot.
+        slots.fields.push(field.clone());
         fields.push(field);
     }
     let mut merged = schema.clone();
@@ -335,7 +339,8 @@ pub fn newly_private(new: &ContentType, old: &ContentType) -> Vec<String> {
         let before = old.fields.iter().find(|before| before.id == field.id);
         before.is_some_and(|before| !before.settings.private)
     });
-    hidden.map(|field| field.slot.clone()).collect()
+    let slots = hidden.flat_map(|field| field.slots());
+    slots.map(str::to_owned).collect()
 }
 
 #[cfg(test)]

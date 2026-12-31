@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{
     document::{self, Checked, Problem, Purpose},
-    dto::{ContentType, EntryRow, Live},
+    dto::{ContentType, EntryRow, Field, Live},
     entries,
     reviews::{self, Version},
     shape::Schema,
@@ -222,9 +222,20 @@ pub fn fit(
     let newest = types.newest.by_id(of).ok_or(Error::Internal)?;
     let released = types.named().by_id(of).ok_or_else(not_released)?;
     let mut left_out = Vec::new();
+    // As editors see it, for the question who can put a problem right.
+    let now = types.released.as_ref();
+    let now = now.map(|_| stored.read(&types.newest, newest));
     if types.released.is_some() {
-        let values = stored.by_slot_mut();
-        leave_out(types, (newest, released), values, &mut left_out);
+        let mut problems = Vec::new();
+        let place = Place {
+            path: String::new(),
+            left_out: &mut left_out,
+            problems: &mut problems,
+        };
+        leave_out(types, (newest, released), stored.by_slot_mut(), place);
+        if !problems.is_empty() {
+            return Err(Error::InvalidContent(problems));
+        }
     }
     let values = stored.read(types.named(), released);
     match document::check(types.named(), released, &values, main, Purpose::Publish) {
@@ -237,7 +248,8 @@ pub fn fit(
         }),
         Err(mut problems) => {
             // What is fine for the newest types cannot be put right in the entry, only with a release.
-            let own = document::check(&types.newest, newest, &values, main, Purpose::Publish);
+            let now = now.as_ref().unwrap_or(&values);
+            let own = document::check(&types.newest, newest, now, main, Purpose::Publish);
             let own = own.err().unwrap_or_default();
             for problem in &mut problems {
                 if !own.contains(problem) {
@@ -250,41 +262,78 @@ pub fn fit(
     }
 }
 
+/// Where `leave_out` is, and what it found so far.
+struct Place<'a> {
+    /// With `/` at its end, or empty for the document itself.
+    path: String,
+    left_out: &'a mut Vec<String>,
+    problems: &'a mut Vec<Problem>,
+}
+
 /// Takes away the values whose field the environment does not know, also inside components. Both know them by their slots.
+/// A value that was written after its field got another kind cannot go there before the type does.
 fn leave_out(
     types: &Types,
     (newest, released): (&ContentType, &ContentType),
     values: &mut Map<String, Value>,
-    left_out: &mut Vec<String>,
+    place: Place<'_>,
 ) {
-    values.retain(|slot, _| {
-        let known = |of: &ContentType| of.fields.iter().any(|field| field.slot == *slot);
-        if known(released) || !known(newest) {
+    let Place {
+        path,
+        left_out,
+        problems,
+    } = place;
+    fn having<'a>(of: &'a ContentType, slot: &str) -> Option<&'a Field> {
+        let mut fields = of.fields.iter();
+        fields.find(|field| field.slots().any(|own| own == slot))
+    }
+    values.retain(|slot, value| {
+        let (None, Some(field)) = (having(released, slot), having(newest, slot)) else {
             return true;
+        };
+        if value.is_null() {
+            return false;
         }
-        let field = newest.fields.iter().find(|field| field.slot == *slot);
-        // Nobody misses a field that came and went between two releases.
-        if let Some(field) = field.filter(|field| field.active())
-            && !left_out.contains(&field.name)
-        {
+        if released.fields.iter().any(|known| known.id == field.id) {
+            problems.push(Problem::new(format!("{path}{}", field.key), "not_released"));
+        } else if field.active() && !left_out.contains(&field.name) {
+            // Nobody misses a field that came and went between two releases.
             left_out.push(field.name.clone());
         }
         false
     });
     for field in &released.fields {
         let allowed = field.shape.components();
-        let parts = match values.get_mut(&field.slot) {
-            Some(Value::Array(parts)) if !allowed.is_empty() => parts.iter_mut().collect(),
-            Some(part) if !allowed.is_empty() => vec![part],
-            _ => Vec::new(),
-        };
-        for part in parts {
-            let name = stored::component(&allowed, part).unwrap_or_default();
-            let (newest, released) = (types.newest.get(name), types.named().get(name));
-            if let (Some(newest), Some(released), Some(part)) =
-                (newest, released, part.as_object_mut())
-            {
-                leave_out(types, (newest, released), part, left_out);
+        if allowed.is_empty() {
+            continue;
+        }
+        for slot in field.slots() {
+            let Some(value) = values.get_mut(slot) else {
+                continue;
+            };
+            let listed = value.is_array();
+            let parts = match value {
+                Value::Array(parts) => parts.iter_mut().collect(),
+                part => vec![part],
+            };
+            for part in parts {
+                let name = stored::component(&allowed, part).unwrap_or_default();
+                let (newest, released) = (types.newest.get(name), types.named().get(name));
+                let key = part.get("_key").and_then(Value::as_str);
+                let below = match key.filter(|_| listed) {
+                    Some(key) => format!("{path}{}/{key}/", field.key),
+                    None => format!("{path}{}/", field.key),
+                };
+                let below = Place {
+                    path: below,
+                    left_out: &mut *left_out,
+                    problems: &mut *problems,
+                };
+                if let (Some(newest), Some(released), Some(part)) =
+                    (newest, released, part.as_object_mut())
+                {
+                    leave_out(types, (newest, released), part, below);
+                }
             }
         }
     }

@@ -17,7 +17,7 @@ use crate::{
             access::ProjectDb,
             ids::{
                 EntryId, InvitationId, KeyId, MediaId, MessageId, PlanId, ProjectId, ReleaseId,
-                WebsiteId,
+                TypeId, WebsiteId,
             },
         },
     },
@@ -136,6 +136,11 @@ pub enum Task {
         project: ProjectId,
         release: ReleaseId,
     },
+    /// The next steps of what follows the publishing of a type.
+    RunTypeJob {
+        project: ProjectId,
+        of: TypeId,
+    },
     SendWebhook {
         project: ProjectId,
         message: MessageId,
@@ -203,7 +208,8 @@ pub async fn add_task(
         | Task::TidyUpload { .. }
         | Task::EraseFiles { .. }
         | Task::CheckWebsite { .. }
-        | Task::CheckAnswer { .. } => Lane::Slow,
+        | Task::CheckAnswer { .. }
+        | Task::RunTypeJob { .. } => Lane::Slow,
         Task::EraseProject { .. }
         | Task::EraseEntry { .. }
         | Task::WarnAboutKey { .. }

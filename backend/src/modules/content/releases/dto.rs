@@ -107,7 +107,7 @@ pub struct ChangedField {
     pub new_key: Option<String>,
     /// Where published entries there have its value.
     #[serde(skip)]
-    pub slot: String,
+    pub slots: Vec<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]

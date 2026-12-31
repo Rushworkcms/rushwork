@@ -231,6 +231,9 @@ impl Worker {
             Some(Task::RunRelease { project, release }) => {
                 content::releases::run::run(database, project, release, job.tries).await?;
             }
+            Some(Task::RunTypeJob { project, of }) => {
+                content::jobs::run::run(database, project, of, job.tries).await?;
+            }
             Some(Task::SendWebhook { project, message }) => {
                 let sender = Sender {
                     database,

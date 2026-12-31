@@ -168,8 +168,56 @@ impl Site {
     }
 
     async fn publish(&mut self, entry: &str, number: i32) -> Answer {
-        let body = json!({ "language": "en", "environment": "development", "number": number });
+        self.publish_to("development", entry, number).await
+    }
+
+    async fn publish_to(&mut self, environment: &str, entry: &str, number: i32) -> Answer {
+        let body = json!({ "language": "en", "environment": environment, "number": number });
         self.post(&format!("/entries/{entry}/publish"), body).await
+    }
+
+    async fn document(&mut self, entry: &str) -> Value {
+        let path = format!("/entries/{entry}/document?language=en");
+        self.get(&path).await.body
+    }
+
+    async fn write_document(&mut self, entry: &str, number: i32, document: Value) -> Answer {
+        let body = json!({ "language": "en", "number": number, "document": document });
+        self.post(&format!("/entries/{entry}/document"), body).await
+    }
+
+    async fn release(&mut self) {
+        let (test, base) = (&self.test, self.base.clone());
+        self.owner.release_types(test, &base, "production").await;
+    }
+
+    /// Adds a yes or no that starts with no, and asks to fill it in where it is missing.
+    async fn add_filled(&mut self, key: &str) -> Value {
+        let article = self.article.clone();
+        let mut draft = self.opened(&article).await;
+        let new = json!({ "key": key, "name": key, "shape": { "kind": "yes_no" }, "settings": { "default": false } });
+        draft["fields"].as_array_mut().unwrap().push(new);
+        let mut saved = self.save(&article, &draft).await.body;
+        let field = of(&mut saved, key)["id"].clone();
+        let review = self.check(&article).await.body;
+        let body =
+            json!({ "revision": review["revision"], "seen": review["seen"], "fill": [field] });
+        let answer = self.post(&format!("/types/{article}/publish"), body).await;
+        assert_eq!(answer.status, 200, "{answer:?}");
+        answer.body["jobs"][0].clone()
+    }
+
+    /// The newest job of the articles.
+    async fn job(&mut self) -> Value {
+        let article = self.article.clone();
+        let jobs = self.get(&format!("/types/{article}/jobs")).await;
+        assert_eq!(jobs.status, 200, "{jobs:?}");
+        jobs.body["jobs"][0].clone()
+    }
+
+    async fn ask_job(&mut self, job: &Value, action: &str) -> Answer {
+        let path = format!("/types/{}/jobs/{}/{action}", self.article, text(&job["id"]));
+        self.post(&path, json!({})).await
     }
 
     async fn person(&mut self, email: &str, permissions: &[&str]) -> Browser {
@@ -227,6 +275,17 @@ fn addresses(id: &str) -> Vec<(&'static str, String, Value)> {
         ("GET", format!("/types/{id}/versions"), nothing.clone()),
         ("GET", format!("/types/{id}/versions/1"), nothing.clone()),
         ("GET", format!("/types/{id}/uses"), nothing.clone()),
+        ("GET", format!("/types/{id}/jobs"), nothing.clone()),
+        (
+            "POST",
+            format!("/types/{id}/jobs/{NOBODY}/stop"),
+            nothing.clone(),
+        ),
+        (
+            "POST",
+            format!("/types/{id}/jobs/{NOBODY}/retry"),
+            nothing.clone(),
+        ),
         ("POST", format!("/types/{id}/archive"), nothing.clone()),
         ("POST", format!("/types/{id}/reopen"), nothing),
     ]
@@ -415,7 +474,7 @@ async fn every_problem_of_a_draft_is_named_at_once() {
     let article = site.article.clone();
     let mut draft = site.opened(&article).await;
     of(&mut draft, "headline")["key"] = json!("Head Line");
-    of(&mut draft, "price")["shape"] = json!({ "kind": "text" });
+    of(&mut draft, "price")["shape"] = json!({ "kind": "yes_no" });
     of(&mut draft, "sections")["name"] = json!("");
     let more = json!({ "key": "address", "name": "x", "shape": { "kind": "reference", "types": ["nothing"] } });
     draft["fields"].as_array_mut().unwrap().push(more);
@@ -496,8 +555,8 @@ async fn publishing_a_type_needs_both_rights() {
         let email = format!("{}@example.com", rights.join("-").replace('.', "-"));
         let mut person = site.person(&email, &rights).await;
         for (method, path, body) in addresses(&article) {
-            let of_versions = path.contains("/versions") || path.ends_with("/uses");
-            let may = if of_versions {
+            let is_read = ["/uses", "/jobs"].iter().any(|end| path.ends_with(end));
+            let may = if is_read || path.contains("/versions") {
                 reads
             } else if path.ends_with("/publish") {
                 publishes
@@ -852,7 +911,7 @@ async fn a_changed_kind_ends_approvals() {
         .person("reviewer@example.com", &["content.read", "content.review"])
         .await;
     let entry = site
-        .entry(json!({ "headline": "One", "address": "one" }))
+        .entry(json!({ "headline": "One", "address": "one", "price": 12 }))
         .await;
     let decision = format!("{}/entries/{entry}/review/decision", site.base);
     let approve = json!({ "language": "en", "number": 1, "decision": "approved" });
@@ -874,9 +933,13 @@ async fn a_changed_kind_ends_approvals() {
     let check = format!("/environments/{}/promotions/check", text(&production["id"]));
     let checked = site.post(&check, summary.clone()).await;
     assert_eq!(checked.body["problems"], json!([]), "{checked:?}");
-    site.test
-        .as_owner("update content_types set values_changed_in = version where key = 'article' returning 1")
-        .await;
+    let mut draft = site.opened(&article).await;
+    of(&mut draft, "price")["shape"] = json!({ "kind": "decimal", "places": 2 });
+    assert_eq!(site.save(&article, &draft).await.status, 200);
+    let review = site.check(&article).await.body;
+    assert_eq!(review["effects"]["approvals"], 1, "{review}");
+    assert_eq!(site.try_to_publish(&article).await.status, 200);
+    site.release().await;
     let checked = site.post(&check, summary.clone()).await;
     assert_eq!(checked.body["problems"][0]["problem"], "review_needed");
     let read = site.get(&format!("/entries/{entry}")).await.body;
@@ -1224,4 +1287,324 @@ async fn a_new_type_can_start_as_a_copy() {
         .write("PATCH", &path, json!({ "name": "Updates", "plural": "" }))
         .await;
     assert_eq!(named.body["plural"], Value::Null);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn values_are_converted_when_a_kind_changes() {
+    let mut site = Site::new().await;
+    let article = site.article.clone();
+    let fits = site
+        .entry(json!({ "headline": "One", "address": "one", "price": 1250 }))
+        .await;
+    let long = site
+        .entry(json!({ "headline": "Two", "address": "two", "price": 12.505 }))
+        .await;
+    let mut draft = site.opened(&article).await;
+    of(&mut draft, "price")["shape"] = json!({ "kind": "decimal", "places": 2 });
+    assert_eq!(site.save(&article, &draft).await.status, 200);
+    let review = site.check(&article).await.body;
+    assert_eq!(review["changes"][0]["changes"], json!(["kind_changed"]));
+    let misfits = review["effects"]["misfits"].as_array().unwrap();
+    assert_eq!(misfits.len(), 1, "{review}");
+    assert_eq!(misfits[0]["entry"], long);
+    assert_eq!(misfits[0]["problem"], "too_many_places");
+    assert_eq!(misfits[0]["expected"], 2);
+    let price = &review["effects"]["types"][0]["fields"][0];
+    assert_eq!((&price["filled"], &price["unfit"]), (&json!(2), &json!(1)));
+    let versions = "select count(*) from entry_versions";
+    let before = site.test.really(versions).await;
+    assert_eq!(site.try_to_publish(&article).await.status, 200);
+    assert_eq!(
+        site.test.really(versions).await,
+        before,
+        "no entry is rewritten"
+    );
+
+    let read = site.document(&fits).await;
+    assert_eq!(read["document"]["price"], "1250.00");
+    assert_eq!(read["kept"], json!([]));
+    let read = site.document(&long).await;
+    assert_eq!(read["document"].get("price"), None);
+    assert_eq!(read["kept"][0]["path"], "price");
+    assert_eq!(read["kept"][0]["value"], "12.505");
+    // Saving something else does not lose what nobody could see.
+    let mut document = read["document"].clone();
+    document["headline"] = json!("Second");
+    let saved = site.write_document(&long, 1, document).await;
+    assert_eq!(saved.status, 200, "{saved:?}");
+    assert_eq!(saved.body["kept"][0]["value"], "12.505");
+    // One that is emptied stays empty, whatever kind the field gets later.
+    let mut document = site.document(&fits).await["document"].clone();
+    document.as_object_mut().unwrap().remove("price");
+    assert_eq!(site.write_document(&fits, 1, document).await.status, 200);
+    site.change(&article, |draft| {
+        of(draft, "price")["shape"] = json!({ "kind": "number" });
+    })
+    .await;
+    assert_eq!(site.document(&long).await["document"]["price"], 12.505);
+    assert_eq!(site.document(&fits).await["document"].get("price"), None);
+
+    let mut draft = site.opened(&article).await;
+    of(&mut draft, "price")["shape"] = json!({ "kind": "date" });
+    assert_eq!(site.save(&article, &draft).await.status, 200);
+    let found = problems(&site.check(&article).await);
+    assert_eq!(found, [("price/shape".to_owned(), "other_kind".to_owned())]);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn an_environment_with_the_earlier_kind_takes_only_earlier_values() {
+    let mut site = Site::new().await;
+    let article = site.article.clone();
+    let entry = site
+        .entry(json!({ "headline": "One", "address": "one", "price": 12 }))
+        .await;
+    site.release().await;
+    site.change(&article, |draft| {
+        of(draft, "price")["shape"] = json!({ "kind": "decimal", "places": 2 });
+    })
+    .await;
+    // The price itself is the one from before, so production can take the new headline.
+    let mut document = site.document(&entry).await["document"].clone();
+    document["headline"] = json!("New");
+    assert_eq!(
+        site.write_document(&entry, 1, document.clone())
+            .await
+            .status,
+        200
+    );
+    let there = site.publish_to("production", &entry, 2).await;
+    assert_eq!(there.status, 200, "{there:?}");
+    let copies = "select count(*) from published_documents where document ->> 'headline' = 'New' and document -> 'price' = '12'";
+    assert_eq!(site.test.really(copies).await, 1);
+    document["price"] = json!("12.50");
+    assert_eq!(site.write_document(&entry, 2, document).await.status, 200);
+    let refused = site.publish_to("production", &entry, 3).await;
+    expect(&refused, 422, "invalid_content");
+    let found = &refused.body["error"]["problems"];
+    assert_eq!(found[0]["path"], "price", "{refused:?}");
+    assert_eq!(found[0]["problem"], "not_released");
+    assert_eq!(site.publish(&entry, 3).await.status, 200);
+    site.release().await;
+    let there = site.publish_to("production", &entry, 3).await;
+    assert_eq!(there.status, 200, "{there:?}");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_new_field_is_filled_in_the_background() {
+    let mut site = Site::new().await;
+    let mut entries = Vec::new();
+    // More than one step reads.
+    for number in 0..60 {
+        let document = json!({ "headline": "One", "address": format!("entry-{number}") });
+        entries.push(site.entry(document).await);
+    }
+    let gone = format!("/entries/{}", entries[7]);
+    assert_eq!(site.write("DELETE", &gone, json!({})).await.status, 200);
+    let job = site.add_filled("on_sale").await;
+    assert_eq!(
+        (&job["kind"], &job["state"]),
+        (&json!("fill"), &json!("waiting"))
+    );
+    // Somebody was faster.
+    let mut document = site.document(&entries[3]).await["document"].clone();
+    document["on_sale"] = json!(true);
+    assert_eq!(
+        site.write_document(&entries[3], 1, document).await.status,
+        200
+    );
+    site.test.send_mail().await;
+    let job = site.job().await;
+    assert_eq!(job["state"], "finished", "{job}");
+    assert_eq!((&job["done"], &job["total"]), (&json!(58), &json!(58)));
+    assert_eq!(
+        site.document(&entries[3]).await["document"]["on_sale"],
+        true
+    );
+    let filled = site.document(&entries[59]).await;
+    assert_eq!(
+        (&filled["document"]["on_sale"], &filled["number"]),
+        (&json!(false), &json!(2))
+    );
+    let done = site.ask_job(&job, "stop").await;
+    expect(&done, 409, "job_over");
+    expect(&site.ask_job(&job, "retry").await, 409, "job_done");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn work_can_be_stopped_and_goes_on_later() {
+    let mut site = Site::new().await;
+    let entry = site
+        .entry(json!({ "headline": "One", "address": "one" }))
+        .await;
+    let job = site.add_filled("on_sale").await;
+    expect(&site.ask_job(&job, "retry").await, 409, "job_not_over");
+    let stopped = site.ask_job(&job, "stop").await;
+    assert_eq!(stopped.body["state"], "stopped", "{stopped:?}");
+    assert!(stopped.body["stopped_by"].is_string());
+    site.test.send_mail().await;
+    assert_eq!(site.document(&entry).await["number"], 1);
+    let again = site.ask_job(&job, "retry").await;
+    assert_eq!(again.body["state"], "waiting", "{again:?}");
+    site.test.send_mail().await;
+    assert_eq!(site.document(&entry).await["document"]["on_sale"], false);
+    // A step that runs a second time finds nothing to do.
+    site.test
+        .as_owner("update outbox_jobs set done_at = null, run_at = now() where kind = 'run_type_job' returning 1")
+        .await;
+    site.test.send_mail().await;
+    assert_eq!(site.document(&entry).await["number"], 2);
+
+    let other = site.add_filled("on_stock").await;
+    assert_eq!(site.ask_job(&other, "stop").await.status, 200);
+    let article = site.article.clone();
+    site.change(&article, |draft| of(draft, "price")["name"] = json!("Cost"))
+        .await;
+    expect(&site.ask_job(&other, "retry").await, 409, "newer_version");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_job_stops_when_the_right_is_gone() {
+    let mut site = Site::new().await;
+    let entry = site
+        .entry(json!({ "headline": "One", "address": "one" }))
+        .await;
+    let rights = ["content.read", "types.manage", "types.publish"];
+    let mut person = site.person("builder@example.com", &rights).await;
+    let job = site.add_filled("on_sale").await;
+    assert_eq!(site.ask_job(&job, "stop").await.status, 200);
+    let retry = format!(
+        "{}/types/{}/jobs/{}/retry",
+        site.base,
+        site.article,
+        text(&job["id"])
+    );
+    let retried = person.post(&retry, json!({})).await;
+    assert_eq!(retried.status, 200, "{retried:?}");
+    site.test
+        .as_owner("delete from role_permissions where permission = 'types.publish' returning 1")
+        .await;
+    site.test.send_mail().await;
+    let job = site.job().await;
+    assert_eq!(job["state"], "stopped", "{job}");
+    assert_eq!(job["problem"], "permission_denied");
+    assert_eq!(site.document(&entry).await["number"], 1);
+    expect(
+        &person.post(&retry, json!({})).await,
+        403,
+        "permission_denied",
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn starting_work_is_limited() {
+    let mut site = Site::new().await;
+    let job = site.add_filled("on_sale").await;
+    for _ in 0..9 {
+        site.ask_job(&job, "retry").await;
+    }
+    expect(&site.ask_job(&job, "retry").await, 429, "too_many");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn only_fields_with_a_start_value_are_filled() {
+    let mut site = Site::new().await;
+    let article = site.article.clone();
+    let mut draft = site.opened(&article).await;
+    of(&mut draft, "price")["name"] = json!("Cost");
+    let price = of(&mut draft, "price")["id"].clone();
+    assert_eq!(site.save(&article, &draft).await.status, 200);
+    let review = site.check(&article).await.body;
+    for field in [price, json!(NOBODY)] {
+        let body =
+            json!({ "revision": review["revision"], "seen": review["seen"], "fill": [field] });
+        let answer = site.post(&format!("/types/{article}/publish"), body).await;
+        expect(&answer, 422, "invalid_fields");
+        assert_eq!(answer.body["error"]["fields"]["fill"], "no_start_value");
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_private_value_inside_a_component_leaves_the_copies_too() {
+    let mut site = Site::new().await;
+    let part = json!([{ "_type": "quote", "_key": "a", "words": "Secret words" }]);
+    let entry = site
+        .entry(json!({ "headline": "One", "address": "one", "sections": part }))
+        .await;
+    assert_eq!(site.publish(&entry, 1).await.status, 200);
+    site.release().await;
+    assert_eq!(site.publish_to("production", &entry, 1).await.status, 200);
+    let copies =
+        "select count(*) from published_documents where document::text like '%Secret words%'";
+    assert_eq!(site.test.really(copies).await, 2);
+    let quote = site.quote.clone();
+    let answer = site
+        .change(&quote, |draft| {
+            of(draft, "words")["settings"] = json!({ "private": true });
+        })
+        .await;
+    let job = &answer["jobs"][0];
+    assert_eq!(
+        (&job["kind"], &job["environment"]),
+        (&json!("clean"), &json!("development"))
+    );
+    let stop = format!("/types/{quote}/jobs/{}/stop", text(&job["id"]));
+    expect(&site.post(&stop, json!({})).await, 409, "job_must_finish");
+    site.test.send_mail().await;
+    assert_eq!(
+        site.test.really(copies).await,
+        1,
+        "production keeps it until the release"
+    );
+    site.release().await;
+    site.test.send_mail().await;
+    assert_eq!(site.test.really(copies).await, 0);
+    let read = site.document(&entry).await;
+    assert_eq!(read["document"]["sections"][0]["words"], "Secret words");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_reference_can_be_chosen_only_once() {
+    let mut site = Site::new().await;
+    let article = site.article.clone();
+    let shape = |once: bool| json!({ "kind": "reference", "types": ["article"], "many": true, "once": once });
+    site.field(&article, "related", shape(true), false).await;
+    let target = site
+        .entry(json!({ "headline": "Target", "address": "target" }))
+        .await;
+    let first = json!({ "headline": "One", "address": "one", "related": [target] });
+    let first = site.entry(first).await;
+    let second = json!({ "headline": "Two", "address": "two", "related": [target] });
+    let body = json!({ "type": "article", "document": second });
+    let refused = site.post("/entries", body.clone()).await;
+    expect(&refused, 422, "invalid_content");
+    let found = &refused.body["error"]["problems"][0];
+    assert_eq!(found["problem"], "chosen_already", "{refused:?}");
+    assert!(text(&found["path"]).starts_with("related"));
+    // The one that has it can be saved again.
+    let mut document = site.document(&first).await["document"].clone();
+    document["headline"] = json!("First");
+    assert_eq!(site.write_document(&first, 1, document).await.status, 200);
+
+    site.change(&article, |draft| {
+        of(draft, "related")["shape"] = shape(false)
+    })
+    .await;
+    assert_eq!(site.post("/entries", body).await.status, 201);
+    let mut draft = site.opened(&article).await;
+    of(&mut draft, "related")["shape"] = shape(true);
+    assert_eq!(site.save(&article, &draft).await.status, 200);
+    let found = problems(&site.check(&article).await);
+    assert_eq!(
+        found,
+        [("related/shape".to_owned(), "chosen_twice".to_owned())]
+    );
 }

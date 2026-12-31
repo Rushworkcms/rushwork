@@ -174,9 +174,10 @@ const REVIEW = {
     types: [
       {
         ...{ key: "notice", name: "Notice", entries: 2 },
-        fields: [{ id: id(260), within: null, holding: 0, filled: 2, unfit: 1, missing: 0, hidden: 0 }],
+        fields: [{ id: id(260), within: null, holding: 0, filled: 2, unfit: 1, missing: 0, hidden: 0, empty: 0 }],
       },
     ],
+    approvals: 0,
     misfits: [
       {
         ...{ entry: id(125), title: "A notice to approve", type: "notice", language: "en" },
@@ -200,7 +201,7 @@ const PUBLISH = `POST ${SITE}/types/${id(105)}/publish`;
 test("the review says what happens, and publishing sends what was seen", async ({ page }) => {
   const problems = watchForProblems(page);
   await signInAs(page, "owner");
-  const sent = await answerApi(page, { [CHECK]: [200, REVIEW], [PUBLISH]: [200, { number: 3, type: {} }] });
+  const sent = await answerApi(page, { [CHECK]: [200, REVIEW], [PUBLISH]: [200, { number: 3, type: {}, jobs: [] }] });
   await page.goto(NOTICE);
   await page.getByRole("button", { name: "Review changes" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review changes to Notice");
@@ -215,7 +216,109 @@ test("the review says what happens, and publishing sends what was seen", async (
   await page.getByLabel(/^Publish although 1 value/).check();
   await publish.click();
   await expect(page).toHaveURL(NOTICE);
-  expect(writes(sent)).toEqual([{ revision: 4, seen: "seen-by-this-person" }]);
+  expect(writes(sent)).toEqual([{ revision: 4, seen: "seen-by-this-person", fill: [] }]);
+  expect(problems).toEqual([]);
+});
+
+test("a kind changes only to one that keeps the values", async ({ page }) => {
+  const problems = watchForProblems(page);
+  await signInAs(page, "owner");
+  await answerApi(page);
+  const sent = await answerDraft(page);
+  await page.goto(ARTICLE);
+  await page.getByRole("button", { name: /^Price price/ }).click();
+  await page.getByRole("button", { name: "Change kind" }).click();
+  const kinds = page.getByRole("group", { name: "New kind" });
+  await expect(kinds.getByRole("radio")).toHaveCount(3);
+  await expect(kinds.getByLabel(/^Number/)).toBeFocused();
+  await expectNoProblems(page, "a change of kind");
+  await expectNothingCutOff(page, "a change of kind");
+  // Another width puts the settings in another place, where they open afresh.
+  await page.getByRole("button", { name: "Change kind" }).click();
+  await expect(kinds.getByLabel(/^Number/)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(kinds.getByLabel(/^Decimal/)).toBeChecked();
+  await page.getByRole("button", { name: "Use this kind" }).click();
+  await expect(page.getByRole("button", { name: "Change kind" })).toBeFocused();
+  await expect(fields(page).filter({ hasText: "price" })).toContainText("Kind changed");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText(/The draft is saved/)).toBeVisible();
+  const price = sent[0].fields.find(({ key }) => key === "price");
+  expect(price.shape).toMatchObject({ kind: "decimal", places: 2, least: "0" });
+  expect(price.settings).toEqual({ unit: "KES" });
+  expect(problems).toEqual([]);
+});
+
+test("the review of another kind asks for what is lost, and offers to fill a new field", async ({ page }) => {
+  await signInAs(page, "owner");
+  const [notice] = REVIEW.effects.types;
+  const changed = { ...notice.fields[0], id: id(221), unfit: 2 };
+  const review = {
+    ...REVIEW,
+    changes: [
+      {
+        id: id(221),
+        key: "size",
+        name: "Size",
+        changes: ["kind_changed"],
+        old_key: null,
+        settings: ["places", "whole"],
+      },
+      ...REVIEW.changes,
+    ],
+    effects: {
+      ...REVIEW.effects,
+      types: [{ ...notice, fields: [changed, { ...notice.fields[0], unfit: 0, empty: 128 }] }],
+      misfits: [{ ...REVIEW.effects.misfits[0], path: "size", problem: "too_many_places", expected: 2 }],
+      approvals: 2,
+    },
+  };
+  const work = { id: id(270), kind: "fill", version: 3, field_id: id(260), state: "waiting" };
+  const sent = await answerApi(page, {
+    [CHECK]: [200, review],
+    [PUBLISH]: [200, { number: 3, type: {}, jobs: [work] }],
+  });
+  await page.goto(`${NOTICE}/review`);
+  await expect(page.getByText(/^2 values do not fit. You can publish, but Size will be empty/)).toBeVisible();
+  await expect(page.getByText("It has more than 2 decimal places.").filter({ visible: true }).first()).toBeVisible();
+  await expect(
+    page
+      .getByText(/^Size(: It has more|$)/)
+      .filter({ visible: true })
+      .first(),
+  ).toBeVisible();
+  await expect(page.getByText(/^size(: It has more|$)/)).toHaveCount(0);
+  await expect(page.getByText(/^2 approved entries need a new approval, because Size changed its kind/)).toBeVisible();
+  await expect(page.getByText("The kind changes from Number to Decimal, with 2 decimal places.")).toBeVisible();
+  await expectNoProblems(page, "review of another kind");
+  await expectNothingCutOff(page, "review of another kind");
+  await page.getByLabel(/^Publish with 2 empty values of Size/).check();
+  await page.getByLabel(/^Set Urgent to No in 128 entries/).check();
+  await page.getByRole("button", { name: "Publish version 3" }).click();
+  await expect(page).toHaveURL(`${NOTICE}/versions`);
+  expect(writes(sent)).toEqual([{ revision: 4, seen: "seen-by-this-person", fill: [id(260)] }]);
+});
+
+test("stopped work can go on", async ({ page }) => {
+  const problems = watchForProblems(page);
+  await signInAs(page, "owner");
+  const running = { id: id(270), kind: "fill", version: 2, field_id: id(220), state: "running" };
+  const sent = await answerApi(page, {
+    [`POST ${SITE}/types/${id(105)}/jobs/${id(270)}/retry`]: [
+      200,
+      { ...running, total: 128, done: 84, skipped: 0, problem: null, stopped_by: null },
+    ],
+  });
+  await page.goto(`${NOTICE}/versions`);
+  await expect(
+    page.getByText(/^84 of 128 entries are done and stay as they are. In the other 44, Title is empty/),
+  ).toBeVisible();
+  await expect(page.getByText("Take private values out of the copies in production")).toBeVisible();
+  await expectNoProblems(page, "work in the background");
+  await expectNothingCutOff(page, "work in the background");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "84");
+  expect(sent).toHaveLength(1);
   expect(problems).toEqual([]);
 });
 

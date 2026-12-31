@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::{
     changes::{self, DraftField},
     dto::{ContentType, TypeKind},
+    jobs::store::Work,
     settings::Settings,
     shape::{Schema, Shape},
 };
@@ -138,7 +139,7 @@ pub async fn discard(db: &mut ProjectDb, of: TypeId, revision: Option<i32>) -> R
 pub async fn write_fields(db: &mut ProjectDb, of: &ContentType) -> Result<(), Error> {
     let fields = of.fields.iter().enumerate().map(|(position, field)| {
         json!({
-            "id": field.id, "key": field.key, "slot": field.slot, "name": field.name, "help": field.help,
+            "id": field.id, "key": field.key, "slot": field.slot, "earlier": field.earlier, "name": field.name, "help": field.help,
             "shape": field.shape, "required": field.required, "localized": field.localized,
             "settings": field.settings, "position": position, "retired": !field.active(),
         })
@@ -146,10 +147,10 @@ pub async fn write_fields(db: &mut ProjectDb, of: &ContentType) -> Result<(), Er
     let fields = Value::Array(fields.collect());
     // In one statement, so that two fields can swap their keys.
     sqlx::query(
-        "update content_fields f set key = n.key, name = n.name, help = n.help, shape = n.shape, required = n.required,
+        "update content_fields f set key = n.key, slot = n.slot, earlier = n.earlier, name = n.name, help = n.help, shape = n.shape, required = n.required,
              localized = n.localized, settings = n.settings, position = n.position,
              retired_at = case when n.retired then coalesce(f.retired_at, now()) end
-         from jsonb_to_recordset($3) as n(id uuid, key text, name text, help text, shape jsonb, required boolean,
+         from jsonb_to_recordset($3) as n(id uuid, key text, slot text, earlier jsonb, name text, help text, shape jsonb, required boolean,
               localized boolean, settings jsonb, position integer, retired boolean)
          where f.project_id = $1 and f.type_id = $2 and f.id = n.id",
     )
@@ -367,15 +368,15 @@ pub async fn written(
 }
 
 /// Takes values that became private out of the copies that websites read, with the files that nothing else there names.
-/// ponytail: values inside components stay in the copies. Every answer leaves them out.
+/// Those inside components are in other types, so the worker looks for them. Until then every answer leaves them out.
 pub async fn take_out(
     db: &mut ProjectDb,
     environment: EnvironmentId,
     of: &ContentType,
     slots: &[String],
-) -> Result<(), Error> {
+) -> Result<Option<Work>, Error> {
     if slots.is_empty() || of.kind == TypeKind::Component {
-        return Ok(());
+        return Ok((!slots.is_empty()).then_some(Work::Clean(environment)));
     }
     sqlx::query(
         "with cleaned as (
@@ -391,6 +392,37 @@ pub async fn take_out(
     .bind(environment)
     .bind(of.id)
     .bind(slots)
+    .execute(&mut **db)
+    .await?;
+    Ok(None)
+}
+
+/// Whether two entries point to the same one with this field.
+pub async fn chosen_twice(db: &mut ProjectDb, field: FieldId) -> Result<bool, Error> {
+    let twice = sqlx::query_scalar(
+        "select exists (select 1 from entry_references where project_id = $1 and field_id = $2
+                        group by language, target_id having count(*) > 1)",
+    );
+    Ok(twice
+        .bind(db.project)
+        .bind(field)
+        .fetch_one(&mut **db)
+        .await?)
+}
+
+/// Switches the rule for the entries that are there on or off. Two that break it were found before.
+pub async fn hold_choices(db: &mut ProjectDb, of: &ContentType) -> Result<(), Error> {
+    let fields = of.fields.iter();
+    let fields = fields.filter(|field| matches!(field.shape, Shape::Reference { .. }));
+    let (fields, once): (Vec<Uuid>, Vec<bool>) =
+        fields.map(|field| (field.id.0, field.shape.once())).unzip();
+    sqlx::query(
+        "update entry_references r set once = f.once from unnest($2::uuid[], $3::boolean[]) f (id, once)
+         where r.project_id = $1 and r.field_id = f.id and r.once <> f.once",
+    )
+    .bind(db.project)
+    .bind(fields)
+    .bind(once)
     .execute(&mut **db)
     .await?;
     Ok(())

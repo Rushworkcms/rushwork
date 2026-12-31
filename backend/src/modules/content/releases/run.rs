@@ -17,6 +17,7 @@ use crate::{
         auth::domain::ids::UserId,
         content::{
             changes, drafts, entries,
+            jobs::{self, store::NewJob},
             publishing::{self, Publication, Wanted},
             types,
         },
@@ -136,7 +137,16 @@ async fn write(
             // The release may move only the type, and leave entries there that hold a value from before.
             let old = before.by_id(new.id);
             let private = old.map(|old| changes::newly_private(new, old));
-            drafts::take_out(db, work.to.id, new, &private.unwrap_or_default()).await?;
+            let private = private.unwrap_or_default();
+            if let Some(work) = drafts::take_out(db, work.to.id, new, &private).await? {
+                let new = NewJob {
+                    of: new.id,
+                    version: new.version,
+                    work,
+                    by,
+                };
+                jobs::store::add(db, new).await?;
+            }
         }
     }
     // They are sorted, so two releases take them in the same order.

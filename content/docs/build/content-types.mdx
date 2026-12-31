@@ -46,7 +46,34 @@ These changes never touch stored values:
 - Change a limit, or whether a field is needed. Entries that no longer fit stay as they are until someone saves them.
 - Add an option. If you remove one, entries that use it must choose another at the next save.
 
-A field never turns into another kind. Add a new field, fill it, and retire the old one.
+- Change the kind of a field, where the old values can be read as the new kind. The next part says which.
+- Take several values instead of one, or one instead of several, for choices, references, files and components.
+
+### Change the kind of a field
+
+| From          | To                                                     |
+| ------------- | ------------------------------------------------------ |
+| Text          | Long text, Number, Decimal, Date, or a Choice of one   |
+| Long text     | Rich text                                              |
+| Rich text     | Long text. Formatting and pictures are no longer shown |
+| Number        | Decimal or Text                                        |
+| Date          | Date and time, as midnight in UTC                      |
+| Date and time | Date, as the day in UTC                                |
+| Yes or no     | Text                                                   |
+
+For everything else, add a new field and retire the old one.
+
+No entry is rewritten. Rushwork converts a value each time somebody reads it. A value that does not fit, such as a price with three decimal places where two are allowed, reads as empty and is kept. It comes back if you change the kind again. The review lists such values before you publish.
+
+A version that was approved needs a new approval if one of its values changes its kind. Staging and production keep the earlier kind until the next release, and until then they do not take entries that were written with the new one.
+
+### Fill a new field
+
+If a new field has a start value, the review offers to set it in the entries that exist. That happens in the background after you publish. Each entry gets a new version, and what websites show stays as it is. Under **Versions** you see how far it is, and can stop it and go on later.
+
+### Choose each entry only once
+
+A reference field can have the rule **Each entry only once**. Then two entries cannot choose the same one, such as one page for each product. Drafts count too, and deleted entries as long as they can be restored.
 
 ## Reviews
 

@@ -276,17 +276,18 @@ pub async fn filled_in(
     db: &mut ProjectDb,
     environment: EnvironmentId,
     of: &str,
-    slot: &str,
+    slots: &[String],
 ) -> Result<i64, Error> {
     let count = sqlx::query_scalar(
         "select count(distinct p.entry_id) from published_documents p join content_types t on t.project_id = p.project_id and t.id = p.type_id
-         where p.project_id = $1 and p.environment_id = $2 and t.key = $3 and p.document ? $4",
+         where p.project_id = $1 and p.environment_id = $2 and t.key = $3
+           and exists (select 1 from unnest($4::text[]) slot where jsonb_typeof(p.document -> slot) <> 'null')",
     );
     Ok(count
         .bind(db.project)
         .bind(environment)
         .bind(of)
-        .bind(slot)
+        .bind(slots)
         .fetch_one(&mut **db)
         .await?)
 }

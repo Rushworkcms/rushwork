@@ -17,9 +17,9 @@ import { languageName } from "@/lib/languages";
 import { leaveNews } from "@/lib/news";
 import { mayPublishTypes } from "@/lib/permissions";
 import { generalProblem } from "@/lib/problems";
-import { byKey, formWords, problemText } from "@/lib/shapes";
-import { changeWords, draftProblem, listed, tabOf } from "@/lib/type-changes";
-import { draftField, typePath } from "@/lib/types";
+import { byKey, formWords, isUnfit, problemText, unfitText } from "@/lib/shapes";
+import { changeWords, draftProblem, listed, losses, tabOf } from "@/lib/type-changes";
+import { draftField, startWords, typePath } from "@/lib/types";
 
 const COLUMNS = {
   problems: [
@@ -75,6 +75,7 @@ export function Review({ project, base, type, types, kinds, draft }) {
   const [state, setState] = useState({ step: "checking" });
   const [round, setRound] = useState(0);
   const [agreed, setAgreed] = useState({});
+  const [filled, setFilled] = useState([]);
   const [publishing, setPublishing] = useState(false);
   const [problem, setProblem] = useState(null);
   const at = typePath(base, type);
@@ -96,6 +97,7 @@ export function Review({ project, base, type, types, kinds, draft }) {
     setState({ step: "checking" });
     setProblem(null);
     setAgreed({});
+    setFilled([]);
     setRound(round + 1);
     router.refresh();
   }
@@ -111,19 +113,39 @@ export function Review({ project, base, type, types, kinds, draft }) {
 
   const problems = review?.problems ?? [];
   const effects = review?.effects;
+  const changes = review?.changes ?? [];
   const unfit = effects?.misfits ?? [];
   const missing = effects?.types.flatMap((one) => one.fields).reduce((sum, field) => sum + field.missing, 0) ?? 0;
   const noUnfit = effects?.types.flatMap((one) => one.fields).reduce((sum, field) => sum + field.unfit, 0) ?? 0;
   const nothing = step === "checked" && !review.changes.length && !review.moved;
-  const newForms = (review?.changes ?? []).filter(({ settings }) => settings.includes("form"));
+  const turned = changes.filter((note) => note.changes.includes("kind_changed"));
+  const isTurned = ({ id }) => turned.some((note) => note.id === id);
+  const newForms = changes.filter((note) => note.settings.includes("form") && !isTurned(note));
+  const less = losses(changes, fields, before, words.kinds);
+  // Without another kind the value stays where it is, and only a rule is broken.
+  const emptied = (effects?.types ?? []).flatMap((one) => one.fields).filter((field) => field.unfit > 0);
+  const emptyNames = [...new Set(emptied.filter(isTurned).map(({ id }) => names[id]))];
+  const allEmpty = emptyNames.length > 0 && emptied.every(isTurned);
+  const fillable = component
+    ? []
+    : (effects?.types ?? []).flatMap((one) => one.fields).filter(({ empty }) => empty > 0);
   const readers =
     review &&
     [review.websites && count(review.websites, "website"), review.apps && count(review.apps, "app")].filter(Boolean);
   const ticks = [
     noUnfit > 0 && {
       id: "unfit",
-      label: `Publish although ${count(noUnfit, "value does", "values do")} not fit`,
-      why: "Somebody has to correct them before these entries can be published again.",
+      label: allEmpty
+        ? `Publish with ${count(noUnfit, "empty value", "empty values")} of ${listed(emptyNames)}`
+        : `Publish although ${count(noUnfit, "value does", "values do")} not fit`,
+      why: allEmpty
+        ? "Somebody has to fill them in before these entries can be published again."
+        : "Somebody has to correct them before these entries can be published again.",
+    },
+    less.length > 0 && {
+      id: "less",
+      label: `Show less of ${listed(less.map(({ name }) => name))} from now on`,
+      why: `${[...new Set(less.map(({ explanation }) => explanation))].join(" ")} Rushwork keeps the old values.`,
     },
     newForms.length > 0 &&
       review.websites > 0 && {
@@ -138,10 +160,14 @@ export function Review({ project, base, type, types, kinds, draft }) {
     if (publishing || !ready) return;
     setPublishing(true);
     setProblem(null);
-    const { data, error } = await send("POST", `${api}/publish`, { revision: review.revision, seen: review.seen });
+    const { data, error } = await send("POST", `${api}/publish`, {
+      revision: review.revision,
+      seen: review.seen,
+      fill: filled,
+    });
     if (!error) {
       leaveNews(`Version ${data.number} is published. Development uses it from now on.`);
-      router.push(at);
+      router.push(data.jobs.length ? `${at}/versions` : at);
       router.refresh();
       return;
     }
@@ -176,7 +202,9 @@ export function Review({ project, base, type, types, kinds, draft }) {
             : noUnfit
               ? {
                   tone: "warning",
-                  text: `${count(noUnfit, "value does", "values do")} not fit. You can publish, and Rushwork keeps the old values.`,
+                  text: allEmpty
+                    ? `${count(noUnfit, "value does", "values do")} not fit. You can publish, but ${listed(emptyNames)} will be empty in these entries.`
+                    : `${count(noUnfit, "value does", "values do")} not fit. You can publish, and Rushwork keeps the old values.`,
                 }
               : missing
                 ? {
@@ -258,8 +286,10 @@ export function Review({ project, base, type, types, kinds, draft }) {
               <div className="flex flex-col gap-1 px-edge pt-6 pb-4">
                 <h2 className="text-lg font-medium">Values that do not fit</h2>
                 <p className="max-w-[640px] text-muted">
-                  Rushwork keeps them. Correct them before you publish these entries again
-                  {noUnfit > unfit.length ? `. These are the first ${unfit.length}` : ""}.
+                  {allEmpty
+                    ? "Rushwork keeps the old values. They come back if you change the kind again."
+                    : "Rushwork keeps them. Correct them before you publish these entries again."}
+                  {noUnfit > unfit.length && ` These are the first ${unfit.length}.`}
                 </p>
               </div>
               <DataTable
@@ -267,7 +297,9 @@ export function Review({ project, base, type, types, kinds, draft }) {
                 columns={COLUMNS.misfits}
                 rows={unfit.map(({ entry, title, type: key, language, path, ...one }) => {
                   const name = title ?? "Without a title";
-                  const why = problemText(one);
+                  // Deeper inside there is only the way to it.
+                  const field = key === type.key && fields.find((field) => field.key === path);
+                  const why = isUnfit(one) ? `It ${unfitText(one)}.` : problemText(one);
                   return {
                     id: `${entry} ${language} ${path}`,
                     cells: [
@@ -277,10 +309,10 @@ export function Review({ project, base, type, types, kinds, draft }) {
                         under={`${words.types[key]?.name ?? key}, ${languageName(language)}`}
                       >
                         <NarrowOnly>
-                          {path}: {why}
+                          {field ? field.name : path}: {why}
                         </NarrowOnly>
                       </RowName>,
-                      <Code key="path">{path}</Code>,
+                      field ? field.name : <Code key="path">{path}</Code>,
                       why,
                       <RowLink
                         key="open"
@@ -352,6 +384,12 @@ export function Review({ project, base, type, types, kinds, draft }) {
                     }
                   />
                 )}
+                {effects.approvals > 0 && (
+                  <SettingsItem
+                    name="Approvals"
+                    text={`${count(effects.approvals, "approved entry needs", "approved entries need")} a new approval, because ${listed(turned.map(({ name }) => name))} changed ${turned.length > 1 ? "their" : "its"} kind.`}
+                  />
+                )}
                 <SettingsItem
                   name="Websites and apps"
                   text={
@@ -384,6 +422,26 @@ export function Review({ project, base, type, types, kinds, draft }) {
                   }
                 />
               </SettingsGroup>
+              {fillable.length > 0 && mayPublishTypes(project) && (
+                <SettingsGroup title="Entries that exist" description="Optional.">
+                  <div>
+                    {fillable.map(({ id, empty }) => {
+                      const { name, shape, settings } = find(fields, id);
+                      return (
+                        <CheckRow
+                          key={id}
+                          label={`Set ${name} to ${startWords(settings.default, shape)} in ${count(empty, "entry", "entries")}`}
+                          why={`Without this, ${name} is empty there. Each entry gets a new version. Published versions stay as they are.`}
+                          checked={filled.includes(id)}
+                          onChange={({ target }) =>
+                            setFilled(target.checked ? [...filled, id] : filled.filter((other) => other !== id))
+                          }
+                        />
+                      );
+                    })}
+                  </div>
+                </SettingsGroup>
+              )}
               <Section>
                 <div className="flex flex-col gap-5 px-edge py-5 md:py-6">
                   {mayPublishTypes(project) ? (

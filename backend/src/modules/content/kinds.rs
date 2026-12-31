@@ -4,6 +4,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use super::{
+    convert::{self, Conversion},
     rich_text::{BlockKind, TextForm, TextRules},
     shape::Shape,
 };
@@ -38,6 +39,8 @@ pub struct FieldKind {
     #[schema(value_type = Vec<String>, example = json!(["shortest", "longest", "pattern"]))]
     pub rules: &'static [&'static str],
     pub settings: Vec<Setting>,
+    /// What a field of this kind can become later. Everything else needs a new field.
+    pub conversions: Vec<Conversion>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -87,6 +90,7 @@ pub fn all() -> FieldKinds {
         group,
         rules,
         settings: start.settings(),
+        conversions: convert::conversions(kind),
         start,
     };
     let kinds = vec![
@@ -238,9 +242,10 @@ pub fn all() -> FieldKinds {
             "reference",
             "Reference",
             "Other entries, such as the author of an article.",
-            &["types", "many", "fewest", "most"],
+            &["types", "many", "fewest", "most", "once"],
             Shape::Reference {
                 types: Vec::new(),
+                once: false,
                 many: false,
                 fewest: None,
                 most: None,
@@ -295,6 +300,7 @@ mod tests {
         for kind in &kinds {
             let start = serde_json::to_value(&kind.start).unwrap();
             assert_eq!(start["kind"], kind.kind);
+            assert_eq!(kind.start.word().0, kind.kind);
             assert!(serde_json::from_value::<Shape>(start).unwrap() == kind.start);
         }
         let names: BTreeSet<_> = kinds.iter().map(|kind| kind.kind).collect();

@@ -11,11 +11,13 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{
-    changes,
+    changes::{self, Change, FieldNote},
+    convert::{self, Held},
     document::{self, Problem, Purpose},
     drafts::{self, Written},
-    dto::ContentType,
+    dto::{ContentType, KeptValue},
     publishing::with_newest_keys,
+    reviews,
     shape::Schema,
     stored,
 };
@@ -40,6 +42,8 @@ pub struct Effects {
     pub types: Vec<TypeEffect>,
     /// Up to 20 values that would no longer fit.
     pub misfits: Vec<Misfit>,
+    /// Entries that were approved and need it again, because a value in them changes its kind.
+    pub approvals: i64,
     /// There are more entries than the server read. The counts are of those it read.
     pub more: bool,
 }
@@ -72,6 +76,8 @@ pub struct FieldEffect {
     pub missing: i64,
     /// Have a text in another language that nobody would see any more.
     pub hidden: i64,
+    /// Have no value, and could get the one that the field starts with. Only for fields that have one.
+    pub empty: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -110,6 +116,7 @@ struct Counts {
     unfit: Counter,
     missing: Counter,
     hidden: Counter,
+    empty: Counter,
 }
 
 /// One place where a document holds the changed type.
@@ -182,13 +189,19 @@ impl Reading<'_> {
         let before = today.by_id(one.type_id).ok_or(Error::Internal)?;
         let was = today.by_id(self.changed.id).ok_or(Error::Internal)?;
         let values = one.document.read(merged, of);
-        let problems = |schema: &Schema, of: &ContentType| -> Vec<Problem> {
+        // Read by each of the two, because a value of another kind is not the same value for both.
+        let problems = |schema: &Schema, of: &ContentType| -> (Vec<Problem>, Vec<KeptValue>) {
+            let values = one.document.read(schema, of);
             let checked = document::check(schema, of, &values, one.main, Purpose::Publish);
-            checked.err().unwrap_or_default()
+            (
+                checked.err().unwrap_or_default(),
+                one.document.kept(schema, of),
+            )
         };
-        let known = problems(today, before);
-        let mut new = problems(merged, of);
+        let (known, lost) = problems(today, before);
+        let (mut new, mut kept) = problems(merged, of);
         new.retain(|problem| !known.contains(problem));
+        kept.retain(|value| !lost.iter().any(|lost| lost.path == value.path));
         let mut found = Vec::new();
         let whole = Place {
             path: String::new(),
@@ -215,8 +228,17 @@ impl Reading<'_> {
                 } else if there && had.is_some_and(|had| had.localized) {
                     counts.hidden.add(one.entry_id);
                 }
+                let nothing = matches!(convert::held(field, one.document.by_slot()), Held::Nothing);
+                if place.within.is_none() && !shared && field.settings.default.is_some() && nothing
+                {
+                    counts.empty.add(one.entry_id);
+                }
                 let path = format!("{}{}", place.path, field.key);
                 let below = format!("{path}/");
+                if kept.iter().any(|value| value.path == path) {
+                    counts.filled.add(one.entry_id);
+                    counts.unfit.add(one.entry_id);
+                }
                 for problem in &new {
                     if problem.path == path && problem.problem == "required" {
                         counts.missing.add(one.entry_id);
@@ -226,7 +248,12 @@ impl Reading<'_> {
                 }
             }
         }
-        for problem in new {
+        let kept = kept.into_iter().map(|value| Problem {
+            path: value.path,
+            problem: value.problem,
+            expected: value.expected,
+        });
+        for problem in kept.chain(new) {
             // What is only missing is counted. A list of it would hide the values that somebody has to repair.
             if self.misfits.len() < MOST_MISFITS && problem.problem != "required" {
                 self.misfits.push(Misfit {
@@ -244,14 +271,15 @@ impl Reading<'_> {
     }
 }
 
-/// `merged` has the draft in the place of the type. `noted` are the fields that it changes.
+/// `merged` has the draft in the place of the type. `notes` say what it changes.
 pub async fn read(
     db: &mut ProjectDb,
     schema: &Schema,
     merged: &Schema,
     changed: TypeId,
-    noted: &[FieldId],
+    notes: &[FieldNote],
 ) -> Result<Effects, Error> {
+    let noted: Vec<FieldId> = notes.iter().map(|note| note.id).collect();
     let changed = merged.by_id(changed).ok_or(Error::Internal)?;
     let mut holders = changes::holders(merged, &changed.key);
     holders.retain(|of| of.entries > 0);
@@ -284,15 +312,25 @@ pub async fn read(
             break;
         }
     }
+    let converted = notes.iter().flat_map(|note| &note.changes);
+    let approvals = if converted
+        .into_iter()
+        .any(|change| *change == Change::KindChanged)
+    {
+        reviews::approved(db, &types).await?
+    } else {
+        0
+    };
     let types = holders.into_iter().map(|of| TypeEffect {
         key: of.key.clone(),
         name: of.name.clone(),
         entries: of.entries,
-        fields: reading.effects(of.id, noted),
+        fields: reading.effects(of.id, &noted),
     });
     Ok(Effects {
         types: types.collect(),
         misfits: std::mem::take(&mut reading.misfits),
+        approvals,
         more,
     })
 }
@@ -317,6 +355,7 @@ impl Reading<'_> {
                         unfit: counts.unfit.0,
                         missing: counts.missing.0,
                         hidden: counts.hidden.0,
+                        empty: counts.empty.0,
                     });
                 }
             }

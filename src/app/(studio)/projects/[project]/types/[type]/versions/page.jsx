@@ -7,5 +7,5 @@ export const metadata = { title: "Versions" };
 export default async function TypeVersionsPage({ params, searchParams }) {
   const { before } = await searchParams;
   const list = `/versions${before ? `?before=${segment(before)}` : ""}`;
-  return typePage(params, { list }, (data) => <TypeVersions {...data} />);
+  return typePage(params, { list, work: "/jobs" }, (data) => <TypeVersions {...data} />);
 }

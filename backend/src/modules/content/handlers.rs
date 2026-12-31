@@ -18,7 +18,7 @@ use super::{
         Languages, Order, Problems, SaveDocument, SchemaQuery, TypeKind, TypesQuery, Versions,
         VersionsQuery,
     },
-    entries::{self, NewVersion},
+    entries::{self, NewVersion, Saved},
     json_schema,
     kinds::{self, FieldKinds},
     plans, preview, publishing, reviews,
@@ -494,6 +494,12 @@ pub async fn change_field(
     };
     types::change_field(&mut db, id, values).await?;
     fit_together(&mut db).await?;
+    if input.shape.once() && !field.shape.once() && drafts::chosen_twice(&mut db, id).await? {
+        return Err(Error::InvalidFields(vec![("shape", "chosen_twice")]));
+    }
+    let changed = types::schema(&mut db).await?;
+    let changed = changed.by_id(of.id).ok_or(Error::Internal)?;
+    drafts::hold_choices(&mut db, changed).await?;
     types::keep_version(&mut db, of.id, access.user()).await?;
     access
         .record(&mut db, Action::FieldChanged, ("field", id.0))
@@ -803,13 +809,13 @@ pub async fn read(access: ProjectAccess, Id(id): Id<EntryId>) -> Result<Json<Ent
     Ok(Json(whole(&mut db, id, access.user()).await?))
 }
 
-struct Draft<'a> {
-    entry: EntryId,
-    language: &'a str,
-    main: bool,
+pub(super) struct Draft<'a> {
+    pub entry: EntryId,
+    pub language: &'a str,
+    pub main: bool,
     /// The version that the person changed.
-    number: i32,
-    document: &'a Map<String, serde_json::Value>,
+    pub number: i32,
+    pub document: &'a Map<String, serde_json::Value>,
 }
 
 /// The entries and files of a document that do not exist, or that a field does not take.
@@ -830,9 +836,9 @@ async fn missing(db: &mut ProjectDb, checked: &Checked) -> Result<Vec<Problem>, 
 }
 
 /// Checks the document and adds it as the newest version. Webhooks hear about it as `event`.
-async fn save(
-    access: &ProjectAccess,
+pub(super) async fn save(
     db: &mut ProjectDb,
+    user: UserId,
     of: &ContentType,
     schema: &Schema,
     draft: Draft<'_>,
@@ -848,7 +854,10 @@ async fn save(
     let newest = entries::document(db, draft.entry, draft.language, None).await?;
     let (number, before) = newest.unzip();
     let number = number.unwrap_or(0);
-    let document = Stored::write(schema, of, &checked.document);
+    let mut document = Stored::write(schema, of, &checked.document);
+    if let Some(before) = &before {
+        document.keep(schema, of, before);
+    }
     // Saving the same again is no new version, also when it was sent twice by accident.
     // One that was stored before texts had blocks says the same in other words.
     let same = |before: Stored| {
@@ -873,22 +882,31 @@ async fn save(
         document: &document,
         title: checked.title.as_deref(),
         slug: slug.map(|(_, slug)| slug.as_str()),
-        references: &checked.targets(),
+        references: &checked.references,
         media: &checked.files(),
-        user: access.user(),
+        user,
     };
-    if entries::save(db, new).await? {
-        let data = Data {
-            entry: Some(draft.entry),
-            of: &of.key,
-            language: Some(draft.language),
-            number: Some(number + 1),
-            ..Data::default()
-        };
-        return webhooks::store::tell(db, event, data).await;
-    }
-    let path = checked.slug.map(|(path, _)| path).unwrap_or_default();
-    Err(Error::InvalidContent(vec![Problem::new(path, "taken")]))
+    let problems = match entries::save(db, new).await? {
+        Saved::Done => {
+            let data = Data {
+                entry: Some(draft.entry),
+                of: &of.key,
+                language: Some(draft.language),
+                number: Some(number + 1),
+                ..Data::default()
+            };
+            return webhooks::store::tell(db, event, data).await;
+        }
+        Saved::AddressTaken => {
+            let path = checked.slug.map(|(path, _)| path).unwrap_or_default();
+            vec![Problem::new(path, "taken")]
+        }
+        Saved::Chosen(paths) => paths
+            .into_iter()
+            .map(|path| Problem::new(path, "chosen_already"))
+            .collect(),
+    };
+    Err(Error::InvalidContent(problems))
 }
 
 /// Whoever fills in a form for an older version sees other fields than the ones that count now.
@@ -950,7 +968,8 @@ pub async fn create(
         number: 0,
         document: &document::with_defaults(&schema, of, &input.document),
     };
-    save(&access, &mut db, of, &schema, draft, Event::EntryCreated).await?;
+    let user = access.user();
+    save(&mut db, user, of, &schema, draft, Event::EntryCreated).await?;
     access
         .record(&mut db, Action::EntryCreated, ("entry", id.0))
         .await?;
@@ -981,15 +1000,19 @@ pub async fn read_document(
     let schema = types::schema(&mut db).await?;
     let of = schema.get(&entry.r#type).ok_or(Error::Internal)?;
     let mut earlier_texts = false;
+    let mut kept = Vec::new();
     let (number, document) = match found {
         Some((number, document)) => {
+            kept = document.kept(&schema, of);
             let mut document = document.read(&schema, of);
             earlier_texts = document::has_earlier_text(&schema, of, &document);
             if !main {
-                document.retain(|key, _| {
-                    let shared = |field: &Field| field.key == *key && !field.localized;
-                    !of.fields.iter().any(shared)
-                });
+                let shared = |key: &str| {
+                    let shared = |field: &Field| field.key == key && !field.localized;
+                    of.fields.iter().any(shared)
+                };
+                document.retain(|key, _| !shared(key));
+                kept.retain(|one| !shared(one.path.split('/').next().unwrap_or_default()));
             }
             document::in_form(&schema, of, &mut document, query.blocks);
             (number, document)
@@ -1003,6 +1026,7 @@ pub async fn read_document(
         type_version: of.version,
         earlier_texts,
         document,
+        kept,
     }))
 }
 
@@ -1084,9 +1108,11 @@ pub async fn save_document(
         number: input.number,
         document: &input.document,
     };
-    save(&access, &mut db, of, &schema, draft, Event::EntrySaved).await?;
+    let user = access.user();
+    save(&mut db, user, of, &schema, draft, Event::EntrySaved).await?;
     let saved = entries::document(&mut db, id, &input.language, None).await?;
     let (number, document) = saved.ok_or(Error::Internal)?;
+    let kept = document.kept(&schema, of);
     let mut document = document.read(&schema, of);
     document::in_form(&schema, of, &mut document, input.blocks);
     db.commit().await?;
@@ -1096,6 +1122,7 @@ pub async fn save_document(
         type_version: of.version,
         earlier_texts: false,
         document,
+        kept,
     }))
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Tabs } from "radix-ui";
 
 import { KindIcon } from "@/components/content/builder/kinds";
@@ -17,7 +17,7 @@ import { cn } from "@/lib/cn";
 import { MEDIA_KINDS } from "@/lib/media";
 import { allowedBlocks, BLOCK_RULES, largestHeading } from "@/lib/rich-text";
 import { formWords, keyOf } from "@/lib/shapes";
-import { freeKey, mayDecide, startWords, withSettings } from "@/lib/types";
+import { conversionOf, freeKey, isOtherKind, mayDecide, startWords, withKind, withSettings } from "@/lib/types";
 
 export const INSPECTOR_TABS = ["General", "Rules", "Appearance", "API"];
 const numberOf = (text) => (text.trim() === "" ? null : Number(text));
@@ -136,8 +136,16 @@ const MANY = {
   choice: "An editor can choose several options.",
 };
 
+/** Why "More than one" is as it is, for a field that entries already have. */
+function manyWords({ shape }, before, kinds) {
+  if (before && before.shape.kind !== shape.kind)
+    return "One at first. After you publish this kind, it can take several.";
+  const way = before && before.shape.many !== shape.many && conversionOf(before, shape, kinds);
+  return way ? `${way.explanation}${way.loses ? " Rushwork keeps the others." : ""}` : MANY[shape.kind];
+}
+
 /** The rules that the registry names for this kind, in one order for all kinds. */
-function Rules({ field, kind, type, types, before, setShape, update }) {
+function Rules({ field, kind, kinds, type, types, before, setShape, update }) {
   const { shape } = field;
   const has = (rule) => kind.rules.includes(rule);
   const component = type.kind === "component";
@@ -197,12 +205,20 @@ function Rules({ field, kind, type, types, before, setShape, update }) {
       {has("many") && (
         <CheckRow
           label="More than one"
-          why={before ? "One or several cannot be changed after it was published." : MANY[shape.kind]}
+          why={manyWords(field, before, kinds)}
           checked={shape.many}
-          disabled={Boolean(before)}
+          disabled={Boolean(before) && before.shape.kind !== shape.kind}
           onChange={({ target }) =>
             setShape({ many: target.checked, ...(!target.checked && { fewest: null, most: null }) })
           }
+        />
+      )}
+      {has("once") && (
+        <CheckRow
+          label="Each entry only once"
+          why="Two entries cannot choose the same one, such as one page for each product. Drafts count too."
+          checked={shape.once ?? false}
+          onChange={({ target }) => setShape({ once: target.checked })}
         />
       )}
       {has("fewest") && (shape.many || shape.kind === "blocks") && (
@@ -642,8 +658,57 @@ const keyProblem = (key, others) => {
   return same && (same.retired ? WORDS.key.retired : WORDS.key.taken)[0];
 };
 
-function General({ field, others, kind, before, type, onChange, onKey, onDuplicate, onRetire }) {
+/** The kinds that a published field can get. The others could do nothing with the values that are there. */
+function ChangeKind({ field, before, kinds, version, onUse, onCancel }) {
+  const [chosen, setChosen] = useState(field.shape.kind);
+  const now = kinds[before.shape.kind];
+  const offered = [
+    ...now.conversions.filter(({ many }) => many === undefined).map(({ kind, explanation }) => [kind, explanation]),
+    [now.kind, `As in version ${version}.`],
+  ];
+  return (
+    <section aria-label={`Change the kind of ${field.name}`} className="flex flex-col gap-5">
+      <div>
+        <h2 className="text-lg leading-[1.4] font-medium wrap-anywhere">Change the kind of {field.name}</h2>
+        <p className="mt-1 text-sm text-muted">
+          Development has {now.name} in version {version}.
+        </p>
+      </div>
+      <fieldset>
+        <legend className="sr-only">New kind</legend>
+        {offered.map(([key, why]) => (
+          <CheckRow
+            key={key}
+            type="radio"
+            name="f-kind"
+            autoFocus={key === chosen}
+            label={
+              <span className="flex items-center gap-2">
+                <KindIcon kind={key} />
+                {kinds[key].name}
+              </span>
+            }
+            why={why}
+            checked={chosen === key}
+            onChange={() => setChosen(key)}
+          />
+        ))}
+      </fieldset>
+      <p className="text-sm text-muted">
+        Another kind could not read the values. For that, add a new field and retire this one.
+      </p>
+      <div className="flex flex-wrap gap-3">
+        <Button onClick={() => onUse(kinds[chosen])}>Use this kind</Button>
+        <Button onClick={onCancel}>Cancel</Button>
+      </div>
+    </section>
+  );
+}
+
+function General({ field, others, kind, kinds, before, type, onChange, onKey, onDuplicate, onRetire, onKind }) {
   const renamed = before && before.key !== field.key;
+  const other = before && isOtherKind(field, before);
+  const mayTurn = before && kinds[before.shape.kind]?.conversions.some(({ many }) => many === undefined);
   return (
     <>
       <Field
@@ -683,9 +748,24 @@ function General({ field, others, kind, before, type, onChange, onKey, onDuplica
             get the new name when you publish or release.
           </p>
         )}
-        <span className="flex min-h-9 items-center gap-2">
-          <KindIcon kind={kind.kind} />
-          {kind.name}
+        {other && (
+          <p className="text-sm text-muted">
+            {kinds[before.shape.kind].name}
+            {"many" in before.shape && (before.shape.many ? " with several values" : " with one value")} in version{" "}
+            {type.version}. Values that exist are converted when they are read. The entries themselves are not
+            rewritten.
+          </p>
+        )}
+        <span className="flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <span className="flex items-center gap-2">
+            <KindIcon kind={kind.kind} />
+            {kind.name}
+          </span>
+          {mayTurn && (
+            <Button size="compact" data-kind onClick={onKind}>
+              Change kind
+            </Button>
+          )}
         </span>
         <p className="text-sm text-muted">{kind.explanation}</p>
       </div>
@@ -721,6 +801,7 @@ function Read({ field, words }) {
     ["Languages", field.localized ? "Different in each" : "The same in all"],
     ["Help", field.help],
     ["Several", "many" in shape && (shape.many ? "Yes" : "No")],
+    ["Each entry only once", shape.once && "Yes"],
     ["Options", shape.options?.map(({ name }) => name).join(", ")],
     ["Files", shape.kinds?.map((kind) => MEDIA_KINDS[kind][1]).join(", ")],
     [
@@ -748,21 +829,44 @@ function Read({ field, words }) {
  * new to the draft on the page. `before` is the field in the published version, and nothing for a new one.
  */
 export function Inspector({ field, fields, before, base, type, words, mayChange, tab, onTab, onChange, ...actions }) {
+  const [turning, setTurning] = useState(false);
+  const box = useRef(null);
   const kind = words.kinds[field.shape.kind];
   const others = fields.filter(({ uid }) => uid !== field.uid);
   const setShape = (changes) => onChange({ shape: { ...field.shape, ...changes } });
   const set = (changes) => onChange({ settings: withSettings(field, changes).settings });
   const types = Object.values(words.types);
-  const part = { field, fields, kind, type, before, base, setShape, set, update: onChange };
+  const part = { field, fields, kind, kinds: words.kinds, type, before, base, setShape, set, update: onChange };
   const pages = {
-    General: <General {...part} {...actions} others={others} onChange={onChange} />,
+    General: <General {...part} {...actions} others={others} onChange={onChange} onKind={() => setTurning(true)} />,
     Rules: <Rules {...part} types={types} />,
     Appearance: <Appearance {...part} types={words.types} />,
     API: <ApiPart {...part} types={words.types} />,
   };
 
+  function stopTurning() {
+    setTurning(false);
+    requestAnimationFrame(() => box.current?.querySelector("[data-kind]")?.focus());
+  }
+  if (turning && before && mayChange && !field.retired) {
+    return (
+      <div ref={box}>
+        <ChangeKind
+          {...{ field, before }}
+          kinds={words.kinds}
+          version={type.version}
+          onCancel={stopTurning}
+          onUse={(chosen) => {
+            if (chosen.kind !== field.shape.kind) onChange(withKind(field, chosen, before));
+            stopTurning();
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
-    <section aria-label={`Settings of ${field.name || "the field"}`} className="flex flex-col gap-5">
+    <section ref={box} aria-label={`Settings of ${field.name || "the field"}`} className="flex flex-col gap-5">
       <div>
         <h2 className="text-lg leading-[1.4] font-medium wrap-anywhere">{field.name || "No name yet"}</h2>
         <p className="mt-1 flex items-center gap-2 text-sm text-muted">

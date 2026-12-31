@@ -1,6 +1,6 @@
 //! Preparing a new version of a type, looking at what it would do, and publishing it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use axum::{
     Json,
@@ -13,12 +13,17 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::{
-    changes::{self, DraftField, FieldNote, TypeProblem},
+    changes::{self, Change, DraftField, FieldNote, TypeProblem},
     document::Problem,
     drafts::{self, InEnvironment, WebsiteUse},
     dto::{ContentType, TypeKind},
     effects::{self, Effects},
     handlers::{changed_meanwhile, may_see_types},
+    jobs::{
+        self,
+        dto::TypeJob,
+        store::{NewJob, Work},
+    },
     releases::{check::fingerprint, compare::with_components},
     settings::Settings,
     shape::{Schema, Shape},
@@ -33,7 +38,7 @@ use crate::{
         audit::Action,
         projects::{
             access::{Id, ProjectAccess, ProjectDb, still_may_publish_types},
-            ids::{FieldId, TypeId},
+            ids::{FieldId, JobId, TypeId},
             permission::Permission,
         },
         websites::{dto::EnvironmentKind, handlers::open_environment},
@@ -106,6 +111,9 @@ pub struct PublishType {
     pub revision: i32,
     /// From the check that you looked at.
     pub seen: String,
+    /// Fields with a start value that entries without a value shall get. The work goes on in the background.
+    #[serde(default)]
+    pub fill: Vec<FieldId>,
 }
 
 /// What a draft would do.
@@ -139,6 +147,8 @@ pub struct PublishedType {
     /// The number of the new version.
     pub number: i32,
     pub r#type: ContentType,
+    /// Work that goes on in the background.
+    pub jobs: Vec<TypeJob>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -212,6 +222,11 @@ impl Numbered {
     fn number(&self) -> Result<i32, Error> {
         self.1.parse().map_err(|_| Error::NotFound)
     }
+
+    pub(super) fn job(&self) -> Result<(TypeId, JobId), Error> {
+        let id: Uuid = self.1.parse().map_err(|_| Error::NotFound)?;
+        Ok((self.0, JobId(id)))
+    }
 }
 
 impl FromRequestParts<App> for Numbered {
@@ -226,7 +241,10 @@ impl FromRequestParts<App> for Numbered {
         };
         let of = found("type_id").ok_or(Error::Internal)?;
         let of: Uuid = of.parse().map_err(|_| Error::NotFound)?;
-        Ok(Self(of.into(), found("number").ok_or(Error::Internal)?))
+        Ok(Self(
+            of.into(),
+            (found("number").or_else(|| found("job_id"))).ok_or(Error::Internal)?,
+        ))
     }
 }
 
@@ -510,12 +528,26 @@ async fn look(db: &mut ProjectDb, schema: &Schema, of: &ContentType) -> Result<L
         })
     });
     let near: Vec<TypeCopy> = near.collect();
+    let mut problems = made.problems;
+    for field in new
+        .fields
+        .iter()
+        .filter(|field| field.active() && field.shape.once())
+    {
+        let before = of.fields.iter().find(|before| before.id == field.id);
+        if before.is_some_and(|before| !before.shape.once())
+            && drafts::chosen_twice(db, field.id).await?
+        {
+            let given = fields.iter().find(|given| given.id == field.id);
+            problems.extend(given.map(|given| TypeProblem::new(given, "shape", "chosen_twice")));
+        }
+    }
     Ok(Looked {
         revision: draft.revision,
         based_on: draft.based_on,
         changes,
         moved,
-        problems: made.problems,
+        problems,
         seen: fingerprint(&(draft.revision, draft.based_on, &fields, near))?,
         merged: made.schema,
     })
@@ -545,8 +577,7 @@ pub async fn check_draft(
     let of = schema.by_id(id).ok_or(Error::NotFound)?;
     let looked = look(&mut db, &schema, of).await?;
     let effects = if looked.problems.is_empty() {
-        let noted: Vec<FieldId> = looked.changes.iter().map(|note| note.id).collect();
-        effects::read(&mut db, &schema, &looked.merged, id, &noted).await?
+        effects::read(&mut db, &schema, &looked.merged, id, &looked.changes).await?
     } else {
         Effects::default()
     };
@@ -582,7 +613,7 @@ pub async fn check_draft(
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
     (status = 404, body = ErrorBody, description = "Unknown, or it has no draft"),
     (status = 409, body = ErrorBody, description = "`changed_meanwhile`: check it again. `no_changes`, `type_archived` or `project_archived`"),
-    (status = 422, body = ErrorBody, description = "`invalid_content` with a list of `problems`"),
+    (status = 422, body = ErrorBody, description = "`invalid_content` with a list of `problems`, or `invalid_fields`"),
     (status = 429, body = ErrorBody, description = "`too_many`")
 ))]
 pub async fn publish_type(
@@ -594,6 +625,9 @@ pub async fn publish_type(
     access.may_publish_types().await?;
     app.limit("publish-type", &access.user().0.to_string(), 60, HOUR)
         .await?;
+    if !input.fill.is_empty() {
+        jobs::handlers::limit(&app, &access).await?;
+    }
     // Waits for everybody who is saving an entry, and they wait for it.
     let mut db = access.db_to_count().await?;
     if !still_may_publish_types(&mut db, access.user()).await? {
@@ -625,13 +659,46 @@ pub async fn publish_type(
         ));
     }
     let new = looked.merged.by_id(id).ok_or(Error::Internal)?;
+    let can_fill = |wanted: &FieldId| {
+        let mut fields = new.fields.iter().filter(|field| field.active());
+        new.kind != TypeKind::Component
+            && fields.any(|field| field.id == *wanted && field.settings.default.is_some())
+    };
+    let fill: HashSet<FieldId> = input.fill.into_iter().collect();
+    if !fill.iter().all(can_fill) {
+        return Err(Error::InvalidFields(vec![("fill", "no_start_value")]));
+    }
     drafts::write_fields(&mut db, new).await?;
+    drafts::hold_choices(&mut db, new).await?;
+    let converted = looked.changes.iter();
+    if converted
+        .flat_map(|note| &note.changes)
+        .any(|change| *change == Change::KindChanged)
+    {
+        // Somebody approved what the entry said before (ASVS 2.3.1).
+        let holders = changes::holders(&looked.merged, &new.key);
+        let holders: Vec<TypeId> = holders.iter().map(|of| of.id).collect();
+        types::end_approvals(&mut db, &holders).await?;
+    }
     let number = types::keep_version(&mut db, id, access.user()).await?;
     let number = number.ok_or(Error::Internal)?;
+    let mut works = Vec::new();
     let private = changes::newly_private(new, of);
     if !private.is_empty() {
         let development = open_environment(&mut db, EnvironmentKind::Development).await?;
-        drafts::take_out(&mut db, development, new, &private).await?;
+        let work = drafts::take_out(&mut db, development, new, &private).await?;
+        works.extend(work);
+    }
+    works.extend(fill.into_iter().map(Work::Fill));
+    let mut added = Vec::new();
+    for work in works {
+        let new = NewJob {
+            of: id,
+            version: number,
+            work,
+            by: access.user(),
+        };
+        added.push(jobs::store::add(&mut db, new).await?);
     }
     drafts::discard(&mut db, id, None).await?;
     access
@@ -639,8 +706,14 @@ pub async fn publish_type(
         .await?;
     let r#type = types::schema(&mut db).await?;
     let r#type = r#type.by_id(id).ok_or(Error::Internal)?.clone();
+    let mut jobs = jobs::store::list(&mut db, id).await?;
+    jobs.retain(|job| added.contains(&job.id));
     db.commit().await?;
-    Ok(Json(PublishedType { number, r#type }))
+    Ok(Json(PublishedType {
+        number,
+        r#type,
+        jobs,
+    }))
 }
 
 /// Published versions of a type, newest first, 50 for each page. The newest 200 are kept.

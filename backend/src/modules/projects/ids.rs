@@ -15,3 +15,4 @@ id!(ReleaseId);
 id!(WebhookId);
 id!(MessageId);
 id!(AppId);
+id!(JobId);

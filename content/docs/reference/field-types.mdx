@@ -115,5 +115,6 @@ When a document does not fit, the answer is `422` with the code `invalid_content
 | `unknown_field`, `unknown_option`, `unknown_type` | Not part of the content type                                                                             |
 | `unknown_entry`                                   | The entry does not exist, is deleted, or has the wrong type                                              |
 | `unknown_file`                                    | The file does not exist, is not ready, or has a kind that the field does not take                        |
+| `chosen_already`                                  | Another entry has chosen this one, and the field allows each only once                                   |
 | `invalid_key`, `same_key`                         | A `_key` is empty, longer than 40 or has other characters than letters, digits and `-`, or appears twice |
 | `not_allowed`, `too_deep`                         | A node of rich text that does not exist, or more than 8 levels                                           |
