@@ -161,49 +161,131 @@ With `revalidate: 60`, a change shows on the website after a minute at most. Set
 
 ## Show rich text
 
-Rich text is a tree and not HTML, so your own components decide how it looks and no script can hide in it. This one covers every node:
+Rich text is a [list of blocks](/docs/reference/field-types#rich-text) and not HTML, so your own components decide how it looks and no script can hide in it. This one covers every block:
 
 ```jsx title="components/rich-text.jsx"
-const MARKS = { bold: "strong", italic: "em", strike: "s", code: "code" };
-const BLOCKS = {
-  paragraph: "p",
-  bulletList: "ul",
-  orderedList: "ol",
-  listItem: "li",
-  blockquote: "blockquote",
-};
+import { Fragment } from "react";
 
-function Text({ text, marks = [] }) {
-  return marks.reduce((inside, { type, attrs }) => {
-    if (type === "link") return <a href={attrs.href}>{inside}</a>;
-    const Mark = MARKS[type];
-    return <Mark>{inside}</Mark>;
-  }, text);
+import { Picture } from "@/components/picture";
+
+const MARKS = [
+  ["code", "code"],
+  ["strike", "s"],
+  ["italic", "em"],
+  ["bold", "strong"],
+];
+
+function Text({ pieces = [] }) {
+  return pieces.map((piece, index) => {
+    const words = MARKS.reduce((inside, [name, Mark]) => (piece[name] ? <Mark>{inside}</Mark> : inside), piece.text);
+    return piece.link ? (
+      <a key={index} href={piece.link}>
+        {words}
+      </a>
+    ) : (
+      <Fragment key={index}>{words}</Fragment>
+    );
+  });
 }
 
-export function RichText({ node }) {
-  const inside = node.content?.map((child, index) => <RichText key={index} node={child} />);
-  if (node.type === "doc") return inside;
-  if (node.type === "text") return <Text {...node} />;
-  if (node.type === "hardBreak") return <br />;
-  if (node.type === "horizontalRule") return <hr />;
-  if (node.type === "codeBlock") {
+function List({ style, meta, items }) {
+  const Tag = style === "ordered" ? "ol" : "ul";
+  return (
+    <Tag start={meta?.start}>
+      {items.map((item, index) => (
+        <li key={index}>
+          {style === "checklist" && <input type="checkbox" checked={item.meta?.checked ?? false} disabled />}
+          <Text pieces={item.content} />
+          {item.items.length > 0 && <List style={item.style ?? style} items={item.items} />}
+        </li>
+      ))}
+    </Tag>
+  );
+}
+
+function Table({ withHeadings, content }) {
+  return (
+    <table>
+      <tbody>
+        {content.map((row, line) => (
+          <tr key={line}>
+            {row.map((cell, place) => {
+              const Cell = withHeadings && line === 0 ? "th" : "td";
+              return (
+                <Cell key={place}>
+                  <Text pieces={cell} />
+                </Cell>
+              );
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function Block({ type, data }) {
+  const caption = data.caption?.length > 0 && (
+    <figcaption>
+      <Text pieces={data.caption} />
+    </figcaption>
+  );
+  if (type === "paragraph") {
+    return (
+      <p>
+        <Text pieces={data.text} />
+      </p>
+    );
+  }
+  if (type === "header") {
+    const Heading = `h${data.level}`;
+    return (
+      <Heading>
+        <Text pieces={data.text} />
+      </Heading>
+    );
+  }
+  if (type === "list") return <List {...data} />;
+  if (type === "table") return <Table {...data} />;
+  if (type === "delimiter") return <hr />;
+  if (type === "code") {
     return (
       <pre>
-        <code>{inside}</code>
+        <code>{data.code}</code>
       </pre>
     );
   }
-  if (node.type === "heading") {
-    const Heading = `h${node.attrs.level}`;
-    return <Heading>{inside}</Heading>;
+  if (type === "image") {
+    return (
+      <figure>
+        <Picture media={data.file} />
+        {caption}
+      </figure>
+    );
   }
-  const Block = BLOCKS[node.type];
-  return <Block start={node.attrs?.start}>{inside}</Block>;
+  if (type === "quote") {
+    return (
+      <figure>
+        <blockquote>
+          <Text pieces={data.text} />
+        </blockquote>
+        {caption}
+      </figure>
+    );
+  }
+  return null;
+}
+
+export function RichText({ value }) {
+  return value.blocks.map(({ id, type, data }) => <Block key={id} type={type} data={data} />);
 }
 ```
 
-Use it as `<RichText node={entry.content.body} />`.
+Use it as `<RichText value={entry.content.body} />`. A line break inside of a text is `\n`. With `white-space: pre-line` in your styles, the browser shows it.
+
+Editors get only the blocks that the field allows, so you can leave out the others.
+
+A field from before blocks existed gives [another form](/docs/reference/field-types#the-earlier-form). To use this component for it, open the field in its content type, choose **Blocks, with formatted text in pieces** under **API**, publish the type and release it.
 
 ## Pictures
 

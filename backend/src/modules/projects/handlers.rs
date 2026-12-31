@@ -26,6 +26,7 @@ use crate::{
         audit::{self, Action, ProjectActivity},
         auth::{domain::fields, handlers::Current, infrastructure::two_step},
         content::handlers::sentence,
+        media::moves,
         websites::{self, dto::EnvironmentKind},
     },
     workers::outbox::ProjectNews,
@@ -324,14 +325,30 @@ pub async fn settings(access: ProjectAccess) -> Result<Json<Settings>, Error> {
     (status = 200, body = Settings),
     (status = 403, body = ErrorBody, description = "`permission_denied`"),
     (status = 404, body = ErrorBody),
-    (status = 409, body = ErrorBody, description = "`changed_meanwhile` or `project_archived`"),
+    (status = 409, body = ErrorBody, description = "`changed_meanwhile`, `files_not_ready` or `project_archived`"),
     (status = 422, body = ErrorBody, description = "`invalid_fields`. `title_pattern` can be `title_missing`, `descriptions` can be `unknown_language`, and `share_picture` can be `not_a_picture`")
 ))]
 pub async fn change_settings(
+    State(app): State<App>,
     access: ProjectAccess,
     Json(input): Json<ChangeSettings>,
 ) -> Result<Json<Settings>, Error> {
     access.may_change(Permission::SettingsUpdate).await?;
+    let settings = moves::with_copies(
+        &app.database,
+        app.storage.as_ref(),
+        access.project.id,
+        moves::FOR_A_PERSON,
+        || change_settings_once(&access, input.clone()),
+    )
+    .await?;
+    Ok(Json(settings))
+}
+
+async fn change_settings_once(
+    access: &ProjectAccess,
+    input: ChangeSettings,
+) -> Result<Settings, Error> {
     let mut db = access.db_to_count().await?;
     let target = ("project", access.project.id.0);
     if let Some(mut change) = input.website {
@@ -349,7 +366,7 @@ pub async fn change_settings(
     }
     let settings = settings::all(&mut db).await?;
     db.commit().await?;
-    Ok(Json(settings))
+    Ok(settings)
 }
 
 /// Make it read-only. Its API keys stop.

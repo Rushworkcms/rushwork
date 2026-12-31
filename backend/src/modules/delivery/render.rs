@@ -51,8 +51,10 @@ pub fn file(
 ) -> DeliveredFile {
     let mut file = row.shown(storage);
     let description = file.descriptions.remove(language);
+    let caption = file.captions.remove(language);
     DeliveredFile {
         description: description.or_else(|| file.descriptions.remove(main)),
+        caption: caption.or_else(|| file.captions.remove(main)),
         id: file.id,
         kind: file.kind,
         name: file.name,
@@ -62,6 +64,8 @@ pub fn file(
         width: file.width,
         height: file.height,
         sizes: file.sizes,
+        poster: file.poster,
+        seconds: file.seconds,
     }
 }
 
@@ -102,7 +106,7 @@ impl Reader<'_> {
         entries.extend(level.into_iter().map(|row| (row.id.0, row)));
 
         let files: Vec<Uuid> = files.into_iter().collect();
-        let files = media::store::delivered(db, &files).await?;
+        let files = media::store::delivered(db, &files, self.place.scope.drafts).await?;
         let files = files.into_iter().map(|row| {
             let (language, main) = (self.place.language, self.place.main);
             (row.id.0, file(row, self.storage, language, main))

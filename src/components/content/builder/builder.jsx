@@ -65,17 +65,19 @@ const State = ({ icon: Icon, children }) => (
   </span>
 );
 
-function Empty({ component, onStart, onAdd }) {
+const FIRST_FIELD = {
+  collection: "Most types start with a name and an address. The first text field names the entry in lists.",
+  single: "Add the first field, such as a title. The first text field names the entry in lists.",
+  component: "Add the first field. A quote, for example, has a text and a person.",
+};
+
+function Empty({ kind, onStart, onAdd }) {
   return (
-    <div className="flex max-w-[600px] flex-col items-start gap-4 border-t px-(--row) py-6">
+    <div className="flex flex-col items-start gap-4 border-t px-(--row) py-6">
       <h3 className="text-lg font-medium">No fields yet</h3>
-      <p className="text-muted">
-        {component
-          ? "Add the first field. A quote, for example, has a text and a person."
-          : "Most types start with a name and an address. The first text field names the entry in lists."}
-      </p>
+      <p className="max-w-[560px] text-muted">{FIRST_FIELD[kind]}</p>
       <div className="flex flex-wrap gap-3">
-        {!component && <Button onClick={onStart}>Add name and address</Button>}
+        {kind === "collection" && <Button onClick={onStart}>Add name and address</Button>}
         <Button onClick={onAdd}>Add a field</Button>
       </div>
     </div>
@@ -132,8 +134,12 @@ export function Builder({ project, base, type, types, kinds, draft, layout, open
   const wide = layout === "wide";
   const beside = wide && width >= 760;
 
-  function focusOn(selector) {
-    requestAnimationFrame(() => box.current?.querySelector(selector)?.focus());
+  function focusOn(selector, all = false) {
+    requestAnimationFrame(() => {
+      const found = box.current?.querySelector(selector);
+      found?.focus();
+      if (all) found?.select();
+    });
   }
 
   function change(uid, parts, key) {
@@ -152,7 +158,8 @@ export function Builder({ project, base, type, types, kinds, draft, layout, open
     setAdded(added + 1);
     setAdding(false);
     setSaid(words);
-    focusOn("#f-name");
+    // Typing replaces the name of the kind.
+    focusOn("#f-name", true);
   }
   const lastShown = () => fields.indexOf(shown.at(-1));
 
@@ -539,7 +546,7 @@ export function Builder({ project, base, type, types, kinds, draft, layout, open
                 onRestore={restore}
               />
             ) : mayChange ? (
-              <Empty component={component} onStart={start} onAdd={() => setAdding(true)} />
+              <Empty kind={type.kind} onStart={start} onAdd={() => setAdding(true)} />
             ) : (
               <p className="border-t px-(--row) py-6 text-muted">This type has no fields yet.</p>
             )}

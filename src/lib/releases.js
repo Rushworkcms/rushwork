@@ -135,6 +135,14 @@ export function problemWords(problem, { from, to }, { field, kind, type }) {
   }
   // Everything that is about one value has a path. The rest is a fault of the server.
   if (!problem.path) return ["Something went wrong", "Something went wrong on our side. Start it again."];
+  // The draft may have a value by now. What moves is the published version.
+  if (problem.problem === "required") {
+    const name = field(problem) ?? "A field";
+    return [
+      `${name} is empty`,
+      `${name} is empty in the version that is published in ${here}. Publish the entry again with a value.`,
+    ];
+  }
   const words = problemText(problem);
   return [`${field(problem) ?? "A value"} needs fixing`, `${field(problem) ?? "A value"}: ${words}`];
 }

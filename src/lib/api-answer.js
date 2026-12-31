@@ -37,7 +37,17 @@ function part(key, types, depth) {
   return { ...(inner && depth < DEEPEST ? exampleContent(inner, types, depth + 1) : {}), _type: key };
 }
 
+/** "5" with two places is "5.00", as the server sends it. Kept as a text, so that no digit is lost. */
+function withPlaces(value, places) {
+  const [whole, part = ""] = String(value).split(".");
+  return places ? `${whole}.${part.padEnd(places, "0")}` : whole;
+}
+
 function oneValue({ key, name, shape, settings = {} }, types, depth) {
+  if (shape.kind === "decimal") {
+    const values = [settings.default ?? shape.least ?? 1].flat().map((value) => withPlaces(value, shape.places));
+    return Array.isArray(settings.default) ? values : values[0];
+  }
   if (settings.default !== undefined && shape.kind !== "rich_text") return settings.default;
   switch (shape.kind) {
     case "slug":
@@ -48,8 +58,6 @@ function oneValue({ key, name, shape, settings = {} }, types, depth) {
       return "https://example.com";
     case "number":
       return shape.least ?? shape.most ?? 1;
-    case "decimal":
-      return shape.least ?? (1).toFixed(shape.places);
     case "yes_no":
       return true;
     case "date":
@@ -112,6 +120,7 @@ export const exampleEntry = (type, types, language) => {
     type: type.key,
     slug: address ? content[address.key] : null,
     language,
+    languages: [language],
     first_published_at: MOMENT,
     published_at: MOMENT,
     content,

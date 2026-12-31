@@ -727,6 +727,23 @@ async fn a_component_shows_what_it_does_to_every_type() {
         .map(|of| of["field"].as_str().unwrap())
         .collect();
     assert_eq!(fields, ["sections", "top"]);
+
+    // Websites on a server of their own prove no name. Only their keys show that they read.
+    assert_eq!((&review["keys"], &uses["keys"]), (&json!(0), &json!(0)));
+    let mut made = Vec::new();
+    for environment in ["development", "development", "production"] {
+        let body = json!({ "name": "Website", "kind": "secret", "environment": environment, "drafts": false, "lifetime": "180_days" });
+        let key = site.post("/keys", body).await;
+        assert_eq!(key.status, 201, "{key:?}");
+        made.push(key.body["id"].as_str().unwrap().to_owned());
+    }
+    let revoked = site
+        .post(&format!("/keys/{}/revoke", made[0]), json!({}))
+        .await;
+    assert!(revoked.status.is_success(), "{revoked:?}");
+    assert_eq!(site.check(&quote).await.body["keys"], 1);
+    let uses = site.get(&format!("/types/{quote}/uses")).await.body;
+    assert_eq!(uses["keys"], 2);
 }
 
 #[tokio::test]

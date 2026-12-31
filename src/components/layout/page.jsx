@@ -17,11 +17,11 @@ export function PageHeader({ title, description, children }) {
   );
 }
 
-/** Above the title of a page that belongs to another page. */
+/** Above the title of a page that belongs to another page. The header begins behind it, so it has to lie on top. */
 export function BackLink({ href, children }) {
   return (
     <AlonePart>
-      <p className="-mb-3 px-edge pt-5">
+      <p className="relative -mb-3 px-edge pt-5">
         <TextLink href={href} className="inline-flex min-h-6 items-center text-sm">
           {children}
         </TextLink>

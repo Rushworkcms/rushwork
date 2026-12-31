@@ -319,6 +319,21 @@ pub async fn websites(db: &mut ProjectDb) -> Result<Vec<WebsiteUse>, Error> {
     Ok(websites.bind(db.project).fetch_all(&mut **db).await?)
 }
 
+/// API keys that work, with the environment each one reads. They say nothing about who holds them.
+pub async fn keys(db: &mut ProjectDb, environment: Option<EnvironmentKind>) -> Result<i64, Error> {
+    let keys = sqlx::query_scalar(
+        "select count(*) from api_keys k
+         join environments e on e.project_id = k.project_id and e.id = k.environment_id
+         where k.project_id = $1 and k.revoked_at is null and (k.ends_at is null or k.ends_at > now())
+           and ($2::text is null or e.kind = $2)",
+    );
+    Ok(keys
+        .bind(db.project)
+        .bind(environment)
+        .fetch_one(&mut **db)
+        .await?)
+}
+
 /// Apps that may read content.
 pub async fn apps(db: &mut ProjectDb) -> Result<i64, Error> {
     let apps = sqlx::query_scalar(

@@ -12,7 +12,7 @@ import { DotLoader } from "@/components/ui/dot-loader";
 import { RowLink, RowName } from "@/components/ui/row-actions";
 import { TextLink } from "@/components/ui/text-link";
 import { send } from "@/lib/api-client";
-import { count } from "@/lib/count";
+import { count, toSolve } from "@/lib/count";
 import { languageName } from "@/lib/languages";
 import { leaveNews } from "@/lib/news";
 import { mayPublishTypes } from "@/lib/permissions";
@@ -129,9 +129,12 @@ export function Review({ project, base, type, types, kinds, draft }) {
   const fillable = component
     ? []
     : (effects?.types ?? []).flatMap((one) => one.fields).filter(({ empty }) => empty > 0);
-  const readers =
-    review &&
-    [review.websites && count(review.websites, "website"), review.apps && count(review.apps, "app")].filter(Boolean);
+  // A website that was never entered in the Studio is known by its key alone.
+  const onWebsites = [
+    review?.websites && count(review.websites, "website"),
+    review?.keys && count(review.keys, "API key"),
+  ].filter(Boolean);
+  const readers = [...onWebsites, review?.apps && count(review.apps, "app")].filter(Boolean);
   const ticks = [
     noUnfit > 0 && {
       id: "unfit",
@@ -148,7 +151,7 @@ export function Review({ project, base, type, types, kinds, draft }) {
       why: `${[...new Set(less.map(({ explanation }) => explanation))].join(" ")} Rushwork keeps the old values.`,
     },
     newForms.length > 0 &&
-      review.websites > 0 && {
+      onWebsites.length > 0 && {
         id: "form",
         label: "Every website that reads development can show the new form",
         why: "The page Field types in the documentation shows how it looks.",
@@ -195,10 +198,7 @@ export function Review({ project, base, type, types, kinds, draft }) {
         : step === "checking"
           ? null
           : problems.length
-            ? {
-                tone: "danger",
-                text: `${count(problems.length, "thing has", "things have")} to be solved first. Nothing was changed.`,
-              }
+            ? { tone: "danger", text: toSolve(problems.length) }
             : noUnfit
               ? {
                   tone: "warning",
@@ -211,10 +211,10 @@ export function Review({ project, base, type, types, kinds, draft }) {
                     tone: "warning",
                     text: `${count(missing, "entry needs", "entries need")} a value before they can be published again.`,
                   }
-                : newForms.length && review.websites
+                : newForms.length && onWebsites.length
                   ? {
                       tone: "warning",
-                      text: `${count(review.websites, "website reads", "websites read")} ${listed(newForms.map(({ name }) => name))} in development. Each has to know the new form before you publish this.`,
+                      text: `${listed(onWebsites)} can read ${listed(newForms.map(({ name }) => name))} in development. Every website has to know the new form before you publish this.`,
                     }
                   : {
                       tone: "success",
@@ -399,7 +399,7 @@ export function Review({ project, base, type, types, kinds, draft }) {
                         <Code>{type.key}</Code> there.
                       </>
                     ) : (
-                      "No website and no app reads development."
+                      "No website, no API key and no app reads development."
                     )
                   }
                 />

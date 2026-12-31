@@ -3,7 +3,7 @@ title: Content types
 description: Describe your content once. Editors get a form for it, and the API gets a fixed structure.
 ---
 
-You need a role that includes "Change content types and fields".
+To prepare a type you need a role that includes "Prepare content types and fields, and read how entries are built". To publish it, the role also needs "Publish content types, and move them with a release".
 
 | Kind       | For                                                     |
 | ---------- | ------------------------------------------------------- |
@@ -15,11 +15,17 @@ You need a role that includes "Change content types and fields".
 
 1. Open **Content types** and choose **Create type**.
 
-2. Choose the kind and type a name. The API name comes from it. You can change it now, but not later, because websites use it.
+2. Choose the kind and type a name. The API name comes from it. You can change it now, but not later, because websites use it. If the project has a type already, **Start with** can copy its fields.
 
-3. Choose **Add field** for each value. [Field types](/docs/reference/field-types) lists every kind with its settings.
+3. Choose a kind in the list of fields for each value. In a narrow window, choose **Add a field** first. [Field types](/docs/reference/field-types) lists every kind with its settings.
+
+4. The settings of the chosen field stand beside it, under **General**, **Rules**, **Appearance** and **API**. **Preview** shows the form that editors get.
+
+5. Choose **Review changes**. It names what changes, and what that does to entries and websites. Then choose **Publish version 1**. From then on, people can write entries.
 
 Start with a text field. The first one names the entries in lists.
+
+**Save draft** keeps unfinished work. A type has one draft, and everybody who may change it sees the same one.
 
 ## Name the meaning
 
@@ -33,19 +39,29 @@ A component field holds one component, or a list of the same one. A blocks field
 
 Mark a field as **Different in each language** when its value is translated. All others are written once, in the main language. Decide this before the first entry: with entries in place, the setting is fixed.
 
+## Show a field only when it is needed
+
+Under **Appearance**, **Show this field** can depend on another field of the kind Yes or no or Choice, such as an offer price that only counts when "On sale" is ticked. While a field is hidden, it is not needed and websites do not get it. What was written stays in the draft.
+
+## Keep a field from websites
+
+Under **API**, tick **Private** for notes that only the people in the project should read, such as what an article costs you. Websites, API keys, apps, webhooks and previews never get it. A request that names the field gets the same answer as for a field that does not exist.
+
+Everyone who may read content in the Studio still sees the value, so it is no place for passwords. If a published field becomes private, development stops delivering it at once. Production stops with the next [release](/docs/build/releases), and the review says so.
+
 ## When websites see a change
 
-A change counts in development at once. Staging and production keep the types of their last [release](/docs/build/releases). So you can change a type while people keep publishing, and adapt your website before you release it.
+Your changes stay in a draft until you choose **Review changes** and publish them. Then they count in development at once. Staging and production keep the types of their last [release](/docs/build/releases). So you can change a type while people keep publishing, and adapt your website before you release it.
 
 ## Change a type that has entries
 
 These changes never touch stored values:
 
-- Rename a field or change its help text. The API name stays.
+- Rename a field or change its help text.
+- Give a field another API name. The values stay. Websites get the new name, so change your website before you [release](/docs/build/releases) it.
 - Change the order.
 - Change a limit, or whether a field is needed. Entries that no longer fit stay as they are until someone saves them.
 - Add an option. If you remove one, entries that use it must choose another at the next save.
-
 - Change the kind of a field, where the old values can be read as the new kind. The next part says which.
 - Take several values instead of one, or one instead of several, for choices, references, files and components.
 
@@ -95,15 +111,23 @@ Staging and production prepare their own values after a release.
 
 ## Reviews
 
-Under **Details**, tick **Needs a review** if someone else has to approve a version before it goes to production. [Ask for a review](/docs/write/review) explains it.
+Under **Settings**, tick **Needs a review** if someone else has to approve a version before it goes to production. [Ask for a review](/docs/write/review) explains it.
 
 ## Preview
 
-Under **Details**, a type can have the path that shows its drafts on your website. [Connect the preview](/docs/build/preview) explains it.
+Under **Settings**, a type can have the path that shows its drafts on your website. [Connect the preview](/docs/build/preview) explains it.
 
 ## Retire a field
 
-**Retire** takes a field out of the form. Development stops delivering it at once, staging and production with the next [release](/docs/build/releases). The values stay in the entries, and **Bring back** at the end of the list shows them again. The API name stays taken, so an old value never appears under a new meaning.
+**Retire field** takes a field out of the form. Development stops delivering it when you publish, staging and production with the next [release](/docs/build/releases). The values stay in the entries, and **Bring back** at the end of the list shows them again. The API name stays taken, so an old value never appears under a new meaning.
+
+## Go back to an earlier version
+
+**Versions** lists what was published, by whom, and which environment uses it. **Compare** shows two of them side by side. **Open as draft** brings an earlier one back: look at it, and publish it as a new version. Entries keep what was written since, and fields that came later are retired. The newest 200 versions are kept.
+
+## Archive a type
+
+Under **Settings**, **Archive type** is for a type that you no longer need. Nobody can create new entries. The ones that exist stay, and websites still get them. You can reopen the type at any time.
 
 ## Delete a type
 

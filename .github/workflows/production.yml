@@ -33,7 +33,7 @@ jobs:
       - run: CADDY="$RUNNER_TEMP/caddy" npm run test:caddy
       - name: No image has a known serious flaw that an update would fix
         run: |
-          for image in rushwork-server rushwork-production-studio rushwork-production-caddy; do
+          for image in rushwork-server rushwork-probe rushwork-production-studio rushwork-production-caddy; do
             docker run --rm --volume /var/run/docker.sock:/var/run/docker.sock --volume grype:/list --env GRYPE_DB_CACHE_DIR=/list \
               --volume "$PWD/.grype.yaml:/grype.yaml:ro" "$GRYPE" "$image" --config /grype.yaml --only-fixed --fail-on high
           done

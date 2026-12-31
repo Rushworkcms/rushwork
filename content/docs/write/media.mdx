@@ -1,23 +1,31 @@
 ---
 title: Media
-description: Upload pictures, videos, sound and documents, and use them in entries.
+description: Upload pictures, videos, sound and documents, keep them in order, and use them in entries.
 ---
 
 Every project has one library. Open **Media** to see it.
 
-<Warning>
+## Who can open a file
 
-Files are public. Whoever has the address of a file can open it, also before an entry with it is published. Nobody can guess an address or list them.
+A new file is **private**. Only people in the project can open it, and websites that show a [preview](/docs/build/preview).
 
-</Warning>
+It becomes **public** by itself when something with it is published, also when a [plan](/docs/write/plan) or a [release](/docs/build/releases) does that. Then everyone who knows its address can open it, without signing in. Nobody can guess an address or list them.
+
+**Make public** and **Make private** in the menu of a file do the same by hand. A file cannot become private while a website shows it. An address that was closed never works again, but copies that browsers and other servers keep cannot be taken back.
+
+A file stays public after its entry is taken offline, and also when the field that holds it becomes private. Use **Make private** then.
+
+Files from before Rushwork had private ones stay public.
 
 ## Upload files
 
-1. Choose **Upload files**, or drag files from your computer onto the page.
+1. Open the folder they belong in, if you use folders.
 
-2. Wait until each one is checked. Closing the page earlier stops what is still on its way.
+2. Choose **Upload files**, or drag files from your computer onto the page.
 
-3. Open a picture and write what it shows. Screen readers say this text to people who do not see the picture. Leave it empty when the picture is only decoration.
+3. Wait until each one is checked. You can go to other folders meanwhile, but closing the page stops what is still on its way. A large file goes in parts. If the connection breaks, **Try again** goes on with the parts that are missing.
+
+4. Open a picture and write what it shows. Screen readers say this text to people who do not see the picture. Leave it empty when the picture is only decoration.
 
 You can also upload while you write: a field for files has the button **Upload from this computer**.
 
@@ -32,22 +40,53 @@ You can also upload while you write: a field for files has the button **Upload f
 
 The largest file is 100 MB, unless the person who runs the server changed it.
 
-The content of a file decides, not the end of its name. SVG and HTML are refused, because they can contain scripts.
+The content of a file decides, not the end of its name. SVG and HTML are refused, because they can contain scripts. So are Office files with macros, and archives that would unpack to something enormous or outside of their folder.
 
-## What happens to pictures
+If the server has a [virus scanner](/docs/run/storage#look-for-viruses), it looks into every file before anybody can use it. While the scanner does not answer, the file waits. **Virus scan** in the details says whether one looked. Nobody can look into an archive or a document that needs a password.
+
+## What happens to pictures and videos
 
 - Each picture is saved again. This removes the place, the camera and everything else that was hidden in the file.
 - Smaller copies are made with a width of 320, 640, 1280 and 1920 pixels, so that phones load less. An animated GIF keeps its one size.
 - A photo that lies on its side is turned.
+- Of a video, the server keeps its length and one still picture. The video itself is not converted.
 
 Videos, sound and documents are stored as they are. Remove private details from them before you upload.
 
-## Rename or replace
+## Keep them in order
 
-A new name is only for you. The address stays the same, so nothing breaks.
+**Folders** are only for you. Moving a file changes no address and no entry. Choose **New folder**, or open the menu of a folder to rename, move or delete it. Deleting a folder deletes no file: what is in it moves one folder up.
 
-A file never changes. To replace it, upload the new one, choose it in the entry, and delete the old one.
+**Tags** go across folders. Write them in the details of a file, then filter the library by one.
+
+To change several files at once, fill their boxes. With <kbd>Shift</kbd>, everything in between is chosen too. The bar at the bottom moves them, tags them, puts them into the trash, or downloads them as one ZIP. On a computer you can also drag files onto a folder.
+
+In the list of folders, the arrow keys go up and down, open and close, and <kbd>Enter</kbd> shows a folder.
+
+## Texts of a file
+
+| Field             | Who gets it                                                            |
+| ----------------- | ---------------------------------------------------------------------- |
+| **Name**          | Only you. A new one breaks nothing                                     |
+| **What it shows** | Websites, for people who do not see the picture. In each language      |
+| **Caption**       | Websites, to show below the file. In each language                     |
+| **Tags**          | Only you                                                               |
+| **Note**          | Only you, for example who took the picture and how long you may use it |
+
+If somebody else saved the file while you were writing, Rushwork says so and does not overwrite their change.
+
+## Replace a file
+
+Choose **Replace** in the menu of a file and pick the new one. Every entry that shows the file has the new content at once, also on your websites. A picture can only take the place of a picture, a video only of a video, and so on.
+
+For a file that a website shows, your role must also allow publishing there.
+
+The version before stays for 30 days under **Usage**, where you can restore or erase it. Its old address works until then, so pages that a website still keeps do not break.
 
 ## Delete a file
 
-This works when no entry shows it. The page of the file lists its entries under **Used by**. A deleted file cannot be restored, and its address stops working. Copies that browsers and other servers keep can stay for a while.
+**Move to trash** works when nothing shows the file. Its page lists its entries under **Usage**, and the environments whose websites get it.
+
+A file stays in the **Trash** for 30 days. Nobody can open it by its address, and it still counts toward the storage of the project. You can restore it, then it is private again, or delete it for good. After 30 days the server erases it.
+
+A file with a virus goes to the trash by itself, wherever it is shown, and cannot be restored.

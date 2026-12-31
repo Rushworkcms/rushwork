@@ -35,7 +35,7 @@ You need a server with Docker and Compose, a hostname such as `cms.example.com`,
 
 ## What can be reached from outside
 
-Only Caddy, on the ports 80 and 443. The Studio, the server, PostgreSQL, Redis and the storage have no open ports. Caddy passes on two things to the storage: signed uploads, and requests for checked files.
+Only Caddy, on the ports 80 and 443. The Studio, the server, PostgreSQL, Redis and the storage have no open ports. Caddy passes on three things to the storage: signed uploads, signed requests for private files, and requests for public ones.
 
 To try the same setup on your own computer first, use the hostname `cms.localhost`. Your browser warns about its certificate, because nobody outside knows this name.
 

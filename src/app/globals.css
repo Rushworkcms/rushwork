@@ -173,6 +173,10 @@
     font-size: 0.9em;
     overflow-wrap: anywhere;
   }
+  /* Here a word would make its column so narrow that it breaks in the middle. */
+  td .docs-code {
+    overflow-wrap: break-word;
+  }
   :not(pre) > .docs-code {
     border-radius: 6px;
     background: var(--subtle);

@@ -7,7 +7,7 @@ An import is an [app](/docs/build/apps): a script of yours with a token. It writ
 
 ## Before you start
 
-1. Create the [content types](/docs/build/content-types) by hand. Think about their names now, because API names cannot change later.
+1. Create the [content types](/docs/build/content-types) by hand. Publish and release them too. Think about their names now: the API name of a type stays, and a new one for a field means a change in your website.
 
 2. Add the languages. "Different in each language" cannot change once there are entries.
 
@@ -66,6 +66,8 @@ export async function upload(path) {
 }
 ```
 
+A file over 64 MB has no `url` but `parts`: ask `POST /media/{id}/parts` for the address of each one, send the parts in any order, then call `uploaded` as above. The [endpoints](/docs/reference/endpoints/media) show it.
+
 Do not send a `content-type` or the token to the storage. The server finds out by itself what the file is.
 
 ## Import articles
@@ -82,12 +84,11 @@ const read = (name) => JSON.parse(readFileSync(name, "utf8"));
 const done = existsSync("done.json") ? read("done.json") : {};
 
 const richText = (text) => ({
-  type: "doc",
-  content: text
+  blocks: text
     .split(/\n{2,}/)
     .map((part) => part.replace(/\s+/g, " ").trim())
     .filter(Boolean)
-    .map((part) => ({ type: "paragraph", content: [{ type: "text", text: part }] })),
+    .map((part) => ({ type: "paragraph", data: { text: [{ text: part }] } })),
 });
 
 for (const { title, address, text, picture } of read("articles.json")) {

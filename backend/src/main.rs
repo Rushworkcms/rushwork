@@ -14,7 +14,8 @@ const USAGE: &str = "Usage: rushwork <command>
   serve        Start the API
   worker       Send emails, check uploaded files, look for DNS records and erase what was deleted
   migrate      Bring the database up to date
-  storage      Create both buckets of the storage, and the rules for uploads and for reading
+  storage      Create the three buckets of the storage, and the rules for uploads and for reading
+  probe        Look into videos and sounds for the worker. Runs alone, without a secret
   setup-code   Print a new code for creating the first owner
   reset-two-step <email>
                Remove the authenticator app and recovery codes of someone who lost both
@@ -50,6 +51,7 @@ async fn main() -> anyhow::Result<()> {
         "serve" => serve().await,
         "worker" => work().await,
         "storage" => prepare_storage().await,
+        "probe" => probe().await,
         "setup-code" => setup_code().await,
         "reset-two-step" => reset_two_step().await,
         "sign-out" => sign_out().await,
@@ -131,10 +133,21 @@ async fn prepare_storage() -> anyhow::Result<()> {
             names.media
         ))?;
     }
+    if refused.contains(&"lifecycle") {
+        print(&format!(
+            "The storage did not accept the rule for old uploads. Set it by hand: files in {} are erased after 10 days, and unfinished uploads in parts after 2",
+            names.uploads
+        ))?;
+    }
     if refused.is_empty() {
         print("The storage is ready.")?;
     }
     Ok(())
+}
+
+async fn probe() -> anyhow::Result<()> {
+    let (listen, folder, most_bytes) = config::probe_service()?;
+    modules::media::probe::serve(listen, folder, most_bytes, stop_signal()).await
 }
 
 async fn setup_code() -> anyhow::Result<()> {

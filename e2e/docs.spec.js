@@ -155,7 +155,7 @@ test("code is copied as it is written", async ({ page, context, isMobile }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/docs/build/api-keys");
   await page.getByRole("button", { name: "Copy lib/rushwork.js" }).click();
-  await expect(page.getByText("Copied").first()).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Copied" })).toHaveCount(1);
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toContain("Authorization: `Bearer ${process.env.RUSHWORK_KEY}`");
   expect(copied.endsWith("});")).toBe(true);
@@ -165,4 +165,38 @@ test("an unknown page says so", async ({ page }) => {
   const answer = await page.goto("/docs/no-such-page");
   expect(answer.status()).toBe(404);
   await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+});
+
+test("an unknown page keeps the menu and leads back", async ({ page }) => {
+  expect((await page.goto("/docs/nowhere")).status()).toBe(404);
+  await expect(page.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
+  await expectNoProblems(page, "unknown page");
+  await page.getByRole("link", { name: "Go to the documentation" }).click();
+  await expect(page).toHaveURL(/\/docs$/);
+});
+
+test("the search shows a row of a table as words", async ({ page }) => {
+  await page.goto("/docs");
+  const answer = await page.request.get("/docs/search?query=not_signed_in");
+  const words = (await answer.json()).map(({ content }) => content).join("\n");
+  expect(words).toContain("There is no session, or it has ended");
+  expect(words).not.toMatch(/[|`]|\*\*/);
+});
+
+test("a long name in a table never breaks inside of a word", async ({ page, isMobile }) => {
+  await page.goto("/docs/run/configuration");
+  // The parts of a name stand between places where a line may end.
+  const broken = await page.locator("td code").evaluateAll((codes) =>
+    codes.flatMap((code) =>
+      [...code.childNodes]
+        .filter((node) => node.nodeType === Node.TEXT_NODE)
+        .filter((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return !/[\s-]/.test(node.data) && new Set([...range.getClientRects()].map(({ top }) => top)).size > 1;
+        })
+        .map((node) => node.data),
+    ),
+  );
+  expect(broken, isMobile ? "phone" : "desktop").toEqual([]);
 });

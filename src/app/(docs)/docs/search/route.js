@@ -2,6 +2,7 @@ import { createFromSource } from "fumadocs-core/search/server";
 
 import { endpointId, endpointsOf, wordsOf } from "@/lib/api-reference";
 import { source } from "@/lib/docs";
+import { plainWords } from "@/lib/docs-words";
 
 export const { GET } = createFromSource(source, {
   async buildIndex(page) {
@@ -20,7 +21,7 @@ export const { GET } = createFromSource(source, {
       description,
       structuredData: {
         headings: [...own.headings, ...added.headings],
-        contents: [...own.contents, ...added.contents],
+        contents: [...own.contents, ...added.contents].map((part) => ({ ...part, content: plainWords(part.content) })),
       },
     };
   },

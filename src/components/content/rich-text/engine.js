@@ -31,6 +31,8 @@ import {
 const MOST_STATES = 100;
 /** Letters typed without a longer pause are one step for undo. */
 const PAUSE = 800;
+/** A third click may still follow for this long. The bar moves the text, so it would land on the bar. */
+const CLICKS = 350;
 const MARK_KEYS = { b: "bold", i: "italic", e: "code" };
 /** What browsers call them. They have no word for code. */
 const NEXT = { bold: "bold", italic: "italic", strike: "strikeThrough" };
@@ -56,6 +58,7 @@ export function startEngine({ holder, id, label, shape, blocks: first, on }) {
   let now = { blocks: first, text: "", when: 0, caret: null };
   let quiet = true;
   let dragging = false;
+  let waiting;
   let over = false;
   let pressed = false;
   let unchosen = false;
@@ -420,6 +423,21 @@ export function startEngine({ holder, id, label, shape, blocks: first, on }) {
     event.stopImmediatePropagation();
   }
 
+  /** Keyboards of phones name no key, only the text that is about to come. */
+  function about(event) {
+    if (isUi(event.target) || event.data !== "/" || !event.cancelable) return;
+    const tool = toolAt(event.target);
+    if (!tool || !isBlank(tool)) return;
+    event.preventDefault();
+    on.menu(tool, "add");
+  }
+
+  /** While the blocks are drawn again, nothing has the focus. The browser would undo what was typed in other fields. */
+  function between(event) {
+    const undoes = (event.ctrlKey || event.metaKey) && ["z", "y"].includes(event.key.toLowerCase());
+    if (quiet && undoes && event.target === document.body) event.preventDefault();
+  }
+
   function focused({ target }) {
     const tool = toolAt(target);
     if (!tool) return;
@@ -431,14 +449,19 @@ export function startEngine({ holder, id, label, shape, blocks: first, on }) {
     if (!relatedTarget || holder.contains(relatedTarget)) return;
     // On phones a row of buttons goes away, and everything below moves up. The click has to arrive first.
     if (pressed) unchosen = true;
-    else on.chosen(null);
+    else leave();
+  }
+  function leave() {
+    on.chosen(null);
+    // Ticking a box elsewhere leaves the chosen words chosen, so no other event takes the bar away.
+    on.marked(null);
   }
   const pushed = () => (pressed = true);
   function lift() {
     pressed = false;
     if (!unchosen) return;
     unchosen = false;
-    setTimeout(() => !over && !holder.contains(document.activeElement) && on.chosen(null));
+    setTimeout(() => !over && !holder.contains(document.activeElement) && leave());
   }
   function typed({ target }) {
     if (isUi(target)) return;
@@ -446,11 +469,20 @@ export function startEngine({ holder, id, label, shape, blocks: first, on }) {
     if (target.nodeName === "TEXTAREA") toolAt(target).fit();
     changed();
   }
-  const hold = ({ target }) => (dragging = !isUi(target));
-  function release() {
+  function hold({ target }) {
+    clearTimeout(waiting);
+    dragging = !isUi(target);
+  }
+  function release({ pointerType }) {
     if (!dragging) return;
-    dragging = false;
-    requestAnimationFrame(() => look());
+    clearTimeout(waiting);
+    waiting = setTimeout(
+      () => {
+        dragging = false;
+        look();
+      },
+      pointerType === "mouse" ? CLICKS : 0,
+    );
   }
   const observer = new MutationObserver((records) => {
     const own = records.some(({ target }) => !isUi(target.nodeType === Node.TEXT_NODE ? target.parentElement : target));
@@ -459,6 +491,7 @@ export function startEngine({ holder, id, label, shape, blocks: first, on }) {
 
   const listeners = [
     [holder, "keydown", press, true],
+    [holder, "beforeinput", about, true],
     [holder, "paste", paste, true],
     [holder, "drop", drop, true],
     [holder, "input", typed],
@@ -470,6 +503,7 @@ export function startEngine({ holder, id, label, shape, blocks: first, on }) {
     [document, "pointerup", release],
     [document, "pointercancel", release],
     [document, "selectionchange", look],
+    [window, "keydown", between, true],
     [window, "keydown", shieldBefore, true],
     [document.documentElement, "keydown", shieldAfter, true],
   ];
@@ -509,6 +543,7 @@ export function startEngine({ holder, id, label, shape, blocks: first, on }) {
     stop() {
       over = true;
       observer.disconnect();
+      clearTimeout(waiting);
       for (const [target, ...listener] of listeners) target.removeEventListener(...listener);
       shieldAfter();
       // It can only be taken away once it has started.

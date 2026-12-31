@@ -507,7 +507,7 @@ test("a role holds the chosen permissions", async ({ page }) => {
 
 test("a website shows its record and asks again", async ({ page }) => {
   await signInAs(page, "owner");
-  await answerApi(page, { [`POST ${API}/websites/${id(40)}/check`]: [202, {}] });
+  await answerApi(page, { [`POST ${API}/websites/${id(40)}/check`]: [202, { checked_at: "2026-10-05T09:30:00Z" }] });
   await page.goto(`${SITE}/websites/${id(40)}`);
   await expect(page.getByText("_rushwork-challenge.www", { exact: true })).toBeVisible();
   await expect(page.getByText("_rushwork-challenge.www.example.com", { exact: true })).toBeVisible();

@@ -63,6 +63,8 @@ Docker keeps the last 100 MB of each part and drops older lines. If you need the
 | A job failed. Giving up                                          | An email, webhook or check did not work in any of its tries                                                            |
 | Database error                                                   | PostgreSQL stopped, or its disk is full                                                                                |
 | Storage error                                                    | The storage does not answer, or the key for it is wrong                                                                |
+| The virus scanner did not answer. A file waits for it            | New files wait and nobody can use them. Look at the log of `clamav`                                                    |
+| The service for videos did not answer                            | New videos have no still picture. Start `probe` again                                                                  |
 | Redis did not answer. Limits count in this process only          | Everything works. Start Redis again                                                                                    |
 | The leak check did not answer. Only the built-in rules were used | New passwords are not compared with known leaks. Check whether the server can reach the internet                       |
 | A password hash cannot be opened with the keys in use            | `RUSHWORK_PASSWORD_KEY` was changed or lost. [Bring the old one back](/docs/run/configuration#change-the-password-key) |

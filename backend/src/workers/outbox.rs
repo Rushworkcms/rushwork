@@ -16,8 +16,8 @@ use crate::{
         projects::{
             access::ProjectDb,
             ids::{
-                EntryId, InvitationId, KeyId, MediaId, MessageId, PlanId, ProjectId, ReleaseId,
-                TypeId, WebsiteId,
+                EntryId, FileVersionId, InvitationId, KeyId, MediaId, MessageId, PlanId, ProjectId,
+                ReleaseId, TypeId, WebsiteId,
             },
         },
     },
@@ -115,6 +115,38 @@ pub enum Task {
     EraseFiles {
         project: ProjectId,
         files: Vec<String>,
+        /// Missing in jobs from before there was a private bucket.
+        #[serde(default)]
+        private: bool,
+    },
+    /// An upload that somebody stopped. `upload` is the storage's name for one in parts.
+    DropUpload {
+        project: ProjectId,
+        media: MediaId,
+        upload: Option<String>,
+    },
+    /// Look for viruses again.
+    ScanMedia {
+        project: ProjectId,
+        media: MediaId,
+    },
+    /// Close the address of a file in the trash.
+    HideMedia {
+        project: ProjectId,
+        media: MediaId,
+    },
+    EraseMedia {
+        project: ProjectId,
+        media: MediaId,
+    },
+    EraseVersion {
+        project: ProjectId,
+        version: FileVersionId,
+    },
+    /// The time of a copy between the buckets is over.
+    EndMove {
+        project: ProjectId,
+        folder: String,
     },
     CheckWebsite {
         project: ProjectId,
@@ -160,11 +192,12 @@ pub enum Lane {
 }
 
 impl Lane {
-    /// Longer than its longest job. A file is one request for itself and one for each smaller copy, with 100 seconds each.
+    /// Longer than its longest job. A large file is copied, read by the virus scanner and looked into, with 8 minutes at most for each.
     const fn minutes(self) -> i32 {
         match self {
             Self::Main | Self::Webhooks => 2,
-            Self::Slow | Self::Releases => 15,
+            Self::Releases => 15,
+            Self::Slow => 30,
         }
     }
 }
@@ -207,11 +240,17 @@ pub async fn add_task(
         Task::CheckMedia { .. }
         | Task::TidyUpload { .. }
         | Task::EraseFiles { .. }
+        | Task::DropUpload { .. }
+        | Task::ScanMedia { .. }
+        | Task::HideMedia { .. }
         | Task::CheckWebsite { .. }
         | Task::CheckAnswer { .. }
         | Task::RunTypeJob { .. } => Lane::Slow,
         Task::EraseProject { .. }
         | Task::EraseEntry { .. }
+        | Task::EraseMedia { .. }
+        | Task::EraseVersion { .. }
+        | Task::EndMove { .. }
         | Task::WarnAboutKey { .. }
         | Task::RunPlan { .. } => Lane::Main,
     };

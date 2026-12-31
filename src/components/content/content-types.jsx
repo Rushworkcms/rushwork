@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { CheckRow } from "@/components/ui/check-row";
 import { DataTable, NarrowOnly } from "@/components/ui/data-table";
 import { Field } from "@/components/ui/field";
-import { Form, FormField, SubmitButton } from "@/components/ui/form";
+import { Form, FormField, SubmitButton, useProblem } from "@/components/ui/form";
 import { Select } from "@/components/ui/select";
 import { Status } from "@/components/ui/status";
 import { TextLink } from "@/components/ui/text-link";
@@ -175,11 +175,19 @@ export function ContentTypes({ project, base, types, drafts }) {
 
 const RESERVED = "Rushwork uses this name itself. Choose a different one, such as new_item.";
 
+/** The API name follows the name, so a problem of the one that was sent must not stay under another one. */
+function KeyField({ sent, ...props }) {
+  const problem = useProblem(props.name);
+  return <Field problem={props.value === sent ? problem : undefined} {...props} />;
+}
+
 export function NewType({ base, types }) {
   const router = useRouter();
   const [kind, setKind] = useState("collection");
   const [key, setKey] = useState("");
   const [own, setOwn] = useState(false);
+  const [sent, setSent] = useState(null);
+  const copied = useRef(false);
   // A component has no address and no page, so it starts only from another component.
   const offered = types.filter((type) => (type.kind === "component") === (kind === "component"));
   return (
@@ -193,14 +201,18 @@ export function NewType({ base, types }) {
         path={`${base}/types`}
         className="gap-0"
         words={{ ...formWords("type"), plural: formWords("type").name }}
-        prepare={({ copy_of, ...values }) => ({ ...values, ...(copy_of && { copy_of }) })}
+        prepare={({ copy_of, ...values }) => {
+          setSent(values.key);
+          copied.current = Boolean(copy_of);
+          return { ...values, ...(copy_of && { copy_of }) };
+        }}
         explain={(error) => {
           if (error.code === "too_many") return error.message;
           if (error.fields?.key === "invalid_key" && key === "new") return { name: "key", text: RESERVED };
           return error.fields?.copy_of && { name: "copy_of", text: "This type no longer exists. Choose another one." };
         }}
         onDone={(type) => {
-          leaveNews(`${type.name} is ready. Now ${type.fields.length ? "look at" : "add"} its fields.`);
+          leaveNews(`${type.name} is ready. Now ${copied.current ? "look at" : "add"} its fields.`);
           router.push(typePath(base, type));
           router.refresh();
           return "leaving";
@@ -241,8 +253,8 @@ export function NewType({ base, types }) {
                 hint="Such as Products. It stands above the list of entries."
               />
             )}
-            <FormField
-              as={Field}
+            <KeyField
+              sent={sent}
               label="API name"
               name="key"
               hint="What websites use for this type. It cannot be changed later."

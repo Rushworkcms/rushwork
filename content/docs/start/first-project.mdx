@@ -19,15 +19,17 @@ The address of the project, such as `/projects/north-site-7k2m`, is made from it
 
 1. Open **Content types** and choose **Create type**. Type the name "Article".
 
-2. Add a field of the kind **Text** called "Title", and one of the kind **Address** called "Address".
+2. Choose **Text** in the list of kinds and name the field "Title". Then choose **Address** and keep that name.
 
-3. Open **Content**, choose **New entry**, fill in both and choose **Save draft**.
+3. Choose **Review changes**, then **Publish version 1**. Until then the type is a draft, and nobody can write entries.
 
-4. Production does not know your new type yet. Open **Releases**, choose **New release**, **Check release** and **Release to production**. [Releases](/docs/build/releases) says why this step exists.
+4. Open **Content**, choose **New entry**, fill in both and choose **Save draft**.
 
-5. Open the entry again. Choose **Publish**, and **Publish** again.
+5. Production does not know your new type yet. Open **Releases**, choose **New release**, **Check release** and **Release to production**. [Releases](/docs/build/releases) says why this step exists.
 
-6. Open **API**, then **Keys**, and create a secret key for production. Then ask for the article:
+6. Open the entry again. Choose **Publish**, and **Publish** again.
+
+7. Open **API**, then **Keys**, and create a secret key for production. Rushwork asks for your password and a two-step code first. Then ask for the article:
 
    ```bash
    curl http://localhost:3000/delivery/v1/content/article \

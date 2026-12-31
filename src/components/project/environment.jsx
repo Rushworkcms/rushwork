@@ -75,7 +75,7 @@ function Content({ base, environment, differences }) {
 const WHERE_TYPES_COME_FROM = {
   production: "The live website gets the types of the last release, not the newest ones.",
   staging: "Staging gets its types with a release.",
-  development: "Development always uses the newest types.",
+  development: "Development always uses the newest published types.",
 };
 
 function waitingTypes(types, kind) {
@@ -94,7 +94,7 @@ function Types({ base, project, environment, types, mayRead }) {
     <SettingsGroup title="Content types" description={WHERE_TYPES_COME_FROM[kind]}>
       {kind === "development" ? (
         <SettingsItem
-          name="A change here is seen here at once"
+          name="What you publish is seen here at once"
           text="It reaches staging and production only with a release."
         >
           {project.permissions.includes("types.manage") && (

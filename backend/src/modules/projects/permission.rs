@@ -62,6 +62,9 @@ permissions! {
     ContentPublishProduction = "content.publish_production",
     ContentDelete = "content.delete",
     MediaUpload = "media.upload",
+    MediaEdit = "media.edit",
+    MediaReplace = "media.replace",
+    MediaOpen = "media.open",
     MediaDelete = "media.delete",
 }
 
@@ -90,6 +93,9 @@ impl Permission {
                 | ContentPublish
                 | ContentDelete
                 | MediaUpload
+                | MediaEdit
+                | MediaReplace
+                | MediaOpen
                 | MediaDelete
         )
     }
@@ -150,6 +156,9 @@ pub const STARTING_ROLES: &[StartingRole] = &[
             ContentPublish,
             ContentPublishProduction,
             MediaUpload,
+            MediaEdit,
+            MediaReplace,
+            MediaOpen,
         ],
     },
     StartingRole {

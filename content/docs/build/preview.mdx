@@ -51,7 +51,7 @@ The component is the same one your real pages use. That is what makes the previe
 
 Browsers refuse to show a website in a frame if it says so. Allow your Studio on the preview page only:
 
-```js title="next.config.js"
+```js title="next.config.mjs"
 export default {
   headers: async () => [
     {
@@ -68,7 +68,7 @@ If your website sends `X-Frame-Options`, remove it from this page.
 
 1. Open **Environments** and then the environment. At **Website for previews**, type the address of your website, such as `https://www.example.com`. For the development environment, `http://localhost:4000` works too.
 
-2. Open the content type. Under **Details**, type the path `/preview`.
+2. Open the content type. Under **Settings**, type `/preview` at **Page on the website**, and choose **Save details**.
 
 3. Open an entry of this type and choose **Preview**.
 

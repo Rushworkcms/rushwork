@@ -164,6 +164,8 @@ pub struct Checked {
     pub approvals: BTreeMap<(Uuid, String), String>,
     /// The addresses that the release will take.
     pub addresses: Vec<Address>,
+    /// Those that its entries show.
+    pub files: Vec<Uuid>,
 }
 
 pub(super) fn about(one: &Moving, problem: &str) -> ReleaseProblem {
@@ -269,7 +271,7 @@ pub async fn check(
     let approvals = reviews(db, work, &types, &mut problems).await?;
     main_first(db, work, &main, &mut problems).await?;
     links(db, work, &facts, &mut problems).await?;
-    files(db, &facts, &mut problems).await?;
+    let files = files(db, &facts, &mut problems).await?;
     let addresses = addresses(db, work, &facts, &mut problems).await?;
     same_values(db, work, &facts, &mut problems).await?;
     problems.truncate(MOST_PROBLEMS);
@@ -278,6 +280,7 @@ pub async fn check(
         types,
         approvals,
         addresses,
+        files,
     })
 }
 
@@ -364,7 +367,7 @@ async fn files(
     db: &mut ProjectDb,
     facts: &[(&Moving, Fact)],
     problems: &mut Vec<ReleaseProblem>,
-) -> Result<(), Error> {
+) -> Result<Vec<Uuid>, Error> {
     let files = facts.iter().flat_map(|(_, fact)| &fact.files);
     let files: BTreeSet<Uuid> = files.map(|(_, file)| *file).collect();
     let files: Vec<Uuid> = files.into_iter().collect();
@@ -379,7 +382,7 @@ async fn files(
             ..about(one, "file_missing")
         }));
     }
-    Ok(())
+    Ok(files)
 }
 
 /// The values of a document in fields where no two entries may have the same.

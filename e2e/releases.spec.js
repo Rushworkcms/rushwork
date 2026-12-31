@@ -162,7 +162,7 @@ test("everything that is wrong stands in one list, with a way to solve it", asyn
     "It links to Hidden, which is not in production and not published in development.",
     "Its address belongs to another entry in production, Old one.",
     "Title has the same value in another entry in production, Same one.",
-    "Teaser: Fill this in before you publish.",
+    "Teaser is empty in the version that is published in development. Publish the entry again with a value.",
     "Production does not have the content type Article yet.",
     "It uses the component Quote, which production does not have yet.",
     "This entry is deleted.",

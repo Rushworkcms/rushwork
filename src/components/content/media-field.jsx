@@ -2,24 +2,33 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { MediaPicture } from "@/components/content/media-picture";
+import { MediaPicture, MediaTile } from "@/components/content/media-picture";
 import { NoStorage, UploadButton, UploadList, useUploads } from "@/components/content/uploads";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { moved, OrderedRows } from "@/components/ui/order";
+import { Select } from "@/components/ui/select";
 import { TextLink } from "@/components/ui/text-link";
 import { get } from "@/lib/api-client";
-import { MEDIA_KINDS, sizeText } from "@/lib/media";
+import { factsOf, folderOptions } from "@/lib/media";
 import { generalProblem } from "@/lib/problems";
 
-/** Finds files by name, or uploads new ones. Opens in place, and Escape closes it. */
+/** Finds files by name or folder, or uploads new ones. Opens in place, and Escape closes it. */
 export function Picker({ base, id, label, shape, mayUpload, without, onChoose, onClose }) {
   const [query, setQuery] = useState("");
+  const [folder, setFolder] = useState("");
+  const [folders, setFolders] = useState([]);
   const [found, setFound] = useState(null);
+  const [waits, setWaits] = useState(false);
   const wanted = shape.kinds.join(",");
+  const asked = new URLSearchParams({
+    kinds: wanted,
+    ...(query && { q: query }),
+    ...(folder && { folder }),
+  }).toString();
+  const newest = useRef(asked);
   const uploads = useUploads({
     base,
-    mostBytes: found?.most_bytes,
     onReady: (media) => {
       if (shape.kinds.includes(media.kind)) return onChoose(media, shape.many);
       setFound((before) => ({
@@ -30,46 +39,78 @@ export function Picker({ base, id, label, shape, mayUpload, without, onChoose, o
   });
 
   useEffect(() => {
-    let current = true;
+    newest.current = asked;
     const wait = setTimeout(
       async () => {
-        const { data, error } = await get(`${base}/media?${new URLSearchParams({ kinds: wanted, q: query })}`);
-        if (current) setFound(error ? { problem: generalProblem(error).text } : data);
+        const { data, error } = await get(`${base}/media?${asked}`);
+        if (newest.current === asked) setFound(error ? { problem: generalProblem(error).text } : data);
       },
       query ? 250 : 0,
     );
+    return () => clearTimeout(wait);
+  }, [base, query, asked]);
+
+  useEffect(() => {
+    let current = true;
+    // Without the folders, the search still finds every file.
+    get(`${base}/media/folders`).then(({ data }) => current && data && setFolders(data.folders));
     return () => {
       current = false;
-      clearTimeout(wait);
     };
-  }, [base, query, wanted]);
+  }, [base]);
+
+  async function showMore() {
+    if (waits) return;
+    setWaits(true);
+    const { data, error } = await get(`${base}/media?${asked}&after=${found.media.at(-1).id}`);
+    setWaits(false);
+    if (newest.current !== asked) return;
+    setFound((before) =>
+      error ? { ...before, wrong: generalProblem(error).text } : { ...data, media: [...before.media, ...data.media] },
+    );
+  }
 
   const files = found?.media?.filter((file) => !without.includes(file.id)) ?? [];
-  const nothing = query ? "No file has this in its name." : "There is no file to choose yet.";
+  const nothing = query || folder ? "No file here fits." : "There is no file to choose yet.";
   return (
     <div
       role="group"
       aria-label={`Choose for ${label}`}
       onKeyDown={(event) => event.key === "Escape" && onClose()}
-      className="flex flex-col gap-3 border-y py-4"
+      className="@container flex flex-col gap-4 border-y py-4"
     >
-      <Field
-        label="Find by name"
-        name={`${id}-search`}
-        autoFocus
-        value={query}
-        onChange={({ target }) => setQuery(target.value)}
-        side={
-          <Button variant="ghost" size="compact" onClick={onClose}>
-            Close
-          </Button>
-        }
-      />
-      {mayUpload && found?.most_bytes && (
-        <UploadButton size="compact" className="self-start" many={shape.many} onFiles={uploads.add}>
-          Upload from this computer
-        </UploadButton>
-      )}
+      <div className="grid gap-4 @lg:grid-cols-2">
+        <Field
+          label="Find by name"
+          name={`${id}-search`}
+          autoFocus
+          value={query}
+          onChange={({ target }) => setQuery(target.value)}
+        />
+        {folders.length > 0 && (
+          <Select
+            label="Folder"
+            name={`${id}-folder`}
+            value={folder}
+            onChange={({ target }) => setFolder(target.value)}
+            options={[["", "Every folder"], ...folderOptions(folders)]}
+          />
+        )}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {mayUpload && found?.most_bytes && (
+          <UploadButton
+            size="compact"
+            many={shape.many}
+            onFiles={(files) => uploads.add(files, { mostBytes: found.most_bytes, folder: folder || undefined })}
+          >
+            Upload from this computer
+          </UploadButton>
+        )}
+        <Button variant="ghost" size="compact" onClick={onClose}>
+          Close
+        </Button>
+      </div>
       {mayUpload && found && "most_bytes" in found && !found.most_bytes && (
         <p className="text-sm text-muted">
           <NoStorage />
@@ -84,24 +125,29 @@ export function Picker({ base, id, label, shape, mayUpload, without, onChoose, o
             (files.length ? `${files.length}${found.more ? " of more" : ""} found` : nothing))}
       </p>
       {files.length > 0 && (
-        <ul className="max-h-80 divide-y overflow-y-auto">
+        <ul className="grid max-h-[480px] grid-cols-2 gap-x-2 gap-y-3 overflow-y-auto @lg:grid-cols-3 @2xl:grid-cols-4">
           {files.map((file) => (
             <li key={file.id}>
               <button
                 type="button"
                 onClick={() => onChoose(file)}
-                className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-subtle"
+                className="w-full rounded-md p-2 text-left hover:bg-subtle focus-visible:-outline-offset-2"
               >
-                <MediaPicture media={file} />
-                <span className="min-w-0">
-                  <span className="block font-medium wrap-anywhere">{file.name}</span>
-                  <span className="block text-sm text-muted">
-                    {MEDIA_KINDS[file.kind][0]}, {sizeText(file.bytes)}
-                  </span>
+                <MediaTile media={file} />
+                <span className="mt-2 block truncate font-medium" title={file.name}>
+                  {file.name}
                 </span>
+                <span className="block text-sm text-muted">{factsOf(file)}</span>
               </button>
             </li>
           ))}
+          {found.more && (
+            <li className="col-span-full p-2">
+              <Button size="compact" aria-disabled={waits} onClick={showMore}>
+                {waits ? "Loading..." : "Show more"}
+              </Button>
+            </li>
+          )}
         </ul>
       )}
     </div>

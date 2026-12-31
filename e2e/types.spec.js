@@ -81,6 +81,17 @@ test("a field is added, set up and saved in a draft", async ({ page }) => {
   expect(problems).toEqual([]);
 });
 
+test("typing replaces the name of the kind in a new field", async ({ page }) => {
+  await signInAs(page, "owner");
+  await answerApi(page);
+  await page.goto(ARTICLE);
+  await addField(page, "Number");
+  await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
+  await page.keyboard.type("Stock");
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Stock");
+  await expect(page.getByLabel("API name")).toHaveValue("stock");
+});
+
 test("fields are ordered by keyboard, retired and brought back", async ({ page }) => {
   await signInAs(page, "owner");
   await answerApi(page);
@@ -192,6 +203,7 @@ const REVIEW = {
   ],
   made_private: [],
   websites: 1,
+  keys: 0,
   apps: 0,
   seen: "seen-by-this-person",
 };
@@ -218,6 +230,22 @@ test("the review says what happens, and publishing sends what was seen", async (
   await expect(page).toHaveURL(NOTICE);
   expect(writes(sent)).toEqual([{ revision: 4, seen: "seen-by-this-person", fill: [] }]);
   expect(problems).toEqual([]);
+});
+
+test("a key counts as a reader, and a private field changes nothing for websites", async ({ page }) => {
+  await signInAs(page, "owner");
+  const changes = [{ id: id(260), key: "urgent", name: "Urgent", changes: ["new"], old_key: null, settings: [] }];
+  const review = { ...REVIEW, changes, websites: 0, effects: { types: [], approvals: 0, misfits: [], more: false } };
+  await answerApi(page, {
+    [CHECK]: [
+      [200, { ...review, keys: 2 }],
+      [200, { ...review, keys: 0 }],
+    ],
+  });
+  await page.goto(`${NOTICE}/review`);
+  await expect(page.getByText(/2 API keys/)).toBeVisible();
+  await page.goto(`${NOTICE}/review`);
+  await expect(page.getByText("No website, no API key and no app reads development.")).toBeVisible();
 });
 
 test("a kind changes only to one that keeps the values", async ({ page }) => {
@@ -394,10 +422,15 @@ test("a problem in the review leads to its field", async ({ page }) => {
   await signInAs(page, "owner");
   const wrong = {
     ...REVIEW,
-    problems: [{ field: id(260), key: "urgent", name: "Urgent", setting: "help", problem: "too_long" }],
+    problems: [
+      { field: id(260), key: "urgent", name: "Urgent", setting: "help", problem: "too_long" },
+      { field: id(261), key: "linked", name: "Linked", setting: "shape", problem: "types_required" },
+    ],
   };
   await answerApi(page, { [CHECK]: [200, wrong] });
   await page.goto(`${NOTICE}/review`);
+  await expect(page.getByText("2 things have to be solved first. Nothing was changed.")).toBeVisible();
+  await expect(page.getByText(/^It has nothing to choose from/).filter({ visible: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Publish version/ })).toHaveCount(0);
   await expectNoProblems(page, "problems");
   await page.getByRole("link", { name: "Open field Urgent" }).click();
@@ -448,6 +481,20 @@ test("a type gets its API name from its name until someone writes one", async ({
   await page.getByRole("button", { name: "Create type" }).click();
   await expect(page).toHaveURL(ARTICLE);
   expect(writes(sent)[0]).toMatchObject({ kind: "single", name: "Sizes of things", key: "sizes", description: "" });
+});
+
+test("a refused name says so only until it is another one", async ({ page }) => {
+  await signInAs(page, "owner");
+  await answerApi(page, {
+    [`POST ${SITE}/types`]: [422, { code: "invalid_fields", fields: { key: "invalid_key" } }],
+  });
+  await page.goto(`${SITE}/types/new`);
+  await page.getByLabel("Name", { exact: true }).fill("New");
+  await page.getByRole("button", { name: "Create type" }).click();
+  await expect(page.getByText(/^Rushwork uses this name itself/)).toBeVisible();
+  await page.getByLabel("Name", { exact: true }).fill("Brand");
+  await expect(page.getByLabel("API name")).toHaveValue("brand");
+  await expect(page.getByText(/^Rushwork uses this name itself/)).toHaveCount(0);
 });
 
 test("a type is archived after a question", async ({ page }) => {

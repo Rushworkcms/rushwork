@@ -44,36 +44,45 @@ Use `code` in your program. `message` is for people and can change. `request_id`
 
 All of them have status `409`, because the request was right but the project is in the way.
 
-| Code                       | Meaning                                                                                          |
-| -------------------------- | ------------------------------------------------------------------------------------------------ |
-| `changed_meanwhile`        | Someone saved a newer version. Read it, then send its number. For a release: check it again      |
-| `types_not_released`       | This environment does not have the content type yet. [Release it](/docs/build/releases) first    |
-| `no_storage`               | This server has no [storage](/docs/run/storage) for files                                        |
-| `in_use`                   | Entries, types or fields still use it                                                            |
-| `is_share_picture`         | This picture is the share picture in the settings of the project. Choose another one there first |
-| `has_entries`              | Something that is possible only without entries. Deleted entries count for 30 days               |
-| `type_changed`             | The type of this entry has a newer version. Read the type and the entry again                    |
-| `type_archived`            | The type takes no new entries and no changes. Reopen it first                                    |
-| `not_archived`             | The type is not archived, so it cannot be reopened                                               |
-| `not_for_components`       | Only types with entries of their own can be archived                                             |
-| `draft_open`               | The type has a draft. Publish or discard it before you change single fields                      |
-| `no_changes`               | The draft is the same as the newest version                                                      |
-| `job_over`, `job_done`     | This work in the background has ended, so there is nothing to stop or to continue                |
-| `job_not_over`             | This work in the background is still running                                                     |
-| `job_must_finish`          | It takes private values out of what websites read, so it cannot be stopped                       |
-| `newer_version`            | The type has a newer version since, so work for the earlier one cannot go on                     |
-| `entry_deleted`            | Restore the entry first                                                                          |
-| `still_live`               | The entry is published. Take it offline first                                                    |
-| `main_language_first`      | Publish the main language before the others                                                      |
-| `no_preview`, `no_address` | The [preview](/docs/build/preview) is not set up, or the entry has no address                    |
-| `review_needed`            | Someone else has to approve this version before it goes to production                            |
-| `own_version`              | You wrote this version, so someone else has to approve it                                        |
-| `already_exists`           | A type of the kind "single" has its one entry already                                            |
-| `main_language`            | The main language cannot be removed                                                              |
-| `too_many`                 | The project is at a [limit](/docs/build/content-types#limits)                                    |
-| `limit_reached`            | The project is at a [limit of this server](/docs/manage/usage). The message has the numbers      |
-| `webhook_off`              | Switch the webhook on first                                                                      |
-| `more_than_you`            | The app can do more than your role allows, so you cannot make its token                          |
+| Code                                  | Meaning                                                                                                             |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `changed_meanwhile`                   | Someone saved a newer version. Read it, then send its number. For a release: check it again                         |
+| `types_not_released`                  | This environment does not have the content type yet. [Release it](/docs/build/releases) first                       |
+| `no_storage`                          | This server has no [storage](/docs/run/storage) for files                                                           |
+| `in_use`                              | Entries, types or fields still use it                                                                               |
+| `is_share_picture`                    | This picture is the share picture in the settings of the project. Choose another one there first                    |
+| `is_live`                             | A website shows this file, so it cannot become private                                                              |
+| `files_not_ready`                     | The files are still being copied to the public bucket. Try again in a moment                                        |
+| `not_ready`, `other_kind`             | The upload that should [replace](/docs/write/media#replace-a-file) a file is not checked yet, or is of another kind |
+| `not_in_parts`                        | This upload has an address for the whole file, or it has ended                                                      |
+| `infected`                            | A file with a virus stays in the trash                                                                              |
+| `no_scanner`                          | This server has no [virus scanner](/docs/run/storage#look-for-viruses)                                              |
+| `too_many_tags`                       | The file would have more than 20 tags                                                                               |
+| `too_large_together`                  | More than 2 GB for one ZIP                                                                                          |
+| `too_many_folders`, `same_name_above` | The project has 500 folders, or a folder in this one has the name of one above it                                   |
+| `has_entries`                         | Something that is possible only without entries. Deleted entries count for 30 days                                  |
+| `type_changed`                        | The type of this entry has a newer version. Read the type and the entry again                                       |
+| `type_archived`                       | The type takes no new entries and no changes. Reopen it first                                                       |
+| `not_archived`                        | The type is not archived, so it cannot be reopened                                                                  |
+| `not_for_components`                  | Only types with entries of their own can be archived                                                                |
+| `draft_open`                          | The type has a draft. Publish or discard it before you change single fields                                         |
+| `no_changes`                          | The draft is the same as the newest version                                                                         |
+| `job_over`, `job_done`                | This work in the background has ended, so there is nothing to stop or to continue                                   |
+| `job_not_over`                        | This work in the background is still running                                                                        |
+| `job_must_finish`                     | It takes private values out of what websites read, so it cannot be stopped                                          |
+| `newer_version`                       | The type has a newer version since, so work for the earlier one cannot go on                                        |
+| `entry_deleted`                       | Restore the entry first                                                                                             |
+| `still_live`                          | The entry is published. Take it offline first                                                                       |
+| `main_language_first`                 | Publish the main language before the others                                                                         |
+| `no_preview`, `no_address`            | The [preview](/docs/build/preview) is not set up, or the entry has no address                                       |
+| `review_needed`                       | Someone else has to approve this version before it goes to production                                               |
+| `own_version`                         | You wrote this version, so someone else has to approve it                                                           |
+| `already_exists`                      | A type of the kind "single" has its one entry already                                                               |
+| `main_language`                       | The main language cannot be removed                                                                                 |
+| `too_many`                            | The project is at a [limit](/docs/build/content-types#limits)                                                       |
+| `limit_reached`                       | The project is at a [limit of this server](/docs/manage/usage). The message has the numbers                         |
+| `webhook_off`                         | Switch the webhook on first                                                                                         |
+| `more_than_you`                       | The app can do more than your role allows, so you cannot make its token                                             |
 
 ## Codes of signing in
 

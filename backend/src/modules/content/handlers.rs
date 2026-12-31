@@ -36,7 +36,6 @@ use crate::{
     modules::{
         audit::Action,
         auth::domain::{fields, ids::UserId},
-        media,
         projects::{
             access::{Id, ProjectAccess, ProjectDb},
             ids::{EntryId, FieldId, TypeId},
@@ -851,17 +850,12 @@ pub(super) struct Draft<'a> {
 /// The entries and files of a document that do not exist, or that a field does not take.
 async fn missing(db: &mut ProjectDb, checked: &Checked) -> Result<Vec<Problem>, Error> {
     let entries = entries::types_of(db, &checked.targets()).await?;
-    let files = media::store::kinds_of(db, &checked.files()).await?;
     let unknown = checked.references.iter().filter(|found| {
         let of = entries.get(&found.target);
         !of.is_some_and(|of| found.types.contains(of))
     });
     let unknown = unknown.map(|found| Problem::new(found.path.as_str(), "unknown_entry"));
-    let gone = checked.media.iter().filter(|shown| {
-        let kind = files.get(&shown.target);
-        !kind.is_some_and(|kind| shown.kinds.contains(kind))
-    });
-    let gone = gone.map(|shown| Problem::new(shown.path.as_str(), "unknown_file"));
+    let gone = publishing::unknown_files(db, &checked.media).await?;
     Ok(unknown.chain(gone).collect())
 }
 

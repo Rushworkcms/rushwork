@@ -7,7 +7,8 @@ const WIDE_ONLY = "@max-3xl:hidden";
 /**
  * Row lines run from edge to edge. `columns` are `{ name, width, wide }`. Columns with `wide` show only when there is room,
  * so the first cell repeats what matters of them in a `NarrowOnly`.
- * `rows` are `{ id, cells, below, open }`. `below` opens under its row, for a question about it. `open` marks the row whose details stand beside the list.
+ * `rows` are `{ id, cells, below, open, chosen, props }`. `below` opens under its row, for a question about it. `open` marks the row whose details stand beside the list,
+ * and `chosen` one whose box is filled. `props` go on the row itself.
  */
 export function DataTable({ label, columns, rows }) {
   return (
@@ -26,9 +27,12 @@ export function DataTable({ label, columns, rows }) {
             ))}
           </tr>
         </thead>
-        {rows.map(({ id, cells, below, open }) => (
+        {rows.map(({ id, cells, below, open, chosen, props }) => (
           <tbody key={id} className="border-b">
-            <tr className={cn("hover:bg-subtle", open && "bg-subtle")}>
+            <tr
+              {...props}
+              className={cn("hover:bg-subtle", open && "bg-subtle", chosen && "bg-selected hover:bg-selected")}
+            >
               {cells.map((cell, index) => {
                 const Cell = index ? "td" : "th";
                 return (

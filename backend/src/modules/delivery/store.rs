@@ -38,7 +38,8 @@ pub struct Scope {
     /// The own one. Values are found the way its types read them.
     environment: EnvironmentId,
     kind: EnvironmentKind,
-    drafts: bool,
+    /// Then it also shows files that are private.
+    pub drafts: bool,
     preview: Option<EntryId>,
     /// By the key of the type.
     sharing: Json<BTreeMap<String, Sharing>>,

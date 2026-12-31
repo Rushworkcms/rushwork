@@ -66,8 +66,8 @@ function Details({ base, type, component, onDone }) {
 }
 
 function UsedBy({ base, uses, component }) {
-  const { types, websites, apps } = uses;
-  if (!types.length && !websites.length && !apps) return <p className="text-muted">Nothing uses it yet.</p>;
+  const { types, websites, keys, apps } = uses;
+  if (!types.length && !websites.length && !keys && !apps) return <p className="text-muted">Nothing uses it yet.</p>;
   return (
     <>
       {types.map(({ key, name, field, field_name }) => (
@@ -92,6 +92,7 @@ function UsedBy({ base, uses, component }) {
           </Button>
         </SettingsItem>
       ))}
+      {keys > 0 && <SettingsItem name="API keys" text={`${count(keys, "API key")} can read content.`} />}
       {apps > 0 && <SettingsItem name="Apps" text={`${count(apps, "app")} can read content.`} />}
     </>
   );

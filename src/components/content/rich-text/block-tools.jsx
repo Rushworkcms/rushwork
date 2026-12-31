@@ -85,7 +85,13 @@ function Item({ icon: Icon, name, danger, ...props }) {
   );
 }
 
-/** Arrows go through the entries, Escape closes, and so does a click anywhere else. */
+/** The bar with "Save draft" stays at the top of the window and covers this much. */
+const SAVE_BAR = 57;
+
+/**
+ * Arrows go through the entries, Escape closes, and so does a click anywhere else.
+ * It opens upwards where the window ends too soon. Below the end of the page it would move the sidebar.
+ */
 function Menu({ label, onClose, children }) {
   const menu = useRef(null);
   useEffect(() => {
@@ -95,7 +101,14 @@ function Menu({ label, onClose, children }) {
     return () => document.removeEventListener("pointerdown", away, true);
   }, [onClose]);
   useEffect(() => {
-    menu.current.querySelector("input, [data-item]").focus();
+    const box = menu.current;
+    const { bottom, height } = box.getBoundingClientRect();
+    const above = box.offsetParent.getBoundingClientRect().top - SAVE_BAR;
+    if (bottom > window.innerHeight && height < above && getComputedStyle(box).position === "absolute") {
+      // It keeps its height, so the search field stays where it is while the list gets shorter.
+      Object.assign(box.style, { top: "auto", bottom: "100%", minHeight: `${height}px` });
+    } else box.scrollIntoView({ block: "nearest" });
+    box.querySelector("input, [data-item]").focus({ preventScroll: true });
   }, []);
 
   function press(event) {

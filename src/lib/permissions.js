@@ -51,8 +51,11 @@ export const PERMISSION_GROUPS = [
     name: "Media",
     text: "Pictures and files.",
     items: [
-      ["media.upload", "Upload and describe files"],
-      ["media.delete", "Delete files"],
+      ["media.upload", "Upload files"],
+      ["media.edit", "Describe files, tag them and put them into folders"],
+      ["media.replace", "Replace what a file holds, and restore earlier versions"],
+      ["media.open", "Make files public or private. Publishing does this without it"],
+      ["media.delete", "Move files to the trash, restore and erase them"],
     ],
   },
 ];

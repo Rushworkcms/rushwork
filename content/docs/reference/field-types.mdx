@@ -3,28 +3,49 @@ title: Field types
 description: What each kind of field holds, and how its value looks in the API.
 ---
 
-| Kind        | In the Studio | Value                                                    | Settings                 |
-| ----------- | ------------- | -------------------------------------------------------- | ------------------------ |
-| `text`      | Text          | One line, up to 1,000 characters                         | `longest`                |
-| `long_text` | Long text     | Several lines, up to 50,000 characters                   | `longest`                |
-| `rich_text` | Rich text     | [JSON](#rich-text)                                       |                          |
-| `slug`      | Address       | Small letters and digits with single hyphens             |                          |
-| `number`    | Number        | A number                                                 | `whole`, `least`, `most` |
-| `yes_no`    | Yes or no     | `true` or `false`                                        |                          |
-| `date`      | Date          | `"2026-12-29"`                                           |                          |
-| `date_time` | Date and time | `"2026-12-29T10:15:00Z"`, always UTC                     |                          |
-| `choice`    | Choice        | The key of an option, or a list of keys                  | `options`, `many`        |
-| `link`      | Link          | `https:`, `http:`, `mailto:`, `tel:`, `/path` or `#part` |                          |
-| `media`     | Media         | The ID of a file, or a list of IDs                       | `kinds`, `many`          |
-| `reference` | Reference     | The ID of an entry, or a list of IDs                     | `types`, `many`          |
-| `component` | Component     | [An object](#components-and-blocks), or a list           | `component`, `many`      |
-| `blocks`    | Blocks        | [A list of objects](#components-and-blocks)              | `components`             |
+| Kind        | In the Studio | Value                                                              | Rules                                          |
+| ----------- | ------------- | ------------------------------------------------------------------ | ---------------------------------------------- |
+| `text`      | Text          | One line, up to 1,000 characters                                   | `shortest`, `longest`, `pattern`               |
+| `long_text` | Long text     | Several lines, up to 50,000 characters                             | `shortest`, `longest`                          |
+| `rich_text` | Rich text     | [Blocks](#rich-text)                                               | `blocks`, `largest_heading`, `longest`, `form` |
+| `slug`      | Address       | Small letters and digits with single hyphens                       |                                                |
+| `email`     | Email         | One address, stored in small letters                               |                                                |
+| `link`      | Link          | `https:`, `http:`, `mailto:`, `tel:`, `/path` or `#part`           |                                                |
+| `number`    | Number        | A number                                                           | `whole`, `least`, `most`                       |
+| `decimal`   | Decimal       | Text such as `"4500.00"`, so that no program rounds it             | `places`, `least`, `most`                      |
+| `date`      | Date          | `"2026-12-29"`                                                     |                                                |
+| `date_time` | Date and time | `"2026-12-29T10:15:00Z"`, always UTC                               |                                                |
+| `yes_no`    | Yes or no     | `true` or `false`                                                  |                                                |
+| `choice`    | Choice        | The key of an option, or a list of keys                            | `options`, `many`, `fewest`, `most`            |
+| `media`     | Media         | The ID of a file, or a list of IDs                                 | `kinds`, `many`, `fewest`, `most`              |
+| `reference` | Reference     | The ID of an entry, or a list of IDs                               | `types`, `once`, `many`, `fewest`, `most`      |
+| `component` | Component     | [An object](#components-and-blocks), or a list                     | `component`, `many`, `fewest`, `most`          |
+| `blocks`    | Blocks        | [A list of objects](#components-and-blocks)                        | `components`, `fewest`, `most`                 |
+| `json`      | JSON          | Any JSON up to 20 KB, with up to 10 levels. Rushwork never runs it |                                                |
 
 A value that nobody filled in is missing from the document. It is never `null` or an empty text.
 
 A type can have one address field. No two entries of the type share an address in the same language.
 
 A link that could run a script, such as `javascript:`, is refused.
+
+## Settings
+
+Beside its rules, a field has settings. The Studio shows them under **Rules**, **Appearance** and **API**.
+
+| Setting        | What it does                                                                                                                |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `default`      | The value that a new entry starts with                                                                                      |
+| `placeholder`  | An example inside the empty field                                                                                           |
+| `unit`         | Stands beside a number, such as `kg`                                                                                        |
+| `section`      | Fields with the same one stand together below this heading                                                                  |
+| `width`        | `half` puts two fields next to each other where there is room                                                               |
+| `visible_when` | [Shows the field](/docs/build/content-types#show-a-field-only-when-it-is-needed) only beside a certain value of another one |
+| `private`      | [Keeps the value](/docs/build/content-types#keep-a-field-from-websites) from websites, keys, apps and webhooks              |
+| `filter`       | [Prepares the field](/docs/build/content-types#prepare-a-field-for-filters) for filters and sorting                         |
+| `unique`       | [Lets no two entries](/docs/build/content-types#let-no-two-entries-have-the-same-value) have the same value                 |
+
+`GET /field-kinds` of a project lists every kind with its rules, its settings and what it can become later. `GET /types/{type}/schema` describes the entries of one type as JSON Schema. The [endpoints](/docs/reference/endpoints/content-types) show both.
 
 ## Components and blocks
 
@@ -71,7 +92,15 @@ A text is a list of pieces. Each piece has `text`, and can have `bold`, `italic`
 | `code`      | `code` and, if you want, `language`                                     |
 | `delimiter` | Nothing                                                                 |
 
-An item of a list has `content` and its own `items`. In a checklist it can have `meta` with `checked`. The server refuses every other block and property.
+Each block can have an `id`. If you write entries through the API and leave it out, the server makes one.
+
+A line break inside of a text is `\n`. An item of a list has `content` and its own `items`, up to 4 levels deep. In a checklist it can have `meta` with `checked`, and a numbered list can have `meta` with `start`. The server refuses every other block and property.
+
+For websites, the picture of an `image` block is the whole file as `file`, in place of its ID. If the file is gone, the block is left out.
+
+### Text as HTML
+
+With **Blocks, with formatted text as HTML** in the API settings of the field, each text is one piece of HTML instead of a list. Rushwork writes it from the pieces, with only `b`, `i`, `s`, `code`, `br` and `a`.
 
 ### The earlier form
 
@@ -79,13 +108,13 @@ A field that was made before the blocks gives websites the earlier tree with `ty
 
 ## In the delivery API
 
-Websites get the same values, with three differences:
+Websites get the same values, with these differences:
 
-| Kind             | Becomes                                                                                                                         |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `media`          | An object with `id`, `kind`, `name`, `content_type`, `bytes`, `url`, `width`, `height`, `sizes` and `description`               |
-| `reference`      | An object like the entry itself. It has `content` only when you ask with [`include`](/docs/build/fetch-content#filter-and-sort) |
-| Anything retired | Missing                                                                                                                         |
+| Kind                                | Becomes                                                                                                                         |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `media`                             | An object with `id`, `kind`, `name`, `content_type`, `bytes`, `url`, `width`, `height`, `sizes` and `description`               |
+| `reference`                         | An object like the entry itself. It has `content` only when you ask with [`include`](/docs/build/fetch-content#filter-and-sort) |
+| Anything retired, private or hidden | Missing                                                                                                                         |
 
 An entry or a file that is not there for websites is left out of its list. A field with only one of them is then missing, so check before you use it.
 
@@ -106,8 +135,12 @@ When a document does not fit, the answer is `422` with the code `invalid_content
 | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `required`                                        | Empty, but needed to publish                                                                             |
 | `wrong_kind`                                      | For example a text where a number belongs                                                                |
+| `too_short`, `too_few`                            | Under the limit of characters or items                                                                   |
 | `too_long`, `too_many`                            | Over the limit of characters or items                                                                    |
 | `too_small`, `too_big`, `not_whole`               | Outside the limits of a number                                                                           |
+| `too_many_places`, `too_many_digits`              | A decimal with more places than the field takes, or with more than 18 digits                             |
+| `pattern`                                         | The text does not match the pattern of the field                                                         |
+| `json_too_large`                                  | JSON over 20 KB                                                                                          |
 | `invalid_date`, `invalid_link`, `invalid_slug`    | Not in the form above                                                                                    |
 | `invalid_characters`                              | Characters that cannot be shown                                                                          |
 | `taken`                                           | Another entry has this address, or the same value where no two entries may have it                       |
@@ -117,4 +150,6 @@ When a document does not fit, the answer is `422` with the code `invalid_content
 | `unknown_file`                                    | The file does not exist, is not ready, or has a kind that the field does not take                        |
 | `chosen_already`                                  | Another entry has chosen this one, and the field allows each only once                                   |
 | `invalid_key`, `same_key`                         | A `_key` is empty, longer than 40 or has other characters than letters, digits and `-`, or appears twice |
-| `not_allowed`, `too_deep`                         | A node of rich text that does not exist, or more than 8 levels                                           |
+| `not_allowed`, `too_deep`                         | A block or property that does not exist, or too many levels                                              |
+| `block_not_allowed`, `too_many_blocks`            | A block that this field does not take, or more than 500                                                  |
+| `uneven_table`, `table_too_large`                 | Rows with different numbers of cells, or more than 100 rows or 12 columns                                |

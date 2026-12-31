@@ -26,7 +26,8 @@ export default async function ExplorerPage({ params, searchParams }) {
         archived={archived}
         types={(types?.data?.types ?? []).map(({ kind, key, name, fields }) => ({
           ...{ kind, key, name },
-          fields: fields.filter(({ retired_at }) => !retired_at).map(({ key }) => key),
+          // Websites are told that a private field does not exist, so the page says the same.
+          fields: fields.filter(({ retired_at, settings }) => !retired_at && !settings?.private).map(({ key }) => key),
         }))}
         languages={list.languages.map(({ code, main }) => ({ code, main }))}
         addresses={addresses}

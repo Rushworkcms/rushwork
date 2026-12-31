@@ -75,6 +75,32 @@ services:
       timeout: 3s
       retries: 12
 
+  # The virus scanner, which needs about 1.5 GB of memory. To use it, write these into backend/.env:
+  # COMPOSE_PROFILES=scanner and CLAMAV_ADDRESS=127.0.0.1:3310
+  clamav:
+    profiles: ["scanner"]
+    image: clamav/clamav:1.5.5_base@sha256:ee425afd8686954aa1cb6588d92d38ede7b26323e8a1c16b4a9fa1d05032463a
+    user: clamav
+    entrypoint: ["sh", "-c", "rm -rf /var/log/clamav/* && exec /init-unprivileged"]
+    ports: ["127.0.0.1:3310:3310"]
+    volumes:
+      - ./docker/clamav/clamd.conf:/etc/clamav/clamd.conf:ro
+      - ./docker/clamav/freshclam.conf:/etc/clamav/freshclam.conf:ro
+      - viruses:/var/lib/clamav
+      - scanning:/var/log/clamav
+    read_only: true
+    tmpfs: ["/tmp:uid=100,gid=101,size=64m"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 3g
+    healthcheck:
+      # The script of the image asks `localhost`, which can mean IPv6, and the scanner listens on IPv4.
+      test: ["CMD", "clamdscan", "--ping", "1", "--config-file=/etc/clamav/clamd.conf"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10m
+
   # Keeps every email instead of sending it. Read them at http://127.0.0.1:8025
   mail:
     image: axllent/mailpit:v1.35.1
@@ -88,3 +114,5 @@ services:
 volumes:
   postgres:
   storage:
+  viruses:
+  scanning:

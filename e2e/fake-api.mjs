@@ -29,6 +29,8 @@ const PEOPLE = {
   unconfirmed: { email_confirmed: false },
   changing: { new_email: "new@example.com" },
   missing: { two_step_missing: true },
+  // Sees a project after others have changed something, and may do less in it.
+  editor: { installation_owner: false },
   late: {},
   // Their lists take a moment, to see what stands there until then.
   slow: {},
@@ -131,6 +133,9 @@ const PERMISSIONS = [
   "content.publish_production",
   "content.delete",
   "media.upload",
+  "media.edit",
+  "media.replace",
+  "media.open",
   "media.delete",
 ];
 const PROJECT = {
@@ -371,7 +376,7 @@ function usageOf(slug) {
   };
 }
 
-function inProject(slug, path) {
+function inProject(slug, path, session) {
   const places = environmentsOf(slug).map(({ id, kind, archived_at, preview_works }) => ({
     id,
     kind,
@@ -379,6 +384,8 @@ function inProject(slug, path) {
     preview_works,
   }));
   const project = { ...PROJECT, slug, environments: places, ...PROJECTS[slug] };
+  const editor = session === "editor";
+  if (editor) project.permissions = PERMISSIONS.filter((name) => name !== "media.delete");
   if (!PROJECTS[slug]) return problem(404, "not_found");
   if (project.state === "suspended") return problem(403, "project_suspended");
   if (slug.startsWith("codes")) return problem(403, "two_step_required");
@@ -389,7 +396,7 @@ function inProject(slug, path) {
   };
   const [, part = "", at, more] = path.split("?")[0].split("/");
   if (!part) return [200, project];
-  const written = content(path, empty, project.owner);
+  const written = content(path, empty, { manages: project.owner, later: editor });
   if (written) return written;
   if (!project.owner && !["overview", "environments", "usage"].includes(part)) return problem(403, "permission_denied");
   switch (part) {
@@ -560,7 +567,7 @@ function answer(request) {
     return [200, { projects: projects.map((project) => ({ ...project, owners: ["Your Name"] })), next: null }];
   }
   const [, slug, rest] = /^\/api\/v1\/projects\/([^/?]+)(.*)$/.exec(path) ?? [];
-  if (slug) return inProject(slug, rest);
+  if (slug) return inProject(slug, rest, session);
   return problem(404, "not_found");
 }
 

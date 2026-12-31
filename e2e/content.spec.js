@@ -505,6 +505,89 @@ test("blocks are added, undone and sent without any HTML", async ({ page, isMobi
   expect(problems).toEqual([]);
 });
 
+test("undo in a text stays in this text", async ({ page, isMobile }) => {
+  test.skip(isMobile, "The keys are those of a computer.");
+  await signInAs(page, "owner");
+  await answerApi(page, ENTRIES);
+  await openStory(page);
+  const title = page.getByLabel("Title", { exact: true });
+  await title.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(", part two");
+  const typed = await title.inputValue();
+  const before = await body(page).textContent();
+  await body(page).click();
+  await page.keyboard.type("One ");
+  await expect(body(page)).not.toHaveText(before);
+  // A held key goes on while the blocks are drawn again.
+  await page.keyboard.down("Control");
+  for (let count = 0; count < 40; count++) await page.keyboard.down("z");
+  await page.keyboard.up("z");
+  await page.keyboard.up("Control");
+  await expect(body(page)).toHaveText(before);
+  await expect(title).toHaveValue(typed);
+});
+
+test("three quick clicks choose the whole paragraph", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Fingers choose words in another way.");
+  await signInAs(page, "owner");
+  const sent = await answerApi(page, { ...ENTRIES, [DOCUMENT]: [200, { language: "en", number: 4, document: {} }] });
+  await openStory(page);
+  const before = await body(page).textContent();
+  const { x, y } = await body(page).boundingBox();
+  await page.mouse.move(x + 30, y + 12);
+  // The bar for bold comes with the second click. It must not take the place that the third one hits.
+  for (const clickCount of [1, 2, 3]) {
+    await page.mouse.down({ clickCount });
+    await page.mouse.up({ clickCount });
+    await page.waitForTimeout(120);
+  }
+  expect(await page.evaluate(() => getSelection().toString().trim())).toBe(before.trim());
+  await expect(page.getByRole("button", { name: "Bold" })).toBeVisible();
+  await page.keyboard.type("Something else");
+  await page.keyboard.press("Control+s");
+  await expect(page.getByText("Saved as version 4.")).toBeVisible();
+  expect(writes(sent)[0].document.body.blocks[0].data.text).toEqual([{ text: "Something else" }]);
+});
+
+test("the bar for bold leaves with the field, also when the words stay chosen", async ({ page, isMobile }) => {
+  test.skip(isMobile, "The keys are those of a computer.");
+  await signInAs(page, "owner");
+  await answerApi(page, ENTRIES);
+  await openStory(page);
+  await body(page).click();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+End");
+  const bold = page.getByRole("button", { name: "Bold" });
+  await expect(bold).toBeVisible();
+  await page
+    .getByLabel(/^Featured/)
+    .first()
+    .click();
+  await expect(bold).toHaveCount(0);
+});
+
+test("the list of blocks stays inside the window", async ({ page, isMobile }) => {
+  test.skip(isMobile, "On phones the list stands in the page.");
+  await signInAs(page, "owner");
+  await answerApi(page, ENTRIES);
+  await openStory(page);
+  // The line stands close to the lower end of the window.
+  await body(page).evaluate((line) => scrollBy(0, line.getBoundingClientRect().bottom - innerHeight + 40));
+  const from = await page.evaluate(() => scrollY);
+  await body(page).click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/");
+  const list = page.getByRole("group", { name: "Add a block" });
+  await expect(list).toBeVisible();
+  const { y, height } = await list.boundingBox();
+  expect(y).toBeGreaterThanOrEqual(0);
+  expect(y + height).toBeLessThanOrEqual(page.viewportSize().height);
+  // The page did not jump away from the line that somebody writes in.
+  expect(Math.abs((await page.evaluate(() => scrollY)) - from)).toBeLessThan(120);
+});
+
 test("a type that changed while somebody writes takes the text along", async ({ page }) => {
   await signInAs(page, "owner");
   const kept = { settings: {}, help: "", required: false, localized: true, retired_at: null };

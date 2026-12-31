@@ -625,7 +625,11 @@ function ApiPart({ field, kind, type, types, set, setShape }) {
       {kind.settings.includes("private") ? (
         <CheckRow
           label="Private"
-          why="Websites, API keys, apps and webhooks never get it. Everyone who may read content in Rushwork still sees it. Do not keep passwords here."
+          why={`Websites, API keys, apps and webhooks never get it. Everyone who may read content in Rushwork still sees it. ${
+            shape.kind === "media"
+              ? "Files that websites showed before stay public, until you make them private in Media."
+              : "Do not keep passwords here."
+          }`}
           checked={settings.private ?? false}
           onChange={({ target }) => set({ private: target.checked, ...(target.checked && { filter: undefined }) })}
         />

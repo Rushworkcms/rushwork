@@ -209,7 +209,9 @@ pub async fn site(
     let mut descriptions = defaults.descriptions;
     descriptions.retain(|code, _| languages.iter().any(|language| language.code == *code));
     let picture = match defaults.share_picture {
-        Some(id) => files::store::delivered(&mut db, &[id.0]).await?.pop(),
+        Some(id) => files::store::delivered(&mut db, &[id.0], false)
+            .await?
+            .pop(),
         None => None,
     };
     let picture = picture.map(|row| row.shown(app.storage.as_deref()));
@@ -356,7 +358,9 @@ pub async fn media(
     if !shown {
         return Err(Error::NotFound);
     }
-    let row = files::store::delivered(&mut asked.db, &[id]).await?.pop();
+    let row = files::store::delivered(&mut asked.db, &[id], asked.scope.drafts)
+        .await?
+        .pop();
     let storage = asked.app.storage.as_deref();
     let file = render::file(row.ok_or(Error::NotFound)?, storage, &language, &asked.main);
     answer(&headers, &file)

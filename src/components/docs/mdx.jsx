@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { InfoIcon, WarningIcon } from "@phosphor-icons/react/ssr";
 
 import { PermissionTable } from "@/components/docs/permission-table";
@@ -60,6 +61,23 @@ function Aside({ tone, children }) {
   );
 }
 
+/** Long names, such as `MEDIA_MAX_MB`, may go on in the next line after a sign, and not in the middle of a word. */
+function InlineCode({ children }) {
+  const parts = typeof children === "string" && !/\s/.test(children) ? children.split(/(?<=\w[_/.])(?=\w)/) : [];
+  return (
+    <code className="docs-code">
+      {parts.length > 1
+        ? parts.map((part, index) => (
+            <Fragment key={index}>
+              {index > 0 && <wbr />}
+              {part}
+            </Fragment>
+          ))
+        : children}
+    </code>
+  );
+}
+
 export const components = {
   h2: heading("h2", "mt-10 mb-3 text-xl leading-[1.3]"),
   h3: heading("h3", "mt-7 mb-2 text-lg"),
@@ -73,7 +91,7 @@ export const components = {
       {children}
     </TextLink>
   ),
-  code: (props) => <code className="docs-code" {...props} />,
+  code: InlineCode,
   pre: Code,
   strong: (props) => <strong className="font-semibold" {...props} />,
   hr: () => <hr className="my-8" />,

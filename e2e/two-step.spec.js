@@ -322,7 +322,7 @@ test("the activity list uses plain words and the reader's own time", async ({ br
   await signInAs(page, "owner");
   await page.goto("/account/activity");
   const row = (text) => page.getByRole("row").filter({ hasText: text });
-  await expect(row("Signed in with a two-step code")).toContainText("6 October, 07:40");
+  await expect(row("Signed in with a two-step code")).toContainText(/6 October( \d{4})?, 07:40/);
   await expect(row("Two-step codes removed by someone who runs the server")).toBeVisible();
   // A newer server may know more words than this Studio.
   await expect(row("Account changed")).toBeVisible();

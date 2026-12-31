@@ -32,7 +32,7 @@ use crate::{
             releases::handlers as releases, workflow,
         },
         delivery, installation,
-        media::handlers as media,
+        media::{bulk, dto::MediaSort, handlers as media, history, organize},
         projects::handlers as projects,
         usage::handlers as usage,
         webhooks::handlers as webhooks,
@@ -380,6 +380,16 @@ pub fn router(app: App) -> Router {
             get(media::list).post(media::start),
         )
         .route(
+            "/projects/{project}/media/folders",
+            get(organize::tree).post(organize::add_folder),
+        )
+        .route(
+            "/projects/{project}/media/folders/{folder_id}",
+            patch(organize::change_folder).delete(organize::delete_folder),
+        )
+        .route("/projects/{project}/media/bulk", post(bulk::change))
+        .route("/projects/{project}/media/zip", get(bulk::download))
+        .route(
             "/projects/{project}/media/{media_id}",
             get(media::read).patch(media::change).delete(media::delete),
         )
@@ -390,6 +400,50 @@ pub fn router(app: App) -> Router {
         .route(
             "/projects/{project}/media/{media_id}/uses",
             get(media::uses),
+        )
+        .route(
+            "/projects/{project}/media/{media_id}/parts",
+            post(media::part),
+        )
+        .route(
+            "/projects/{project}/media/{media_id}/file",
+            get(media::file),
+        )
+        .route(
+            "/projects/{project}/media/{media_id}/visibility",
+            post(media::change_visibility),
+        )
+        .route(
+            "/projects/{project}/media/{media_id}/restore",
+            post(organize::restore),
+        )
+        .route(
+            "/projects/{project}/media/{media_id}/erase",
+            post(organize::erase_now),
+        )
+        .route(
+            "/projects/{project}/media/{media_id}/scan",
+            post(organize::scan),
+        )
+        .route(
+            "/projects/{project}/media/{media_id}/replace",
+            post(history::replace),
+        )
+        .route(
+            "/projects/{project}/media/{media_id}/versions",
+            get(history::list),
+        )
+        .route(
+            "/projects/{project}/media/{media_id}/versions/{version_id}",
+            delete(history::erase),
+        )
+        .route(
+            "/projects/{project}/media/{media_id}/versions/{version_id}/restore",
+            post(history::restore),
+        )
+        .route(
+            "/projects/{project}/media/{media_id}/activity",
+            get(history::activity),
         )
         .route("/auth/csrf", get(auth::csrf_token))
         .route("/auth/session", get(auth::session))
@@ -680,11 +734,28 @@ pub fn with_layers(routes: Router) -> Router {
         apps::remove,
         media::list,
         media::start,
+        media::part,
         media::uploaded,
         media::read,
+        media::file,
         media::change,
+        media::change_visibility,
         media::uses,
         media::delete,
+        organize::restore,
+        organize::erase_now,
+        organize::scan,
+        organize::tree,
+        organize::add_folder,
+        organize::change_folder,
+        organize::delete_folder,
+        bulk::change,
+        bulk::download,
+        history::replace,
+        history::list,
+        history::restore,
+        history::erase,
+        history::activity,
         delivery::handlers::key,
         delivery::handlers::languages,
         delivery::handlers::site,
@@ -694,7 +765,8 @@ pub fn with_layers(routes: Router) -> Router {
         delivery::handlers::media,
         delivery::explorer::pass,
     ),
-    components(schemas(ErrorBody)),
+    // A type that only a query uses is not found by itself.
+    components(schemas(ErrorBody, MediaSort)),
     modifiers(&KeyScheme)
 )]
 struct Description;

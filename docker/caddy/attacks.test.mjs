@@ -260,6 +260,23 @@ test("the hostname for files gives files and takes uploads, and nothing else", a
   const signed = "/rushwork-uploads/a?X-Amz-Signature=b";
   assert.equal(seen(await ask("PUT", signed, "Content-Length: 0\r\n")).url, signed);
   assert.equal(seen(await ask("PUT", signed, "Content-Length: 0\r\n")).headers.host, MEDIA);
+  // The signature covers the whole query, so all of it has to arrive.
+  const hidden =
+    "/rushwork-private/a/b.jpg?X-Amz-Credential=c&X-Amz-Expires=1800&X-Amz-Signature=b&response-content-disposition=attachment";
+  const shown = await ask("GET", hidden);
+  assert.equal(seen(shown).url, hidden);
+  assert.match(shown.head, /^cache-control: private, max-age=1800\r?$/im);
+  assert.match(shown.head, /^content-security-policy: default-src 'none'.*sandbox\r?$/im);
+  // Saving a public file under its name works the same way. Half a signature is none, and the store would ignore it.
+  const saved =
+    "/rushwork-media/a/b.jpg?X-Amz-Credential=c&X-Amz-Signature=b&response-content-disposition=attachment%3B%20filename%3D%22a.jpg%22";
+  const download = await ask("GET", saved);
+  assert.equal(seen(download).url, saved);
+  assert.match(download.head, /^cache-control: private, max-age=1800\r?$/im);
+  for (const half of ["X-Amz-Signature=b", "X-Amz-Credential=c"]) {
+    const answer = await ask("GET", `/rushwork-media/a/b.jpg?${half}&response-content-type=text/html`);
+    assert.equal(seen(answer).url, "/rushwork-media/a/b.jpg");
+  }
 
   storage.requests.length = 0;
   for (const [method, path] of [
@@ -275,10 +292,20 @@ test("the hostname for files gives files and takes uploads, and nothing else", a
     ["GET", "/api/v1/setup"],
     ["GET", "/rushwork-media/../rushwork-uploads/a"],
     ["GET", "/rushwork-media/%2e%2e/rushwork-uploads/a"],
+    ["GET", "/rushwork-private/a/b.jpg"],
+    ["GET", "/rushwork-private/a/b.jpg?x-amz-signature=b"],
+    ["GET", "/rushwork-private/a/b.jpg?X-Amz-Signature=b"],
+    ["GET", "/rushwork-media/?list-type=2&X-Amz-Credential=c&X-Amz-Signature=b"],
+    ["GET", "/rushwork-private/?list-type=2&X-Amz-Credential=c&X-Amz-Signature=b"],
+    ["GET", "/rushwork-private?list-type=2&X-Amz-Credential=c&X-Amz-Signature=b"],
+    ["PUT", "/rushwork-private/a/b.jpg?X-Amz-Credential=c&X-Amz-Signature=b"],
+    ["DELETE", "/rushwork-private/a/b.jpg?X-Amz-Credential=c&X-Amz-Signature=b"],
+    ["GET", "/rushwork-media/../rushwork-private/a/b.jpg"],
+    ["GET", "/rushwork-media/%2e%2e/rushwork-private/a/b.jpg"],
   ]) {
     await ask(method, path);
     const other = storage.requests.filter(
-      ({ url }) => !url.startsWith("/rushwork-media/") || /uploads|(\/|%2f)$/i.test(url),
+      ({ url }) => !url.startsWith("/rushwork-media/") || /uploads|private|(\/|%2f)$/i.test(url),
     );
     assert.deepEqual(other, [], `${method} ${path}`);
   }

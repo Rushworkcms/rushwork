@@ -136,6 +136,8 @@ pub struct TypeReview {
     pub made_private: Vec<String>,
     /// Verified websites that read development.
     pub websites: i64,
+    /// API keys of development that work.
+    pub keys: i64,
     /// Apps that may read content.
     pub apps: i64,
     /// Send it back to publish exactly this.
@@ -210,6 +212,8 @@ pub struct TypeUses {
     pub environments: Vec<InEnvironment>,
     /// Verified websites, for those who may see them. A website may read every type of its environment.
     pub websites: Vec<WebsiteUse>,
+    /// API keys that work, in every environment.
+    pub keys: i64,
     /// Apps that may read content.
     pub apps: i64,
 }
@@ -600,6 +604,7 @@ pub async fn check_draft(
         effects,
         environments: drafts::in_environments(&mut db, of).await?,
         websites: i64::try_from(websites.count()).unwrap_or(i64::MAX),
+        keys: drafts::keys(&mut db, Some(EnvironmentKind::Development)).await?,
         apps: drafts::apps(&mut db).await?,
         seen: looked.seen,
     }))
@@ -817,6 +822,7 @@ pub async fn uses(access: ProjectAccess, Id(id): Id<TypeId>) -> Result<Json<Type
         } else {
             Vec::new()
         },
+        keys: drafts::keys(&mut db, None).await?,
         apps: drafts::apps(&mut db).await?,
     }))
 }

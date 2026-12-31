@@ -7,31 +7,42 @@ Limits keep one person or one broken program from slowing down everybody else. T
 
 ## Content
 
-| What                                          | At most               |
-| --------------------------------------------- | --------------------- |
-| Content types and components in a project     | 100                   |
-| Fields in a type, retired ones too            | 60                    |
-| Fields prepared for filters in a type         | 15                    |
-| Options in a choice                           | 100                   |
-| Languages in a project                        | 30                    |
-| Items in a list or blocks field               | 200                   |
-| Components inside each other                  | 5 levels              |
-| Lists and quotes inside each other, rich text | 8 levels              |
-| Text                                          | 1,000 characters      |
-| Long text                                     | 50,000 characters     |
-| One entry in one language                     | 512 KB                |
-| Versions of an entry                          | No limit              |
-| Planned ahead                                 | 1 year                |
-| Entries in one release                        | 1,000                 |
-| Problems named in one answer                  | 50, for a release 200 |
+| What                                      | At most               |
+| ----------------------------------------- | --------------------- |
+| Content types and components in a project | 100                   |
+| Fields in a type, retired ones too        | 60                    |
+| Fields prepared for filters in a type     | 15                    |
+| Options in a choice                       | 100                   |
+| Pattern of a text field                   | 200 characters        |
+| Languages in a project                    | 30                    |
+| Items in a list or blocks field           | 200                   |
+| Components inside each other              | 5 levels              |
+| Blocks in a rich text                     | 500                   |
+| Lists inside each other, rich text        | 4 levels              |
+| Table in a rich text                      | 100 rows, 12 columns  |
+| Code in one block of a rich text          | 20,000 characters     |
+| Text                                      | 1,000 characters      |
+| Long text                                 | 50,000 characters     |
+| JSON                                      | 20 KB and 10 levels   |
+| One entry in one language                 | 512 KB                |
+| Versions of an entry                      | No limit              |
+| Versions of a content type                | The newest 200        |
+| Planned ahead                             | 1 year                |
+| Entries in one release                    | 1,000                 |
+| Problems named in one answer              | 50, for a release 200 |
 
 ## Files
 
-| What                | At most                                                                  |
-| ------------------- | ------------------------------------------------------------------------ |
-| One file            | 100 MB, changed with [`MEDIA_MAX_MB`](/docs/run/configuration#for-files) |
-| One picture         | 25 MB and 50 megapixels                                                  |
-| Time to send a file | It must start within 15 minutes and be done within an hour               |
+| What                                 | At most                                                                  |
+| ------------------------------------ | ------------------------------------------------------------------------ |
+| One file                             | 100 MB, changed with [`MEDIA_MAX_MB`](/docs/run/configuration#for-files) |
+| One picture                          | 25 MB and 50 megapixels                                                  |
+| Time to send a file                  | It must start within 15 minutes and be done within an hour               |
+| One file with a virus scanner        | 2 GB                                                                     |
+| Folders in a project                 | 500, inside each other 8 levels                                          |
+| Tags of one file                     | 20, each with 40 characters                                              |
+| Files changed or downloaded together | 100, and 2 GB in one ZIP                                                 |
+| Files in one archive                 | 10,000, and 10 GB unpacked                                               |
 
 ## What a project may use
 
@@ -73,18 +84,24 @@ A project that reaches one keeps everything it has. Only new things are refused,
 
 Each person and each app has its own count.
 
-| What                     | At most         |
-| ------------------------ | --------------- |
-| New entries              | 600 in an hour  |
-| Saves                    | 60 in a minute  |
-| Publish and take offline | 120 in a minute |
-| Reviews                  | 60 in a minute  |
-| Plans                    | 60 in a minute  |
-| Checks of a release      | 30 in an hour   |
-| Releases                 | 30 in an hour   |
-| Previews                 | 60 in a minute  |
-| Uploads                  | 500 in an hour  |
-| All requests of one app  | 300 in a minute |
+| What                              | At most         |
+| --------------------------------- | --------------- |
+| New entries                       | 600 in an hour  |
+| Saves                             | 60 in a minute  |
+| Checks of an entry without saving | 60 in a minute  |
+| Saves of a draft of a type        | 60 in a minute  |
+| Checks of a draft of a type       | 60 in an hour   |
+| Published types                   | 60 in an hour   |
+| Publish and take offline          | 120 in a minute |
+| Reviews                           | 60 in a minute  |
+| Plans                             | 60 in a minute  |
+| Checks of a release               | 30 in an hour   |
+| Releases                          | 30 in an hour   |
+| Previews                          | 60 in a minute  |
+| Uploads                           | 500 in an hour  |
+| Downloads of several files        | 30 in an hour   |
+| Looking for viruses again         | 120 in an hour  |
+| All requests of one app           | 300 in a minute |
 
 ## Projects and people
 
@@ -113,19 +130,21 @@ These count by network address, to stop people who guess. An account has [its ow
 
 ## How long things last
 
-| What                              | Time                                                                         |
-| --------------------------------- | ---------------------------------------------------------------------------- |
-| Session without use, and in total | 1 hour and 24 hours, both [settings](/docs/run/configuration#with-a-default) |
-| A check of password and code      | 10 minutes, then sensitive changes ask again                                 |
-| Link to confirm an address        | 24 hours                                                                     |
-| Link for a new password           | 30 minutes                                                                   |
-| Invitation                        | 7 days                                                                       |
-| Preview                           | 10 minutes, renewed while you look at it                                     |
-| Pass of the explorer              | 10 minutes, or until you sign out                                            |
-| DNS record of a new website       | Rushwork looks for it for 7 days                                             |
-| Deleted entry or project          | 30 days, then erased                                                         |
-| Tries of a webhook or an email    | 14, over about 7 hours                                                       |
-| List of sent webhook messages     | 7 days                                                                       |
+| What                                    | Time                                                                         |
+| --------------------------------------- | ---------------------------------------------------------------------------- |
+| Session without use, and in total       | 1 hour and 24 hours, both [settings](/docs/run/configuration#with-a-default) |
+| A check of password and code            | 10 minutes, then sensitive changes ask again                                 |
+| Link to confirm an address              | 24 hours                                                                     |
+| Link for a new password                 | 30 minutes                                                                   |
+| Invitation                              | 7 days                                                                       |
+| Preview                                 | 10 minutes, renewed while you look at it                                     |
+| Pass of the explorer                    | 10 minutes, or until you sign out                                            |
+| DNS record of a new website             | Rushwork looks for it for 7 days                                             |
+| Deleted entry, file or project          | 30 days, then erased                                                         |
+| What a file held before it was replaced | 30 days, then erased                                                         |
+| Address of a private file               | 30 minutes                                                                   |
+| Tries of a webhook or an email          | 14, over about 7 hours                                                       |
+| List of sent webhook messages           | 7 days                                                                       |
 
 ## At a limit
 

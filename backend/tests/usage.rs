@@ -269,7 +269,7 @@ async fn storage_counts_the_smaller_copies_too() {
     assert_eq!(sent.status, 200, "{sent:?}");
     test.send_mail().await;
 
-    let files = shelf.paths("rushwork-media");
+    let files = shelf.paths("rushwork-private");
     assert_eq!(files.len(), 4, "{files:?}");
     let stored: usize = files
         .iter()
@@ -283,7 +283,63 @@ async fn storage_counts_the_smaller_copies_too() {
         .write("DELETE", &format!("{path}/{id}"), json!({}))
         .await;
     assert_eq!(gone.status, 204, "{gone:?}");
+    // It is still there for 30 days, so it still counts.
+    let used = usage(&mut owner, &project).await["storage"]["used"].clone();
+    assert_eq!(used, stored);
+    let erased = owner.post(&format!("{path}/{id}/erase"), json!({})).await;
+    assert_eq!(erased.status, 204, "{erased:?}");
     assert_eq!(usage(&mut owner, &project).await["storage"]["used"], 0);
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn the_smaller_copies_stay_within_the_limit_too() {
+    let (test, mut owner, project, shelf) = with_storage("1").await;
+    let path = format!("/projects/{project}/media");
+    let bytes = photo(1400, 900);
+    let mut ids = Vec::new();
+    for _ in 0..4 {
+        let body = json!({ "name": "a.jpg", "bytes": bytes.len() });
+        let started = owner.post(&path, body).await;
+        let url = url::Url::parse(started.body["url"].as_str().unwrap()).unwrap();
+        shelf.put(url.path(), &bytes);
+        ids.push(started.body["id"].as_str().unwrap().to_owned());
+    }
+    // What is left takes every picture as it was sent, and the copies of only some.
+    let used = i64::try_from(4 * bytes.len()).unwrap();
+    let spare = i64::try_from(bytes.len()).unwrap() * 2;
+    let rest = 1024 * MB - used - spare;
+    let mut left = rest;
+    while left > 0 {
+        let part = left.min(400 * MB);
+        let body = json!({ "name": "a.mp4", "bytes": part });
+        assert_eq!(owner.post(&path, body).await.status, 201);
+        left -= part;
+    }
+    for id in &ids {
+        let sent = owner
+            .post(&format!("{path}/{id}/uploaded"), json!({}))
+            .await;
+        assert_eq!(sent.status, 200, "{sent:?}");
+    }
+    // Two workers, as on a large installation.
+    tokio::join!(test.send_mail(), test.send_mail());
+    let mut states = Vec::new();
+    for id in &ids {
+        let file = owner.get(&format!("{path}/{id}")).await.body;
+        states.push((file["state"].clone(), file["problem"].clone()));
+    }
+    let full = (json!("refused"), json!("storage_full"));
+    assert!(states.contains(&full), "{states:?}");
+    assert!(
+        states.iter().any(|(state, _)| state == "ready"),
+        "{states:?}"
+    );
+    let storage = usage(&mut owner, &project).await["storage"].clone();
+    assert!(
+        storage["used"].as_i64() <= storage["most"].as_i64(),
+        "{storage}"
+    );
 }
 
 #[tokio::test]

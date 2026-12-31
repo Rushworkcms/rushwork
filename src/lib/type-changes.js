@@ -58,17 +58,20 @@ const FOR_WEBSITES = {
   "yes_no text": () => "Websites get the text true instead of the value true.",
 };
 // These belong to one kind, so with another kind they are no change of their own.
-const OF_THE_KIND = ["many", "places", "whole", "options", "kinds", "types", "component", "form", "blocks"];
+const OF_THE_KIND = ["kind", "many", "places", "whole", "options", "kinds", "types", "component", "form", "blocks"];
 
-function kindWords({ shape }, { shape: old }, kinds) {
+function kindWords({ shape, settings }, { shape: old }, kinds) {
+  // Websites get nothing of a private field, so nothing changes for them.
+  const hidden = settings.private;
   if (shape.kind === old.kind) {
-    return shape.many
-      ? "Takes several values now. Websites get a list instead of one value."
-      : "Takes one value now. Websites get the first one instead of a list.";
+    const [now, websites] = shape.many
+      ? ["Takes several values now.", "Websites get a list instead of one value."]
+      : ["Takes one value now.", "Websites get the first one instead of a list."];
+    return hidden ? now : `${now} ${websites}`;
   }
   const name = (kind) => kinds[kind]?.name ?? kind;
   const places = shape.kind === "decimal" ? `, with ${count(shape.places, "decimal place")}` : "";
-  const websites = FOR_WEBSITES[`${old.kind} ${shape.kind}`]?.(shape);
+  const websites = !hidden && FOR_WEBSITES[`${old.kind} ${shape.kind}`]?.(shape);
   return [`The kind changes from ${name(old.kind)} to ${name(shape.kind)}${places}.`, websites]
     .filter(Boolean)
     .join(" ");
@@ -177,6 +180,7 @@ const PROBLEMS = {
   },
   name: { required: "It has no name.", too_long: "Its name is longer than 80 characters." },
   help: { too_long: "Its help is longer than 160 characters." },
+  shape: { types_required: "It has nothing to choose from. Choose at least one content type or component." },
   localized: { has_entries: "The languages of an address can change only while the type has no entries." },
   visible_when: {
     unknown_field:
