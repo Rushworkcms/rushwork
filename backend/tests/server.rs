@@ -266,4 +266,18 @@ fn the_committed_api_description_is_current() {
         assert!(committed.contains(real), "{real} is missing");
     }
     assert!(!committed.contains("\"ContentPublish\""));
+
+    // The reference pages of the docs follow each of these.
+    let description: serde_json::Value = serde_json::from_str(&committed).unwrap();
+    let schemas = &description["components"]["schemas"];
+    for name in committed
+        .split("\"#/components/schemas/")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+    {
+        assert!(
+            schemas.get(name).is_some(),
+            "{name} is named but not described"
+        );
+    }
 }

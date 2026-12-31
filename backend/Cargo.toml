@@ -13,7 +13,9 @@ aws-lc-rs = "1"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio"] }
 base64 = "0.23"
 chacha20poly1305 = "0.11"
+crc32fast = "1.5"
 dotenvy = "0.15"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hickory-resolver = { version = "0.26.4", default-features = false, features = ["dnssec-aws-lc-rs", "tokio"] }
 hmac = "0.13"
 hyper = { version = "1", features = ["http1", "server"] }
@@ -35,7 +37,7 @@ sqlx = { version = "0.9.1", default-features = false, features = ["ipnet", "json
 subtle = "2"
 thiserror = "2"
 time = { version = "0.3", features = ["formatting", "macros", "serde"] }
-tokio = { version = "1.55", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1.55", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 totp-rs = { version = "6", default-features = false, features = ["otpauth", "zeroize"] }
 tower = { version = "0.5", features = ["limit", "util"] }
 tower-http = { version = "0.7", features = ["catch-panic", "limit", "timeout"] }
@@ -50,7 +52,7 @@ webauthn-rs-proto = "0.6.3"
 zeroize = "1"
 
 [dev-dependencies]
-tokio = { version = "1.55", features = ["io-util", "test-util"] }
+tokio = { version = "1.55", features = ["test-util"] }
 
 [lints.rust]
 unsafe_code = "forbid"

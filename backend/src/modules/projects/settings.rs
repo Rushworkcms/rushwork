@@ -76,7 +76,7 @@ pub struct Settings {
     pub content: Saved<ContentDefaults>,
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Clone, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Change<T> {
     pub value: T,
@@ -87,7 +87,7 @@ pub struct Change<T> {
 }
 
 /// A group that is missing stays as it is.
-#[derive(Deserialize, ToSchema)]
+#[derive(Clone, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChangeSettings {
     pub website: Option<Change<WebsiteDefaults>>,
@@ -199,7 +199,12 @@ async fn picture(db: &mut ProjectDb, id: MediaId) -> Result<Result<MediaId, &'st
     media::store::hold(db, id).await?;
     let kinds = media::store::kinds_of(db, &[id.0]).await?;
     let is_one = kinds.get(&id.0) == Some(&MediaKind::Image);
-    Ok(is_one.then_some(id).ok_or("not_a_picture"))
+    if !is_one {
+        return Ok(Err("not_a_picture"));
+    }
+    // Everyone who gets a link to a page sees it.
+    media::moves::open(db, &[id.0]).await?;
+    Ok(Ok(id))
 }
 
 pub async fn check_website(

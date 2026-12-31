@@ -17,7 +17,6 @@ const LISTS = {
   "account/devices": ["Devices", "your devices", ["Device", "Address", "Last used"]],
   content: ["Content", "the content", ["Title", "State", "Type", "Languages", "Changed"]],
   plans: ["Planned", "the plans", ["Entry", "What", "Where", "When"]],
-  media: ["Media", "the files", ["Name", "Kind", "Size", "Uploaded"]],
   types: ["Content types", "the content types", ["Name", "Kind", "Fields", "Entries"]],
   languages: ["Languages", "the languages", ["Language", "Entries", "Role"]],
   websites: ["Websites", "the websites", ["Website", "Ownership", "Connection", "Last check"]],
@@ -35,9 +34,32 @@ const WIDTHS = ["w-3/5", "w-4/5", "w-1/2", "w-2/3"];
 
 const Bar = ({ width }) => <span className={`block h-3 max-w-full rounded-md bg-subtle ${width}`} />;
 
+/** The folders at the left and the pictures beside them. */
+const LoadingFiles = () => (
+  <div className="flex-1 animate-late in-data-[layout=centered]:mx-auto in-data-[layout=centered]:w-full in-data-[layout=centered]:max-w-[1440px] lg:grid lg:grid-cols-[240px_minmax(0,1fr)]">
+    <div aria-hidden="true" className="flex flex-col gap-5 px-5 py-7 max-lg:hidden">
+      {[0, 1, 2, 3, 4, 5].map((row) => (
+        <Bar key={row} width={WIDTHS[row % WIDTHS.length]} />
+      ))}
+    </div>
+    <div className="px-4 pt-6 md:px-7 lg:border-l">
+      <span aria-hidden="true" className="block h-6 w-40 rounded-md bg-subtle" />
+      <div aria-hidden="true" className="grid grid-cols-2 gap-x-6 gap-y-8 pt-20 md:grid-cols-4">
+        {[0, 1, 2, 3, 4, 5, 6, 7].map((tile) => (
+          <span key={tile} className="block aspect-4/3 rounded-md bg-subtle" />
+        ))}
+      </div>
+      <p role="status" className="py-4 text-sm text-muted">
+        Loading the files
+      </p>
+    </div>
+  </div>
+);
+
 /** Stands where the page will be, so nothing moves when it arrives. Still bars, and only after a moment, so quick pages never show them. */
 export function Loading() {
   const path = usePathname().slice(1);
+  if (/^projects\/[^/]+\/media(\/|$)/.test(path)) return <LoadingFiles />;
   const list = LISTS[path] ?? LISTS[/^projects\/[^/]+\/([a-z]+)$/.exec(path)?.[1]];
   if (!list) {
     return (

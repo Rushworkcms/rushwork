@@ -1355,9 +1355,45 @@ fn changes() -> Vec<(&'static str, &'static str, Value)> {
         ("POST", "/languages", json!({ "code": "de" })),
         ("DELETE", "/languages/{language}", nothing.clone()),
         ("POST", "/media", json!({ "name": "a.jpg", "bytes": 100 })),
+        ("POST", "/media/folders", json!({ "name": "Harbour" })),
+        (
+            "PATCH",
+            "/media/folders/{folder_id}",
+            json!({ "name": "Harbour" }),
+        ),
+        ("DELETE", "/media/folders/{folder_id}", nothing.clone()),
+        (
+            "POST",
+            "/media/bulk",
+            json!({ "action": "trash", "ids": [NOBODY] }),
+        ),
         ("DELETE", "/media/{media_id}", nothing.clone()),
         ("PATCH", "/media/{media_id}", json!({ "name": "b.jpg" })),
+        ("POST", "/media/{media_id}/parts", json!({ "number": 1 })),
         ("POST", "/media/{media_id}/uploaded", nothing.clone()),
+        (
+            "POST",
+            "/media/{media_id}/visibility",
+            json!({ "visibility": "public" }),
+        ),
+        ("POST", "/media/{media_id}/restore", nothing.clone()),
+        ("POST", "/media/{media_id}/erase", nothing.clone()),
+        ("POST", "/media/{media_id}/scan", nothing.clone()),
+        (
+            "POST",
+            "/media/{media_id}/replace",
+            json!({ "with": NOBODY }),
+        ),
+        (
+            "DELETE",
+            "/media/{media_id}/versions/{version_id}",
+            nothing.clone(),
+        ),
+        (
+            "POST",
+            "/media/{media_id}/versions/{version_id}/restore",
+            nothing.clone(),
+        ),
         ("DELETE", "/members/{user_id}", nothing.clone()),
         ("PATCH", "/members/{user_id}", json!({ "role_id": NOBODY })),
         ("DELETE", "/plans/{plan_id}", nothing.clone()),
@@ -1408,6 +1444,7 @@ async fn nothing_is_saved_after_archiving() {
         ("STORAGE_KEY_ID", "marked-id"),
         ("STORAGE_SECRET_KEY", "marked-storage-secret"),
         ("MEDIA_URL", "https://media.example.com/files"),
+        ("CLAMAV_ADDRESS", "127.0.0.1:1"),
     ])
     .await;
     let mut owner = test.set_up().await;

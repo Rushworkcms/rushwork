@@ -3977,7 +3977,7 @@
         "tags": [
           "Publishing"
         ],
-        "summary": "Give the newest version of one language to the websites of an environment.",
+        "summary": "Give the newest version of one language to the websites of an environment. Its private files become public.",
         "description": "Needs `content.publish`, and for production also `content.publish_production`.",
         "operationId": "publish",
         "parameters": [
@@ -4038,7 +4038,7 @@
             }
           },
           "409": {
-            "description": "`review_needed`, `changed_meanwhile`, `main_language_first`, `types_not_released`: this environment gets the type with a release. `entry_deleted`, `environment_archived` or `project_archived`",
+            "description": "`review_needed`, `changed_meanwhile`, `main_language_first`, `types_not_released`: this environment gets the type with a release. `entry_deleted`, `environment_archived`, `project_archived`, or `files_not_ready`: its files are still being made public, so try again in a moment",
             "content": {
               "application/json": {
                 "schema": {
@@ -6343,7 +6343,7 @@
         "tags": [
           "Media"
         ],
-        "summary": "Files that websites can use, the newest first, 60 for each page.",
+        "summary": "Files that can be used, 60 for each page. Or the trash.",
         "description": "Needs `content.read`.",
         "operationId": "list",
         "parameters": [
@@ -6407,6 +6407,74 @@
                 }
               ]
             }
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "description": "Only files that lie directly in this folder.",
+            "required": false,
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/FolderId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "name": "unfiled",
+            "in": "query",
+            "description": "Only files in no folder.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "visibility",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Visibility"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "name": "trash",
+            "in": "query",
+            "description": "What was deleted in the last 30 days, the newest first. Goes only with `q` and `after`.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MediaSort"
+            }
           }
         ],
         "responses": {
@@ -6444,8 +6512,8 @@
         "tags": [
           "Media"
         ],
-        "summary": "Start an upload. The answer holds the address for the file itself.",
-        "description": "Needs `media.upload`.",
+        "summary": "Start an upload. The answer holds the address for the file itself. The new file is private.",
+        "description": "Needs `media.upload`, or `media.replace` for new content of a file.",
         "operationId": "start",
         "parameters": [
           {
@@ -6507,7 +6575,447 @@
             }
           },
           "422": {
-            "description": "`invalid_fields`. `bytes` can be `required` or `too_big`",
+            "description": "`invalid_fields`. `bytes` can be `required` or `too_big`, and `folder` and `replaces` can be `unknown`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`too_many`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/media/bulk": {
+      "post": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Change up to 100 files at once. What cannot be done with one of them is told for that one, and the others go through.",
+        "description": "Needs `media.edit`, or `media.delete` for `trash`, `restore` and `erase`.",
+        "operationId": "change",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Bulk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkResult"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields`. `ids` can be `required` or `too_many`, `folder` can be `unknown`, and `tags` can be `required`, `too_many` or `invalid_tag`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/media/folders": {
+      "get": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "All folders, the tags in use, and how many files there are.",
+        "description": "Needs `content.read`.",
+        "operationId": "tree",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaTree"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Add a folder. A project has at most 500, and at most 8 inside each other.",
+        "description": "Needs `media.edit`.",
+        "operationId": "add_folder",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveFolder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Folder"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`too_many_folders` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields`. `name` can be `taken`, and `parent` can be `unknown` or `too_deep`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/media/folders/{folder_id}": {
+      "delete": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Delete a folder. The files and folders in it move up to the one above, so nothing is lost.",
+        "description": "Needs `media.edit`.",
+        "operationId": "delete_folder",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "folder_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/FolderId"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`same_name_above`: a folder in it has the name of one next to it. `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Rename a folder, or move it with everything in it. The addresses of files stay.",
+        "description": "Needs `media.edit`.",
+        "operationId": "change_folder",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "folder_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/FolderId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveFolder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Folder"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields`. `name` can be `taken`, and `parent` can be `unknown`, `too_deep` or `inside_itself`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/media/zip": {
+      "get": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Save up to 100 files on a computer as one ZIP, together at most 2 GB.",
+        "description": "Needs `content.read`.",
+        "operationId": "download",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "description": "At most 100 IDs, with commas between them.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The ZIP",
+            "content": {
+              "application/zip": {}
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Also when one of the files is not there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_storage` or `too_large_together`",
             "content": {
               "application/json": {
                 "schema": {
@@ -6590,8 +7098,8 @@
         "tags": [
           "Media"
         ],
-        "summary": "Delete a file that nothing shows. This cannot be undone.",
-        "description": "Needs `media.delete`.",
+        "summary": "Move a file that nothing shows to the trash, where it stays for 30 days. An upload that is not finished is stopped.",
+        "description": "Needs `media.delete`. Stopping an upload needs only `media.upload` or `media.replace`.",
         "operationId": "delete",
         "parameters": [
           {
@@ -6648,8 +7156,8 @@
         "tags": [
           "Media"
         ],
-        "summary": "Change the name and what the picture shows. The address of the file stays.",
-        "description": "Needs `media.upload`.",
+        "summary": "Change the name and what is told about the file. Its address stays.",
+        "description": "Needs `media.edit`.",
         "operationId": "change",
         "parameters": [
           {
@@ -6709,7 +7217,276 @@
             }
           },
           "409": {
+            "description": "`changed_meanwhile` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields`. `tags` can be `too_many` or `invalid_tag`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/media/{media_id}/activity": {
+      "get": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "The newest 50 changes of a file.",
+        "description": "Needs `content.read`.",
+        "operationId": "activity",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "media_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MediaId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaActivity"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/media/{media_id}/erase": {
+      "post": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Erase a file in the trash now, with its earlier versions. This cannot be undone.",
+        "description": "Needs `media.delete`.",
+        "operationId": "erase_now",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "media_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MediaId"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Also for a file that is not in the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
             "description": "`project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/media/{media_id}/file": {
+      "get": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Save a file on a computer, under its name. Sends the browser on to an address that ends after 30 minutes.",
+        "description": "Needs `content.read`.",
+        "operationId": "file",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "media_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MediaId"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "`Location` holds the address"
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_storage`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/media/{media_id}/parts": {
+      "post": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Get the address for one part of a large file. Ask again when its 15 minutes are over.",
+        "description": "Needs `media.upload` or `media.replace`.",
+        "operationId": "part",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "media_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MediaId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskForPart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartAddress"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_in_parts`: the file goes in one piece, or it was sent already. `project_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -6731,13 +7508,247 @@
         }
       }
     },
+    "/api/v1/projects/{project}/media/{media_id}/replace": {
+      "post": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Give a file the content of an upload that was started with `replaces`. Entries keep showing the file,\nand websites get a new address with their next request. What it held before stays for 30 days.",
+        "description": "Needs `media.replace`. For a file that websites show it also needs the right to publish there,\nand for the picture that links show, `project.settings.update`.",
+        "operationId": "replace",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "media_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MediaId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceMedia"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Media"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_ready`: the upload is not checked yet, or it was refused. `other_kind`: a picture takes only a picture, and so on. `changed_meanwhile`, `files_not_ready` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields`. `with` can be `unknown`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/media/{media_id}/restore": {
+      "post": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Take a file out of the trash. It is private from now on, until it is published or opened again.",
+        "description": "Needs `media.delete`.",
+        "operationId": "restore",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "media_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MediaId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Media"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`infected` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/media/{media_id}/scan": {
+      "post": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Look for viruses in a file again, for example one from before this server had a scanner.\n`scanned_at` tells when it found nothing. A file with a virus goes to the trash and no website gets it any more.",
+        "description": "Needs `media.edit`.",
+        "operationId": "scan",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "media_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MediaId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Media"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_scanner` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`too_many`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project}/media/{media_id}/uploaded": {
       "post": {
         "tags": [
           "Media"
         ],
         "summary": "Say that the file was sent. The worker checks it, and `state` tells the result.",
-        "description": "Needs `media.upload`.",
+        "description": "Needs `media.upload` or `media.replace`.",
         "operationId": "uploaded",
         "parameters": [
           {
@@ -6804,7 +7815,7 @@
         "tags": [
           "Media"
         ],
-        "summary": "Entries that show this file.",
+        "summary": "Entries that show this file, and whether websites get it.",
         "description": "Needs `content.read`.",
         "operationId": "uses",
         "parameters": [
@@ -6830,7 +7841,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Entries"
+                  "$ref": "#/components/schemas/MediaUses"
                 }
               }
             }
@@ -6846,6 +7857,286 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/media/{media_id}/versions": {
+      "get": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "What a file held in the last 30 days, the newest first.",
+        "description": "Needs `content.read`.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "media_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MediaId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersions"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/media/{media_id}/versions/{version_id}": {
+      "delete": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Erase an earlier version now. If its address was public, it ends. This cannot be undone.",
+        "description": "Needs `media.delete`.",
+        "operationId": "erase",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "media_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MediaId"
+            }
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/FileVersionId"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/media/{media_id}/versions/{version_id}/restore": {
+      "post": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Give a file back what it held before. What it holds now becomes an earlier version.",
+        "description": "Needs the same rights as `replace`.",
+        "operationId": "restore",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "media_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MediaId"
+            }
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/FileVersionId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Media"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`changed_meanwhile`, `files_not_ready` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/media/{media_id}/visibility": {
+      "post": {
+        "tags": [
+          "Media"
+        ],
+        "summary": "Make a file public, or private again. Its address changes with it, and an address that was closed never opens again.\nPublishing an entry makes its files public without this.",
+        "description": "Needs `media.open`.",
+        "operationId": "change_visibility",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "media_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/MediaId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeVisibility"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Media"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`is_live`: a website shows it. `is_share_picture`, `files_not_ready` or `project_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -7950,7 +9241,7 @@
             }
           },
           "409": {
-            "description": "`changed_meanwhile` or `project_archived`",
+            "description": "`changed_meanwhile`, `files_not_ready` or `project_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -10724,6 +12015,21 @@
         "type": "string",
         "format": "uuid"
       },
+      "AskForPart": {
+        "type": "object",
+        "required": [
+          "number"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Starts with 1.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "AskReview": {
         "type": "object",
         "required": [
@@ -10746,6 +12052,90 @@
           }
         },
         "additionalProperties": false
+      },
+      "Bulk": {
+        "type": "object",
+        "required": [
+          "action",
+          "ids"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/BulkAction"
+          },
+          "folder": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FolderId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MediaId"
+            },
+            "description": "At most 100."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "BulkAction": {
+        "type": "string",
+        "enum": [
+          "move",
+          "add_tags",
+          "remove_tags",
+          "trash",
+          "restore",
+          "erase"
+        ]
+      },
+      "BulkRefusal": {
+        "type": "object",
+        "required": [
+          "id",
+          "problem"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/MediaId"
+          },
+          "problem": {
+            "type": "string",
+            "description": "`not_found`, `in_use`, `is_share_picture`, `infected` or `too_many_tags`."
+          }
+        }
+      },
+      "BulkResult": {
+        "type": "object",
+        "required": [
+          "done",
+          "refused"
+        ],
+        "properties": {
+          "done": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MediaId"
+            }
+          },
+          "refused": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkRefusal"
+            }
+          }
+        }
       },
       "ChangeEmail": {
         "type": "object",
@@ -10837,6 +12227,19 @@
           "name"
         ],
         "properties": {
+          "captions": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "By language. Stays as it is when it is missing, like everything below.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "descriptions": {
             "type": "object",
             "description": "By language. A language without a text is removed.",
@@ -10849,6 +12252,29 @@
           },
           "name": {
             "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The one you read. If somebody changed the file since then, nothing is saved."
+          },
+          "tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false
@@ -10972,6 +12398,18 @@
             ],
             "description": "A path that can hold `{slug}`, `{id}` and `{language}`. Missing or empty turns the preview off.",
             "example": "/articles/{slug}"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChangeVisibility": {
+        "type": "object",
+        "required": [
+          "visibility"
+        ],
+        "properties": {
+          "visibility": {
+            "$ref": "#/components/schemas/Visibility"
           }
         },
         "additionalProperties": false
@@ -11651,6 +13089,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "caption": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A text for below it, in the language you asked for or in the main one."
+          },
           "content_type": {
             "type": [
               "string",
@@ -11689,6 +13134,21 @@
             "type": "string",
             "example": "Harbour at night.jpg"
           },
+          "poster": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A still picture of a video."
+          },
+          "seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long a video or a sound takes."
+          },
           "sizes": {
             "type": "array",
             "items": {
@@ -11701,7 +13161,7 @@
               "string",
               "null"
             ],
-            "description": "Everyone who knows this address can read the file. Its content never changes."
+            "description": "Everyone who knows this address can read the file. Its content never changes.\nOf a private file, which only drafts show, it ends after 30 minutes."
           },
           "width": {
             "type": [
@@ -12432,6 +13892,136 @@
         "type": "string",
         "format": "uuid"
       },
+      "FileVersion": {
+        "type": "object",
+        "description": "What a file held before it was replaced.",
+        "required": [
+          "id",
+          "visibility",
+          "bytes",
+          "uploaded_at",
+          "replaced_at",
+          "erase_at"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "content_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "erase_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "id": {
+            "$ref": "#/components/schemas/FileVersionId"
+          },
+          "replaced_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "replaced_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "uploaded_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "uploaded_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address from then. It stays open until this version is erased."
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/Visibility"
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "FileVersionId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "FileVersions": {
+        "type": "object",
+        "required": [
+          "versions"
+        ],
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FileVersion"
+            }
+          }
+        }
+      },
+      "Folder": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those that lie directly in it."
+          },
+          "id": {
+            "$ref": "#/components/schemas/FolderId"
+          },
+          "name": {
+            "type": "string",
+            "example": "Harbour"
+          },
+          "parent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FolderId",
+                "description": "Empty for a folder at the top."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "FolderId": {
+        "type": "string",
+        "format": "uuid"
+      },
       "Found": {
         "type": "string",
         "enum": [
@@ -12909,8 +14499,14 @@
           "name",
           "state",
           "bytes",
+          "visibility",
           "sizes",
           "descriptions",
+          "captions",
+          "note",
+          "tags",
+          "revision",
+          "waits_for_scanner",
           "uploaded_at"
         ],
         "properties": {
@@ -12918,12 +14514,36 @@
             "type": "integer",
             "format": "int64"
           },
+          "captions": {
+            "type": "object",
+            "description": "What websites may show below it, by language.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "checksum": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SHA-256 of the file as it was uploaded."
+          },
           "content_type": {
             "type": [
               "string",
               "null"
             ],
             "example": "image/jpeg"
+          },
+          "deleted_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           },
           "descriptions": {
             "type": "object",
@@ -12934,6 +14554,25 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "erase_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a deleted file is erased for good."
+          },
+          "folder": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FolderId",
+                "description": "Empty when it is in no folder."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "height": {
             "type": [
@@ -12959,12 +14598,44 @@
             "type": "string",
             "example": "Harbour at night.jpg"
           },
+          "note": {
+            "type": "string",
+            "description": "For the people in the project. Websites never get it."
+          },
+          "poster": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A still picture of a video."
+          },
           "problem": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Why it was refused: `unknown_kind`, `incomplete`, `picture_too_large`, `too_many_pixels` or `broken_picture`."
+            "description": "Why it was refused: `unknown_kind`, `incomplete`, `picture_too_large`, `too_many_pixels`, `broken_picture`, `broken_archive`,\n`unsafe_archive`, `archive_too_large`, `has_macros`, `not_an_office_file`, `infected`, `not_scannable` or `storage_full`."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Goes up with every change."
+          },
+          "scanned_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the virus scanner found nothing. Empty when it never looked."
+          },
+          "seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long a video or a sound takes."
           },
           "sizes": {
             "type": "array",
@@ -12975,6 +14646,12 @@
           },
           "state": {
             "$ref": "#/components/schemas/MediaState"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "uploaded_at": {
             "type": "string",
@@ -12991,7 +14668,14 @@
               "string",
               "null"
             ],
-            "description": "Everyone who knows this address can read the file. Its content never changes."
+            "description": "Of a public file, this address stays the same. Of a private one, it ends after 30 minutes. What it opens never changes."
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/Visibility"
+          },
+          "waits_for_scanner": {
+            "type": "boolean",
+            "description": "The virus scanner does not answer. The file is looked at as soon as it does."
           },
           "width": {
             "type": [
@@ -12999,6 +14683,89 @@
               "null"
             ],
             "format": "int32"
+          }
+        }
+      },
+      "MediaActivity": {
+        "type": "object",
+        "required": [
+          "events"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MediaEvent"
+            },
+            "description": "The newest 50, the newest first."
+          }
+        }
+      },
+      "MediaCounts": {
+        "type": "object",
+        "required": [
+          "all",
+          "image",
+          "video",
+          "audio",
+          "file",
+          "unfiled",
+          "trash"
+        ],
+        "properties": {
+          "all": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "audio": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "file": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "image": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "trash": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unfiled": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In no folder."
+          },
+          "video": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MediaEvent": {
+        "type": "object",
+        "required": [
+          "at",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "Fixed words.",
+            "example": "media.replaced"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "who": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty when the worker did it, or when that account is gone."
           }
         }
       },
@@ -13019,7 +14786,8 @@
         "type": "object",
         "required": [
           "media",
-          "more"
+          "more",
+          "scans"
         ],
         "properties": {
           "media": {
@@ -13039,8 +14807,20 @@
             "format": "int64",
             "description": "The largest file this server takes. Missing when it has no storage, so nothing can be uploaded.",
             "minimum": 0
+          },
+          "scans": {
+            "type": "boolean",
+            "description": "Whether this server looks for viruses in every file."
           }
         }
+      },
+      "MediaSort": {
+        "type": "string",
+        "enum": [
+          "newest",
+          "name",
+          "largest"
+        ]
       },
       "MediaState": {
         "type": "string",
@@ -13050,6 +14830,65 @@
           "ready",
           "refused"
         ]
+      },
+      "MediaTree": {
+        "type": "object",
+        "required": [
+          "folders",
+          "counts",
+          "tags"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/MediaCounts"
+          },
+          "folders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Folder"
+            },
+            "description": "All of them, by name."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Tag"
+            },
+            "description": "The 200 most used ones."
+          }
+        }
+      },
+      "MediaUses": {
+        "type": "object",
+        "description": "Where a file is used.",
+        "required": [
+          "entries",
+          "more",
+          "live_in",
+          "is_share_picture"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntryRow"
+            }
+          },
+          "is_share_picture": {
+            "type": "boolean",
+            "description": "Links to the website show it."
+          },
+          "live_in": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentKind"
+            },
+            "description": "Environments whose websites get an entry with this file."
+          },
+          "more": {
+            "type": "boolean"
+          }
+        }
       },
       "MemberRow": {
         "type": "object",
@@ -13539,6 +15378,39 @@
           }
         }
       },
+      "PartAddress": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Send this part here with `PUT` within 15 minutes, without cookies."
+          }
+        }
+      },
+      "Parts": {
+        "type": "object",
+        "required": [
+          "count",
+          "bytes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of every part but the last, which holds the rest.",
+            "example": 16777216,
+            "minimum": 0
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "PasskeyId": {
         "type": "string",
         "format": "uuid"
@@ -13630,6 +15502,9 @@
           "content.publish_production",
           "content.delete",
           "media.upload",
+          "media.edit",
+          "media.replace",
+          "media.open",
           "media.delete"
         ]
       },
@@ -14651,6 +16526,19 @@
         },
         "additionalProperties": false
       },
+      "ReplaceMedia": {
+        "type": "object",
+        "required": [
+          "with"
+        ],
+        "properties": {
+          "with": {
+            "$ref": "#/components/schemas/MediaId",
+            "description": "The ID of the upload with the new content."
+          }
+        },
+        "additionalProperties": false
+      },
       "Requests": {
         "type": "object",
         "required": [
@@ -14826,6 +16714,29 @@
             "type": "integer",
             "format": "int32",
             "description": "The version that you changed. If someone saved a newer one, yours is refused instead of replacing it."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SaveFolder": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "parent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FolderId",
+                "description": "Missing for a folder at the top."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -15680,9 +17591,30 @@
             "description": "The exact size. The storage takes nothing else.",
             "minimum": 0
           },
+          "folder": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FolderId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string",
             "example": "Harbour at night.jpg"
+          },
+          "replaces": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MediaId",
+                "description": "The file that gets this content. Call `replace` when it is ready. Needs `media.replace`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -15748,6 +17680,22 @@
             "items": {
               "$ref": "#/components/schemas/TypeDifference"
             }
+          }
+        }
+      },
+      "Tag": {
+        "type": "object",
+        "required": [
+          "name",
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -15892,16 +17840,29 @@
       "Upload": {
         "type": "object",
         "required": [
-          "id",
-          "url"
+          "id"
         ],
         "properties": {
           "id": {
             "$ref": "#/components/schemas/MediaId"
           },
+          "parts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Parts",
+                "description": "Ask for the address of each part, send them in any order, then call `uploaded`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "url": {
-            "type": "string",
-            "description": "Send the file here with `PUT` within 15 minutes, without cookies. Then call `uploaded`."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Send the file here with `PUT` within 15 minutes, without cookies. Then call `uploaded`.\nMissing for a file over 64 MB, which goes in parts."
           }
         }
       },
@@ -15962,6 +17923,13 @@
             }
           }
         }
+      },
+      "Visibility": {
+        "type": "string",
+        "enum": [
+          "private",
+          "public"
+        ]
       },
       "Visitor": {
         "type": "string",

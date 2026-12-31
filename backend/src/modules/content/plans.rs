@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
+use std::sync::Arc;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
@@ -15,6 +16,7 @@ use crate::{
     modules::{
         audit::{self, Action},
         auth::domain::ids::UserId,
+        media::moves,
         projects::{
             self,
             access::{ProjectDb, still_may_publish, still_open},
@@ -23,6 +25,7 @@ use crate::{
         },
         websites::{dto::EnvironmentKind, handlers::open_environment},
     },
+    storage::Storage,
     workers::outbox::ProjectNews,
 };
 
@@ -200,7 +203,20 @@ async fn due(db: &mut ProjectDb, id: PlanId) -> Result<Option<Due>, Error> {
 }
 
 /// The worker's part. Everything is asked again, because weeks can lie between the plan and its time.
-pub async fn run(database: &PgPool, project: ProjectId, id: PlanId) -> Result<(), Error> {
+pub async fn run(
+    database: &PgPool,
+    storage: Option<&Arc<Storage>>,
+    project: ProjectId,
+    id: PlanId,
+) -> Result<(), Error> {
+    let patience = moves::FOR_THE_WORKER;
+    moves::with_copies(database, storage, project, patience, || {
+        attempt(database, project, id)
+    })
+    .await
+}
+
+async fn attempt(database: &PgPool, project: ProjectId, id: PlanId) -> Result<(), Error> {
     let mut db = ProjectDb::open(database, project).await?;
     let Some(plan) = due(&mut db, id).await? else {
         return Ok(());
@@ -216,7 +232,7 @@ pub async fn run(database: &PgPool, project: ProjectId, id: PlanId) -> Result<()
             cancel(&mut db, id).await?;
             db.commit().await
         }
-        Err(error @ (Error::Internal | Error::Unavailable)) => Err(error),
+        Err(error @ (Error::Internal | Error::Unavailable | Error::NeedsMove(_))) => Err(error),
         Err(error) => {
             // What was done halfway goes away with its transaction.
             drop(db);

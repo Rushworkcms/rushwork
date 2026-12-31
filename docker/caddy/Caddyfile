@@ -88,6 +88,16 @@ https://{$MEDIA_DOMAIN} {
 		path /rushwork-media/*
 		not path */
 	}
+	# Files that nobody published, and public ones that somebody saves under their name from the library.
+	# The Rust server signs each address with its whole query for one file, and it ends after 30 minutes.
+	# With both of these in it, the file store checks the signature also in the bucket that everyone may read.
+	@signed {
+		method GET HEAD
+		path /rushwork-private/* /rushwork-media/*
+		not path */
+		query X-Amz-Signature=*
+		query X-Amz-Credential=*
+	}
 	handle @upload {
 		request_body {
 			max_size 5GB
@@ -95,6 +105,12 @@ https://{$MEDIA_DOMAIN} {
 		timeouts {
 			read_timeout 30s 1024
 		}
+		reverse_proxy storage:8333
+	}
+	handle @signed {
+		# Only the browser of that person may keep it, never a server in between.
+		header >Cache-Control "private, max-age=1800"
+		header Referrer-Policy no-referrer
 		reverse_proxy storage:8333
 	}
 	handle @file {

@@ -29,8 +29,8 @@ export const RowOpen = ({ list, id, name, open }) => (
   </RowLink>
 );
 
-/** The name of a row, which also leads to its page. */
-export function RowName({ href, open, initial, name, under, mono, children }) {
+/** The name of a row, which also leads to its page. `link` are more attributes of that link. */
+export function RowName({ href, open, link, initial, name, under, mono, children }) {
   const text = "block font-medium wrap-anywhere";
   return (
     <div className="flex items-center gap-3">
@@ -46,6 +46,7 @@ export function RowName({ href, open, initial, name, under, mono, children }) {
         {href ? (
           <Link
             href={href}
+            {...link}
             aria-current={open ? "page" : undefined}
             className={`${text} rounded-md hover:underline hover:underline-offset-[3px]`}
           >

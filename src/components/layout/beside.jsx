@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from "react";
 
-const Side = createContext(null);
+export const Side = createContext(null);
 
 /** "list" or "details" inside of `Beside`, and nothing on a page of its own. */
 export const useSide = () => useContext(Side);

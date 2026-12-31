@@ -78,13 +78,20 @@ pub struct DeliveredFile {
     pub content_type: Option<String>,
     pub bytes: i64,
     /// Everyone who knows this address can read the file. Its content never changes.
+    /// Of a private file, which only drafts show, it ends after 30 minutes.
     pub url: Option<String>,
     pub width: Option<i32>,
     pub height: Option<i32>,
     /// From small to large. Empty when the picture is small or moves.
     pub sizes: Vec<Size>,
+    /// A still picture of a video.
+    pub poster: Option<String>,
+    /// How long a video or a sound takes.
+    pub seconds: Option<i32>,
     /// What it shows, in the language you asked for or in the main one.
     pub description: Option<String>,
+    /// A text for below it, in the language you asked for or in the main one.
+    pub caption: Option<String>,
 }
 
 /// A picture for links to a page.

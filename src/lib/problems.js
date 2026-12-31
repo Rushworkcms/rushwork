@@ -92,6 +92,9 @@ export function generalProblem(error, what = "tries") {
       text: "Your role in this project does not allow this. Someone may have changed it while this page was open.",
     };
   }
+  if (error.code === "files_not_ready") {
+    return { wait: true, text: "The files are still being copied to their new place. Try again in a moment." };
+  }
   if (error.code === "project_archived") return { text: "This project is archived, so nothing in it can change." };
   if (error.code === "changed_meanwhile") {
     return {

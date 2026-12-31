@@ -565,6 +565,7 @@ Each person chooses one of two layouts. A cookie keeps the choice, so the page a
 - Both have the same address and the same components. Below 1400px the details are always a page of their own.
 - The row of the open details has a `subtle` fill, and its button says Close. The name of the page stays the `h1`, and the name of the details is an `h2`.
 - The entry editor, the preview and the versions always use the full width.
+- Media is a workspace with columns of its own. Centered, it is at most 1440px wide, because three columns do not fit in 1152px. See section 22.
 - The space at the sides comes from `px-edge`, `pl-edge` and `pr-edge` only. Never write a padding for the edge of a page by hand.
 - What stands inside the page asks for its own width with container queries (`@3xl:`), because beside a list it has less room than the window.
 
@@ -723,7 +724,7 @@ The product's own drawing, used in the logo, beside signed-out pages, in loaders
 
 # 9. Content Screens
 
-Added with the content phase, each with its approved screens first. Lists are tables, blocks are rows divided by lines, and depth never adds boxes in boxes.
+Each is drawn before it is built. Lists are tables, blocks are rows divided by lines, and depth never adds boxes in boxes. Media has thumbnails as well, see section 22.
 
 # 10. Preview
 
@@ -940,7 +941,7 @@ People are always shown with their picture, in `Avatar`: 6px corners, the first 
 
 ## 14.1 Inline Confirmation
 
-A destructive action asks in place. The row expands to show what will happen, a confirming button that names the action, and Cancel. Focus moves to Cancel, and returns to the original button when it closes. Escape cancels. The second click of a double click answers nothing. A problem disappears as soon as its answer is changed.
+A destructive action asks in place. The row expands to show what will happen, a confirming button that names the action, and Cancel. Focus moves to Cancel, and returns to the original button when it closes. Escape cancels. The second click of a double click answers nothing. A problem disappears as soon as its answer is changed. A question that takes nothing away and asks for a text starts in that field, and Enter there says yes.
 
 ## 14.2 Dropdown Menus
 
@@ -1274,6 +1275,30 @@ Three parts with an address each, as tabs: Settings, Keys, Explorer. A person se
 
 **Limits of a project** is a page for the server owner, opened from the list of projects. Each field says what is used and what the server allows. An empty field uses the value of the server. After saving, the list says what the project may do now, in a sentence.
 
+## Media
+
+The drawn screens "Media Studio screens" are the reference. Folders, files and one open file stand side by side.
+
+| Part    | Wide                 | Centered (at most 1440px) | Below 1400px               | Below 1024px           |
+| ------- | -------------------- | ------------------------- | -------------------------- | ---------------------- |
+| Folders | 240px                | 220px                     | The same                   | A view of the page     |
+| Files   | The space that stays | The space that stays      | The space that stays       | Two pictures in a row  |
+| Details | 340px                | 300px                     | A page of its own          | A page of its own      |
+
+- Lines divide the three. Each scrolls by itself, and the header of the page stays.
+- **Folders** are a tree with 32px rows, 44px on touch screens. A 1px line joins the levels. The kinds of files stand first, then the folders, then the trash. The chosen one has a `subtle` fill, like the page in the sidebar. A folder that would take the dragged files has a `selected` fill.
+- **Thumbnails** have no frame around picture and words. A picture stands in a 4:3 field in `subtle`, never cropped. Below it are the name, one line of facts, and Public or Private with an icon and the word.
+- **A chosen file** has a `selected` fill and a filled box. The open file has a `subtle` fill. Never an outline, which belongs to the keyboard focus.
+- **A bar at the bottom** of the files shows the count, Clear and the actions. The search and the filters stay usable.
+- **The list** is the table of section 13.3 with the same files, the same order and the same choice.
+- **An upload** is a row above the files with its progress in words and a thin line. It can be cancelled, and a failed one can be tried again. Earlier failures stay until somebody removes them.
+- **Dragging** moves files into a folder. The same is always possible by click, with "Move".
+- A new folder, a move and deleting for good are asked where they happen, never in a window.
+- What stops a file says what to do: "Office files with macros are not accepted. Save it as .xlsx and upload that."
+- An address that opened once can be copied elsewhere. Making a file private says so.
+- A message stays with the page it is about, and goes when another file, folder or question opens. "Saved." stands beside its button.
+- Nothing moves under the pointer. A button that has nothing left to do stays in its place, and one that changes its word keeps its width.
+
 ## Releases
 
 A list, a page for a new one, and a page for each one.
@@ -1387,6 +1412,8 @@ These look like common patterns, but the project owner asked for them, and each 
 - **Devices are not in the account menu.** They are a page in the settings.
 - **Split screen for every signed-out page.** Chosen by the owner from the drawn options.
 - **Deleted projects stay for 30 days.** Chosen by the owner over deleting at once.
+- **Media in three columns.** The owner asked for folders, files and details side by side. Lines divide them, and there are still no cards.
+- **New files are private** until published content shows them. Chosen by the owner.
 
 ---
 

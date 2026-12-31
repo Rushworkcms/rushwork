@@ -16,6 +16,7 @@ use crate::{
     error::Error,
     modules::{
         auth::domain::ids::UserId,
+        media,
         projects::{
             access::ProjectDb,
             ids::{EntryId, EnvironmentId, TypeId},
@@ -280,7 +281,36 @@ pub async fn check(
     if needs_review(newest, new.kind) && !reviews::is_approved(db, &version).await? {
         return Err(review_needed());
     }
-    fit(types, of, number, values, main)
+    let ready = fit(types, of, number, values, main)?;
+    let unknown = unknown_files(db, &ready.checked.media).await?;
+    if unknown.is_empty() {
+        Ok(ready)
+    } else {
+        Err(Error::InvalidContent(unknown))
+    }
+}
+
+/// Files that are gone, in the trash, or of a kind that does not fit there.
+/// Those that are fine stay out of the trash until the transaction ends.
+pub async fn unknown_files(
+    db: &mut ProjectDb,
+    shown: &[document::Shown],
+) -> Result<Vec<Problem>, Error> {
+    let mut files: Vec<Uuid> = shown.iter().map(|shown| shown.target).collect();
+    files.sort_unstable();
+    files.dedup();
+    let known = media::store::kinds_of(db, &files).await?;
+    let unknown = shown.iter().filter(|shown| {
+        !known
+            .get(&shown.target)
+            .is_some_and(|kind| shown.kinds.contains(kind))
+    });
+    Ok(unknown
+        .map(|shown| Problem {
+            path: shown.path.clone(),
+            problem: "unknown_file",
+        })
+        .collect())
 }
 
 pub fn main_first() -> Error {
@@ -336,6 +366,7 @@ pub async fn publish(
     Ok(ready.left_out)
 }
 
+/// Fails with `Error::NeedsMove` while a file is private and has no copy in the public bucket yet.
 /// The caller has checked everything, and holds the address. `before` is the one it had until now.
 pub(super) async fn write(
     db: &mut ProjectDb,
@@ -384,9 +415,11 @@ pub(super) async fn write(
     .bind(new.environment)
     .bind(new.entry)
     .bind(new.language)
-    .bind(files)
+    .bind(&files)
     .execute(&mut **db)
     .await?;
+    // From here on websites show them.
+    media::moves::open(db, &files).await?;
     let shared = if !ready.main && of.shares_address() {
         main_address(db, new.environment, new.entry).await?
     } else {

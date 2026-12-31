@@ -21,7 +21,7 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::{
-    config::{Key, MailSettings, Settings},
+    config::{Key, Limits, MailSettings, Settings},
     error::Error,
     modules::{
         api_keys,
@@ -29,7 +29,9 @@ use crate::{
             domain::token::Token,
             infrastructure::{accounts, links, sessions},
         },
-        collaboration, content, installation, media, projects,
+        collaboration, content, installation,
+        media::{self, service::Desk},
+        projects,
         projects::access::ProjectDb,
         usage,
         webhooks::sender::Sender,
@@ -55,6 +57,9 @@ pub struct Worker {
     transport: AsyncSmtpTransport<Tokio1Executor>,
     dns: Arc<dyn Dns>,
     storage: Option<Arc<Storage>>,
+    scanner: Option<String>,
+    probe: Option<Url>,
+    limits: Limits,
     signing_key: Key,
     webhook_networks: Vec<IpNet>,
     /// How much work of one project may run at the same time, unless it has a limit of its own.
@@ -103,6 +108,9 @@ impl Worker {
             signing_key: settings.signing_key,
             webhook_networks: settings.webhook_networks,
             share: settings.limits.jobs,
+            scanner: settings.scanner,
+            probe: settings.probe,
+            limits: settings.limits,
             turns: Mutex::default(),
         })
     }
@@ -194,8 +202,18 @@ impl Worker {
     }
 
     /// The person who runs the server may have taken it away for a moment, so the job waits.
-    fn storage(&self) -> Result<&Storage, Failure> {
-        self.storage.as_deref().ok_or(Failure::Later)
+    fn storage(&self) -> Result<&Arc<Storage>, Failure> {
+        self.storage.as_ref().ok_or(Failure::Later)
+    }
+
+    fn desk(&self) -> Result<Desk<'_>, Failure> {
+        Ok(Desk {
+            database: &self.database,
+            storage: self.storage()?,
+            scanner: self.scanner.as_deref(),
+            probe: self.probe.as_ref(),
+            limits: &self.limits,
+        })
     }
 
     async fn perform(&self, job: &Job) -> Result<(), Failure> {
@@ -208,13 +226,36 @@ impl Worker {
                 content::entries::erase(database, project, entry).await?;
             }
             Some(Task::CheckMedia { project, media }) => {
-                media::service::check(database, self.storage()?, project, media).await?;
+                self.desk()?.check(project, media).await?;
+            }
+            Some(Task::ScanMedia { project, media }) => {
+                self.desk()?.scan(project, media).await?;
+            }
+            Some(Task::HideMedia { project, media }) => {
+                media::service::hide(database, self.storage()?, project, media).await?;
+            }
+            Some(Task::EraseMedia { project, media }) => {
+                media::service::erase_ended(database, project, media).await?;
+            }
+            Some(Task::EraseVersion { project, version }) => {
+                media::service::erase_version(database, project, version).await?;
+            }
+            Some(Task::EndMove { project, folder }) => {
+                media::moves::end(database, project, &folder).await?;
+            }
+            Some(Task::DropUpload {
+                project,
+                media,
+                upload,
+            }) => {
+                let upload = upload.as_deref();
+                media::service::drop_upload(self.storage()?, project, media, upload).await?;
             }
             Some(Task::TidyUpload { project, media }) => {
                 media::service::tidy(database, self.storage()?, project, media).await?;
             }
-            Some(Task::EraseFiles { files, .. }) => {
-                media::service::erase_files(self.storage()?, &files).await?;
+            Some(Task::EraseFiles { files, private, .. }) => {
+                media::service::erase_files(self.storage()?, &files, private).await?;
             }
             Some(Task::CheckWebsite { project, website }) => {
                 websites::check::record(database, dns, project, website).await?;
@@ -226,10 +267,11 @@ impl Worker {
                 api_keys::service::warn(database, project, key).await?;
             }
             Some(Task::RunPlan { project, plan }) => {
-                content::plans::run(database, project, plan).await?;
+                content::plans::run(database, self.storage.as_ref(), project, plan).await?;
             }
             Some(Task::RunRelease { project, release }) => {
-                content::releases::run::run(database, project, release, job.tries).await?;
+                let storage = self.storage.as_ref();
+                content::releases::run::run(database, storage, project, release, job.tries).await?;
             }
             Some(Task::SendWebhook { project, message }) => {
                 let sender = Sender {

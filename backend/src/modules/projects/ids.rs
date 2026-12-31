@@ -10,6 +10,8 @@ id!(TypeId);
 id!(FieldId);
 id!(EntryId);
 id!(MediaId);
+id!(FolderId);
+id!(FileVersionId);
 id!(PlanId);
 id!(ReleaseId);
 id!(WebhookId);

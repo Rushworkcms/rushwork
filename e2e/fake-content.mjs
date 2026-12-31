@@ -281,17 +281,39 @@ const FILE = {
   descriptions: {},
   uploaded_at: "2026-10-05T22:40:00Z",
   uploaded_by: "Your Name",
+  visibility: "private",
+  poster: null,
+  seconds: null,
+  captions: {},
+  note: "",
+  tags: [],
+  folder: null,
+  revision: 1,
+  checksum: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  scanned_at: "2026-10-05T22:41:00Z",
+  waits_for_scanner: false,
+  deleted_at: null,
+  erase_at: null,
 };
-const REFUSED = { state: "refused", problem: "unknown_kind", kind: null, content_type: null, url: null };
+const REFUSED = {
+  ...{ state: "refused", problem: "unknown_kind", kind: null, content_type: null, url: null },
+  ...{ checksum: null, scanned_at: null },
+};
+const DELETED = { deleted_at: "2026-10-05T22:40:00Z", erase_at: inDays(21), folder: id(160) };
 const PICTURE = { kind: "image", content_type: "image/jpeg", width: 1600, height: 900 };
 const MEDIA = [
-  { ...PICTURE, name: "Harbour.jpg", descriptions: { en: "Boats at night" } },
-  { ...PICTURE, name: `${LONG}.jpg`, uploaded_by: null },
-  { name: "Film.mp4", kind: "video", content_type: "video/mp4" },
-  { name: "Voice.mp3", kind: "audio", content_type: "audio/mpeg" },
+  {
+    ...{ ...PICTURE, name: "Harbour.jpg", descriptions: { en: "Boats at night" }, tags: ["night", "summer"] },
+    ...{ visibility: "public", folder: id(161) },
+  },
+  { ...PICTURE, name: `${LONG}.jpg`, uploaded_by: null, scanned_at: null },
+  { name: "Film.mp4", kind: "video", content_type: "video/mp4", seconds: 75, waits_for_scanner: true },
+  { name: "Voice.mp3", kind: "audio", content_type: "audio/mpeg", seconds: 3700 },
   { name: "Prices.pdf", content_type: "application/pdf" },
   { name: "drawing.svg", ...REFUSED },
   { name: "Waiting.jpg", ...REFUSED, state: "waiting", problem: null },
+  { ...PICTURE, ...DELETED, name: "Old harbour.jpg" },
+  { ...DELETED, name: "Invoice.zip", problem: "infected", url: null, folder: null },
 ].map((file, index) => ({
   ...FILE,
   id: id(140 + index),
@@ -302,32 +324,82 @@ const MEDIA = [
 
 const problem = (status, code) => [status, { error: { code, message: "For developers.", request_id: "test-request" } }];
 
-function media(at, more, search, empty) {
+const FOLDERS = [
+  { id: id(160), parent: null, name: "Website", files: 0 },
+  { id: id(161), parent: id(160), name: "Harbour", files: 1 },
+  { id: id(162), parent: id(161), name: LONG, files: 0 },
+  { id: id(163), parent: null, name: "Press", files: 0 },
+];
+const isUsable = ({ state, deleted_at }) => state === "ready" && !deleted_at;
+
+function tree(empty) {
+  const files = empty ? [] : MEDIA.filter(isUsable);
+  const of = (kind) => files.filter((file) => file.kind === kind).length;
+  const counts = {
+    ...{ all: files.length, image: of("image"), video: of("video"), audio: of("audio"), file: of("file") },
+    ...{ unfiled: files.filter(({ folder }) => !folder).length, trash: empty ? 0 : 2 },
+  };
+  const tags = ["night", "summer"].map((name) => ({ name, files: 1 }));
+  return [200, { folders: empty ? [] : FOLDERS, counts, tags: empty ? [] : tags }];
+}
+
+const VERSIONS = ["public", "private"].map((visibility, index) => ({
+  ...{ id: id(170 + index), url: `${FILES}0`, visibility, bytes: 3_100_000, content_type: "image/jpeg" },
+  ...{ width: 1200, height: 800, uploaded_at: "2026-10-04T22:40:00Z", uploaded_by: "Second Owner" },
+  ...{ replaced_at: "2026-10-05T22:40:00Z", replaced_by: index ? null : "Your Name", erase_at: inDays(21 - index) },
+}));
+
+function media(at, more, search, empty, later) {
+  if (at === "folders") return tree(empty);
   if (!at) {
     const kinds = search.get("kinds")?.split(",");
     const q = (search.get("q") ?? "").toLowerCase();
+    const trash = search.get("trash") === "true";
+    const [folder, tag, visibility] = ["folder", "tag", "visibility"].map((name) => search.get(name));
     const found = MEDIA.filter(
-      ({ state, kind, name }) =>
-        state === "ready" && (!kinds || kinds.includes(kind)) && name.toLowerCase().includes(q),
+      (file) =>
+        (trash ? file.deleted_at : isUsable(file)) &&
+        (!kinds || kinds.includes(file.kind)) &&
+        (!folder || file.folder === folder) &&
+        (search.get("unfiled") !== "true" || !file.folder) &&
+        (!tag || file.tags.includes(tag)) &&
+        (!visibility || file.visibility === visibility) &&
+        file.name.toLowerCase().includes(q),
     );
     const none = empty || search.has("after");
-    return [200, { media: none ? [] : found, more: !none && !kinds && !q, most_bytes: empty ? null : 104_857_600 }];
+    const filtered = kinds || q || folder || trash || tag;
+    const most_bytes = empty ? null : 104_857_600;
+    return [200, { media: none ? [] : found, more: !none && !filtered, most_bytes, scans: !empty }];
   }
   const file = MEDIA.find(({ id }) => id === at);
   if (!file) return problem(404, "not_found");
-  if (more === "uses") return [200, { entries: file === MEDIA[0] ? [ENTRIES[0]] : [], more: false }];
-  return [200, file];
+  const used = file === MEDIA[0];
+  if (more === "uses") {
+    const live_in = used ? ["production", "development"] : [];
+    return [200, { entries: used ? [ENTRIES[0]] : [], more: false, live_in, is_share_picture: used }];
+  }
+  if (more === "versions") return [200, { versions: used ? VERSIONS : [] }];
+  if (more === "activity") {
+    const events = ["media.replaced", "media.made_public", "media.uploaded", "from.the.future"].map((action) => ({
+      ...{ action, who: "Your Name", at: "2026-10-05T22:40:00Z" },
+    }));
+    return [200, { events: used ? events : [] }];
+  }
+  return [200, later ? { ...file, revision: 2, tags: ["boats", ...file.tags] } : file];
 }
 
-/** `rest` is what follows the project in the address. Returns nothing for other parts of a project. */
-export function content(rest, empty) {
+/**
+ * `rest` is what follows the project in the address, and `later` is after somebody else changed the files.
+ * Returns nothing for other parts of a project.
+ */
+export function content(rest, empty, later) {
   const { pathname, searchParams } = new URL(rest, "http://studio");
   const [, part, at, more] = pathname.split("/");
   if (part === "types") return [200, { types: empty ? [] : TYPES }];
   if (part === "plans") return [200, { plans: empty ? [] : PLANS }];
   if (part === "languages") return [200, { languages: empty ? [{ ...LANGUAGES[0], entries: 0 }] : LANGUAGES }];
   if (part === "releases") return releases(at, searchParams, empty);
-  if (part === "media") return media(at, more, searchParams, empty);
+  if (part === "media") return media(at, more, searchParams, empty, later);
   if (part !== "entries") return undefined;
   if (!at) {
     if (

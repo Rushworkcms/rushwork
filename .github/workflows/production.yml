@@ -21,6 +21,9 @@ jobs:
       # For a name that ends in .localhost, Caddy makes its own certificate and asks nobody.
       - run: ./scripts/new-env.sh cms.localhost
       - run: sed -i "s|^SMTP_URL=.*|SMTP_URL='smtps://mail.example.com'|; s|^MAIL_FROM=.*|MAIL_FROM='Rushwork <cms@example.com>'|" backend/.env.production
+      # On some of GitHub's machines a program of theirs holds 127.0.0.2:443, and then nobody can open 443 on all addresses.
+      # https://github.com/actions/runner-images/issues/15496
+      - run: sed -i '/ports:/s/0\.0\.0\.0:/127.0.0.1:/g' docker-compose.production.yml
       - run: npm run production
       - name: The Studio and the server answer through Caddy
         run: |
@@ -33,11 +36,13 @@ jobs:
       - run: CADDY="$RUNNER_TEMP/caddy" npm run test:caddy
       - name: No image has a known serious flaw that an update would fix
         run: |
-          for image in rushwork-server rushwork-production-studio rushwork-production-caddy; do
+          for image in rushwork-server rushwork-probe rushwork-production-studio rushwork-production-caddy; do
             docker run --rm --volume /var/run/docker.sock:/var/run/docker.sock --volume grype:/list --env GRYPE_DB_CACHE_DIR=/list \
               --volume "$PWD/.grype.yaml:/grype.yaml:ro" "$GRYPE" "$image" --config /grype.yaml --only-fixed --fail-on high
           done
         env:
           GRYPE: anchore/grype:v0.124.0@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
       - if: failure()
-        run: docker compose logs --tail 100
+        run: |
+          sudo ss --listening --tcp --numeric --processes
+          docker compose logs --tail 100

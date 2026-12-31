@@ -155,7 +155,7 @@ test("code is copied as it is written", async ({ page, context, isMobile }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/docs/build/api-keys");
   await page.getByRole("button", { name: "Copy lib/rushwork.js" }).click();
-  await expect(page.getByText("Copied").first()).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Copied" })).toHaveCount(1);
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toContain("Authorization: `Bearer ${process.env.RUSHWORK_KEY}`");
   expect(copied.endsWith("});")).toBe(true);

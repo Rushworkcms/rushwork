@@ -32,6 +32,7 @@ export function Form({
   explain,
   check,
   tooMany,
+  onChange,
   className = "gap-5",
   children,
 }) {
@@ -80,7 +81,14 @@ export function Form({
 
   return (
     // `method` is for the moment before the page is ready: without it, the browser would put the fields in the address.
-    <form ref={form} method="post" noValidate onSubmit={submit} className={`flex flex-col ${className}`}>
+    <form
+      ref={form}
+      method="post"
+      noValidate
+      onSubmit={submit}
+      onChange={onChange}
+      className={`flex flex-col ${className}`}
+    >
       <FormState value={{ pending, fields }}>
         {problem?.text && (
           <div data-problem className="scroll-my-4">
