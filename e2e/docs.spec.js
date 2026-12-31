@@ -55,7 +55,8 @@ test("the search finds a page and an endpoint with the keyboard", async ({ page,
   }).toPass();
 
   await search.fill("recovery codes");
-  await expect(page.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
+  // The first search after a start reads every page, which takes longer on a busy computer.
+  await expect(page.getByRole("option").first()).toHaveAttribute("aria-selected", "true", { timeout: 20_000 });
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("option").nth(1)).toHaveAttribute("aria-selected", "true");
   await expectNoProblems(page, "search results");
@@ -165,4 +166,38 @@ test("an unknown page says so", async ({ page }) => {
   const answer = await page.goto("/docs/no-such-page");
   expect(answer.status()).toBe(404);
   await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+});
+
+test("an unknown page keeps the menu and leads back", async ({ page }) => {
+  expect((await page.goto("/docs/nowhere")).status()).toBe(404);
+  await expect(page.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
+  await expectNoProblems(page, "unknown page");
+  await page.getByRole("link", { name: "Go to the documentation" }).click();
+  await expect(page).toHaveURL(/\/docs$/);
+});
+
+test("the search shows a row of a table as words", async ({ page }) => {
+  await page.goto("/docs");
+  const answer = await page.request.get("/docs/search?query=not_signed_in");
+  const words = (await answer.json()).map(({ content }) => content).join("\n");
+  expect(words).toContain("There is no session, or it has ended");
+  expect(words).not.toMatch(/[|`]|\*\*/);
+});
+
+test("a long name in a table never breaks inside of a word", async ({ page, isMobile }) => {
+  await page.goto("/docs/run/configuration");
+  // The parts of a name stand between places where a line may end.
+  const broken = await page.locator("td code").evaluateAll((codes) =>
+    codes.flatMap((code) =>
+      [...code.childNodes]
+        .filter((node) => node.nodeType === Node.TEXT_NODE)
+        .filter((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return !/[\s-]/.test(node.data) && new Set([...range.getClientRects()].map(({ top }) => top)).size > 1;
+        })
+        .map((node) => node.data),
+    ),
+  );
+  expect(broken, isMobile ? "phone" : "desktop").toEqual([]);
 });

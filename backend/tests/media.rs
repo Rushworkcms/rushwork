@@ -888,6 +888,62 @@ async fn a_planned_publication_and_a_release_open_files_too() {
     assert_eq!(site.test.really(live).await, 1);
 }
 
+/// One field is private, and the other stays away until somebody ticks a box. Websites get neither file.
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn publishing_opens_no_file_that_websites_do_not_get() {
+    let mut site = Site::new().await;
+    let entry = site.article("development").await;
+    let of = site.get("/types").await.body["types"][0]["id"].clone();
+    let fields = format!("/types/{}/fields", of.as_str().unwrap());
+    let picture = json!({ "kind": "media", "kinds": ["image"] });
+    let when = json!({ "visible_when": { "field": "ready", "is": true } });
+    for (key, shape, settings) in [
+        ("contract", picture.clone(), json!({ "private": true })),
+        ("ready", json!({ "kind": "yes_no" }), json!({})),
+        ("later", picture, when),
+    ] {
+        let field = json!({ "key": key, "name": key, "shape": shape, "settings": settings });
+        let answer = site.post(&fields, field).await;
+        assert_eq!(answer.status, 201, "{answer:?}");
+    }
+    let base = site.base.clone();
+    site.owner
+        .release_types(&site.test, &base, "production")
+        .await;
+    let mut files = Vec::new();
+    for name in ["picture.jpg", "contract.jpg", "later.jpg"] {
+        files.push(id(&site.upload(name, &photo(20, 20)).await));
+    }
+    let document = json!({ "picture": files[0], "contract": files[1], "later": files[2] });
+    let save = json!({ "language": "en", "number": 1, "document": document });
+    let path = format!("/entries/{entry}/document");
+    assert_eq!(site.post(&path, save).await.status, 200);
+    let answer = site.publish_again(&entry, 2, "development").await;
+    assert_eq!(answer.status, 200, "{answer:?}");
+
+    let to = site.owner.environment(&base, "production").await;
+    let promotions = format!("/environments/{to}/promotions");
+    let mut start = json!({ "from": "development", "entries": [entry] });
+    let summary = site
+        .post(&format!("{promotions}/check"), start.clone())
+        .await;
+    assert_eq!(summary.body["problems"], json!([]), "{summary:?}");
+    start["id"] = json!(uuid::Uuid::now_v7());
+    start["seen"] = summary.body["seen"].clone();
+    let started = site.post(&promotions, start).await;
+    assert_eq!(started.status, 202, "{started:?}");
+    site.test.send_mail().await;
+
+    let live = "select count(*) from published_media";
+    assert_eq!(site.test.really(live).await, 2, "one in each environment");
+    let mut seen = Vec::new();
+    for file in &files {
+        seen.push(site.show(file).await["visibility"].clone());
+    }
+    assert_eq!(seen, ["public", "private", "private"]);
+}
+
 #[tokio::test]
 #[ignore = "needs PostgreSQL"]
 async fn the_trash_hides_a_file_and_gives_it_back() {

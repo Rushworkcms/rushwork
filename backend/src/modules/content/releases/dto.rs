@@ -82,6 +82,10 @@ pub enum FieldChange {
     Gone,
     /// The same field with other rules.
     Changed,
+    /// Websites get it under another key.
+    Renamed,
+    /// Its values are of another kind.
+    KindChanged,
 }
 
 #[derive(Debug, PartialEq, Serialize, ToSchema)]
@@ -93,8 +97,17 @@ pub struct ChangedField {
     /// Only in a summary, for a field that websites stop getting: how many published entries have a value for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filled_in: Option<i64>,
+    /// Only for `renamed`: the key that websites ask for until then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = "title")]
+    pub old_key: Option<String>,
+    /// Only for `renamed`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = "headline")]
+    pub new_key: Option<String>,
+    /// Where published entries there have its value.
     #[serde(skip)]
-    pub key: String,
+    pub slots: Vec<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]

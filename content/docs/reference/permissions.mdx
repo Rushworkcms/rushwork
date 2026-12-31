@@ -15,8 +15,9 @@ Owners hold all of them, and they alone can archive, delete and restore a projec
 - A change counts with the next click of each person. Nobody has to sign in again.
 - Owners need [two-step codes](/docs/account/two-step-codes). So does everyone whose role includes `project.settings.update`, `members.invite`, `members.remove` or `roles.manage`. The project stays closed to them until they turn them on.
 - An [app](/docs/build/apps) can hold only the permissions about content, types and files, and never more than the person who gives them has.
+- `types.publish` counts only together with `types.manage`. Someone with `types.manage` alone can prepare a [draft of a type](/docs/build/content-types) and check it, and somebody else publishes it.
 - `content.publish_production` and `keys.manage_production` count only together with `content.publish` and `keys.manage`. Moving a website to production or away from it needs `websites.manage` and both rights about keys.
-- A [release](/docs/build/releases) of types needs `types.manage`, and one of entries `content.publish`, both together with `content.read`. To production, each needs `content.publish` and `content.publish_production` as well.
+- A [release](/docs/build/releases) of types needs `types.publish`, and one of entries `content.publish`, both together with `content.read`. To production, each needs `content.publish` and `content.publish_production` as well.
 - `media.replace` changes a file that a website shows only together with `content.publish`, and for production with `content.publish_production`. The share picture of the project needs `project.settings.update`. Publishing makes files public without `media.open`.
 - For an app, a list of [environments](/docs/build/apps) takes the place of `content.publish_production`.
 - The last owner of a project cannot leave.
@@ -25,16 +26,16 @@ Owners hold all of them, and they alone can archive, delete and restore a projec
 
 Some permissions are of little use alone:
 
-| To let someone          | Give                                                                                                           |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Read everything         | `project.read`, `content.read`                                                                                 |
-| Write drafts            | The two above, `content.create`, `content.update`, `media.upload`, `media.edit`                                |
-| Look after the files    | `project.read`, `content.read`, `media.upload`, `media.edit`, `media.replace`, `media.open`, `media.delete`    |
-| Publish to staging      | The same, and `content.publish`                                                                                |
-| Put them online         | The same, `content.publish` and `content.publish_production`                                                   |
-| Approve texts of others | `project.read`, `content.read`, `content.review`                                                               |
-| Build the website       | `project.read`, `content.read`, `types.manage`, `websites.read`, `websites.manage`, `keys.read`, `keys.manage` |
-| Manage the team         | `project.read`, `members.read`, `members.invite`, `members.remove`, `roles.manage`                             |
+| To let someone          | Give                                                                                                                            |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Read everything         | `project.read`, `content.read`                                                                                                  |
+| Write drafts            | The two above, `content.create`, `content.update`, `media.upload`, `media.edit`                                                 |
+| Look after the files    | `project.read`, `content.read`, `media.upload`, `media.edit`, `media.replace`, `media.open`, `media.delete`                     |
+| Publish to staging      | The same, and `content.publish`                                                                                                 |
+| Put them online         | The same, `content.publish` and `content.publish_production`                                                                    |
+| Approve texts of others | `project.read`, `content.read`, `content.review`                                                                                |
+| Build the website       | `project.read`, `content.read`, `types.manage`, `types.publish`, `websites.read`, `websites.manage`, `keys.read`, `keys.manage` |
+| Manage the team         | `project.read`, `members.read`, `members.invite`, `members.remove`, `roles.manage`                                              |
 
 `project.read` opens the project itself. A role without it opens nothing.
 

@@ -1,16 +1,20 @@
 //! What is live, and in which environment. Scheduled work and people come through the same functions.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value};
 use sqlx::types::Json;
 use uuid::Uuid;
 
 use super::{
     document::{self, Checked, Problem, Purpose},
-    dto::{ContentType, EntryRow, Live},
+    dto::{ContentType, EntryRow, Field, Live},
     entries,
     reviews::{self, Version},
     shape::Schema,
+    stored::{self, Stored},
     types,
+    values::{self, View},
 };
 use crate::{
     error::Error,
@@ -107,7 +111,47 @@ pub fn deleted() -> Error {
 pub struct Types {
     pub newest: Schema,
     /// `None` when they are the same.
-    released: Option<Schema>,
+    released: Option<Released>,
+}
+
+struct Released {
+    own: Schema,
+    /// The same with the keys of the newest types, so that a problem names a field as editors know it.
+    named: Schema,
+}
+
+/// The same types with the keys that their fields have in the newest ones.
+pub(super) fn with_newest_keys(own: &Schema, newest: &Schema) -> Schema {
+    let mut named = own.clone();
+    for of in named.0.values_mut() {
+        let fields = newest.by_id(of.id).map(|of| &of.fields);
+        let names: BTreeMap<String, String> = of
+            .fields
+            .iter()
+            .filter_map(|field| {
+                let now = fields?.iter().find(|now| now.id == field.id)?;
+                Some((field.key.clone(), now.key.clone()))
+            })
+            .collect();
+        for field in &mut of.fields {
+            if let Some(now) = names.get(&field.key) {
+                field.key.clone_from(now);
+            }
+            if let Some(condition) = &mut field.settings.visible_when
+                && let Some(now) = names.get(&condition.field)
+            {
+                condition.field.clone_from(now);
+            }
+        }
+    }
+    named
+}
+
+impl Released {
+    fn new(own: Schema, newest: &Schema) -> Self {
+        let named = with_newest_keys(&own, newest);
+        Self { own, named }
+    }
 }
 
 impl Types {
@@ -116,13 +160,12 @@ impl Types {
         environment: EnvironmentId,
         kind: EnvironmentKind,
     ) -> Result<Self, Error> {
-        Ok(Self {
-            newest: types::schema(db).await?,
-            released: match kind {
-                EnvironmentKind::Development => None,
-                _ => Some(types::schema_in(db, environment, kind).await?),
-            },
-        })
+        let newest = types::schema(db).await?;
+        if kind == EnvironmentKind::Development {
+            return Ok(Self::same(newest));
+        }
+        let released = types::schema_in(db, environment, kind).await?;
+        Ok(Self::after(newest, released))
     }
 
     /// For development.
@@ -136,13 +179,19 @@ impl Types {
     /// For a release that brings its own.
     pub fn after(newest: Schema, released: Schema) -> Self {
         Self {
+            released: Some(Released::new(released, &newest)),
             newest,
-            released: Some(released),
         }
     }
 
     pub fn released(&self) -> &Schema {
-        self.released.as_ref().unwrap_or(&self.newest)
+        let released = self.released.as_ref();
+        released.map_or(&self.newest, |released| &released.own)
+    }
+
+    fn named(&self) -> &Schema {
+        let released = self.released.as_ref();
+        released.map_or(&self.newest, |released| &released.named)
     }
 }
 
@@ -157,7 +206,9 @@ pub fn not_released() -> Error {
 pub struct Ready {
     pub number: i32,
     pub main: bool,
+    /// Its keys are those of the newest types.
     pub checked: Checked,
+    pub document: Stored,
     /// Names of fields that are filled in and not released there.
     pub left_out: Vec<String>,
 }
@@ -167,29 +218,45 @@ pub fn fit(
     types: &Types,
     of: TypeId,
     number: i32,
-    mut values: Map<String, Value>,
+    mut stored: Stored,
     main: bool,
 ) -> Result<Ready, Error> {
     let newest = types.newest.by_id(of).ok_or(Error::Internal)?;
-    let released = types.released().by_id(of).ok_or_else(not_released)?;
+    let released = types.named().by_id(of).ok_or_else(not_released)?;
     let mut left_out = Vec::new();
+    // As editors see it, for the question who can put a problem right.
+    let now = types.released.as_ref();
+    let now = now.map(|_| stored.read(&types.newest, newest));
     if types.released.is_some() {
-        leave_out(types, (newest, released), &mut values, &mut left_out);
+        let mut problems = Vec::new();
+        let place = Place {
+            path: String::new(),
+            left_out: &mut left_out,
+            problems: &mut problems,
+        };
+        leave_out(types, (newest, released), stored.by_slot_mut(), place);
+        if !problems.is_empty() {
+            return Err(Error::InvalidContent(problems));
+        }
     }
-    match document::check(types.released(), released, &values, main, Purpose::Publish) {
+    let values = stored.read(types.named(), released);
+    match document::check(types.named(), released, &values, main, Purpose::Publish) {
         Ok(checked) => Ok(Ready {
             number,
             main,
+            document: Stored::write(types.named(), released, &checked.document),
             checked,
             left_out,
         }),
         Err(mut problems) => {
             // What is fine for the newest types cannot be put right in the entry, only with a release.
-            let own = document::check(&types.newest, newest, &values, main, Purpose::Publish);
+            let now = now.as_ref().unwrap_or(&values);
+            let own = document::check(&types.newest, newest, now, main, Purpose::Publish);
             let own = own.err().unwrap_or_default();
             for problem in &mut problems {
                 if !own.contains(problem) {
                     problem.problem = "not_released";
+                    problem.expected = None;
                 }
             }
             Err(Error::InvalidContent(problems))
@@ -197,40 +264,78 @@ pub fn fit(
     }
 }
 
-/// Takes away the values whose field the environment does not know, also inside components.
+/// Where `leave_out` is, and what it found so far.
+struct Place<'a> {
+    /// With `/` at its end, or empty for the document itself.
+    path: String,
+    left_out: &'a mut Vec<String>,
+    problems: &'a mut Vec<Problem>,
+}
+
+/// Takes away the values whose field the environment does not know, also inside components. Both know them by their slots.
+/// A value that was written after its field got another kind cannot go there before the type does.
 fn leave_out(
     types: &Types,
     (newest, released): (&ContentType, &ContentType),
     values: &mut Map<String, Value>,
-    left_out: &mut Vec<String>,
+    place: Place<'_>,
 ) {
-    values.retain(|key, _| {
-        let known = |of: &ContentType| of.fields.iter().any(|field| field.key == *key);
-        if known(released) || !known(newest) {
+    let Place {
+        path,
+        left_out,
+        problems,
+    } = place;
+    fn having<'a>(of: &'a ContentType, slot: &str) -> Option<&'a Field> {
+        let mut fields = of.fields.iter();
+        fields.find(|field| field.slots().any(|own| own == slot))
+    }
+    values.retain(|slot, value| {
+        let (None, Some(field)) = (having(released, slot), having(newest, slot)) else {
             return true;
+        };
+        if value.is_null() {
+            return false;
         }
-        let field = newest.fields.iter().find(|field| field.key == *key);
-        // Nobody misses a field that came and went between two releases.
-        if let Some(field) = field.filter(|field| field.active())
-            && !left_out.contains(&field.name)
-        {
+        if released.fields.iter().any(|known| known.id == field.id) {
+            problems.push(Problem::new(format!("{path}{}", field.key), "not_released"));
+        } else if field.active() && !left_out.contains(&field.name) {
+            // Nobody misses a field that came and went between two releases.
             left_out.push(field.name.clone());
         }
         false
     });
     for field in &released.fields {
         let allowed = field.shape.components();
-        let parts = match values.get_mut(&field.key) {
-            Some(Value::Array(parts)) if !allowed.is_empty() => parts.iter_mut().collect(),
-            Some(part) if !allowed.is_empty() => vec![part],
-            _ => Vec::new(),
-        };
-        for part in parts.into_iter().filter_map(Value::as_object_mut) {
-            let name = part.get("_type").and_then(Value::as_str);
-            let name = name.or(allowed.first().copied()).unwrap_or_default();
-            let (newest, released) = (types.newest.get(name), types.released().get(name));
-            if let (Some(newest), Some(released)) = (newest, released) {
-                leave_out(types, (newest, released), part, left_out);
+        if allowed.is_empty() {
+            continue;
+        }
+        for slot in field.slots() {
+            let Some(value) = values.get_mut(slot) else {
+                continue;
+            };
+            let listed = value.is_array();
+            let parts = match value {
+                Value::Array(parts) => parts.iter_mut().collect(),
+                part => vec![part],
+            };
+            for part in parts {
+                let name = stored::component(&allowed, part).unwrap_or_default();
+                let (newest, released) = (types.newest.get(name), types.named().get(name));
+                let key = part.get("_key").and_then(Value::as_str);
+                let below = match key.filter(|_| listed) {
+                    Some(key) => format!("{path}{}/{key}/", field.key),
+                    None => format!("{path}{}/", field.key),
+                };
+                let below = Place {
+                    path: below,
+                    left_out: &mut *left_out,
+                    problems: &mut *problems,
+                };
+                if let (Some(newest), Some(released), Some(part)) =
+                    (newest, released, part.as_object_mut())
+                {
+                    leave_out(types, (newest, released), part, below);
+                }
             }
         }
     }
@@ -306,10 +411,7 @@ pub async fn unknown_files(
             .is_some_and(|kind| shown.kinds.contains(kind))
     });
     Ok(unknown
-        .map(|shown| Problem {
-            path: shown.path.clone(),
-            problem: "unknown_file",
-        })
+        .map(|shown| Problem::new(shown.path.as_str(), "unknown_file"))
         .collect())
 }
 
@@ -346,10 +448,10 @@ pub async fn publish(
         .fetch_one(&mut **db)
         .await?;
         if taken {
-            return Err(Error::InvalidContent(vec![Problem {
-                path: path.clone(),
-                problem: "taken_live",
-            }]));
+            return Err(Error::InvalidContent(vec![Problem::new(
+                path.as_str(),
+                "taken_live",
+            )]));
         }
     }
     let of = types.newest.by_id(of).ok_or(Error::Internal)?;
@@ -362,21 +464,27 @@ pub async fn publish(
     .bind(new.language)
     .fetch_optional(&mut **db)
     .await?;
-    write(db, of, &new, &ready, before.flatten().as_deref()).await?;
+    let views = values::views(db, new.environment, new.kind).await?;
+    let before = before.flatten();
+    write(db, of, &new, &ready, (before.as_deref(), &views)).await?;
     Ok(ready.left_out)
 }
 
 /// Fails with `Error::NeedsMove` while a file is private and has no copy in the public bucket yet.
-/// The caller has checked everything, and holds the address. `before` is the one it had until now.
+/// The caller has checked everything, and holds the address. `before` is the one it had until now, and `views` are
+/// the environments that find it by its values.
 pub(super) async fn write(
     db: &mut ProjectDb,
     of: &ContentType,
     new: &Publication<'_>,
     ready: &Ready,
-    before: Option<&str>,
+    (before, views): (Option<&str>, &[View]),
 ) -> Result<(), Error> {
     let Ready {
-        number, checked, ..
+        number,
+        checked,
+        document,
+        ..
     } = ready;
     sqlx::query(
         "insert into published_documents (project_id, environment_id, entry_id, language, type_id, number, slug, document, published_by, left_out)
@@ -392,7 +500,7 @@ pub(super) async fn write(
     .bind(of.id)
     .bind(number)
     .bind(checked.slug.as_ref().map(|(_, slug)| slug))
-    .bind(Json(&checked.document))
+    .bind(Json(document))
     .bind(new.user)
     .bind(!ready.left_out.is_empty())
     .execute(&mut **db)
@@ -418,6 +526,16 @@ pub(super) async fn write(
     .bind(&files)
     .execute(&mut **db)
     .await?;
+    let place = values::Place {
+        entry: new.entry,
+        language: new.language,
+    };
+    let copy = (new.environment, of.id);
+    let taken = values::keep_copy(db, views, copy, place, (document, ready.main)).await?;
+    if !taken.is_empty() {
+        let problems = values::problems(of, &taken, "taken_live");
+        return Err(Error::InvalidContent(problems));
+    }
     // From here on websites show them.
     media::moves::open(db, &files).await?;
     let shared = if !ready.main && of.shares_address() {

@@ -82,9 +82,21 @@ For every later update, repeat these steps with the new version. Use this comman
 
 3. Ask for one entry with an API key, as in [Fetch content](/docs/build/fetch-content#read-a-list).
 
+## When this update brings drafts of content types
+
+Look into `backend/migrations`. If your version from before has no file `0019_type_versions.sql`, this update brings them. You have to do nothing, but some things are different afterwards:
+
+- Every content type that exists is version 1 of itself. Websites get the same answers as before.
+- Changes to fields wait in a draft until somebody publishes them. The older addresses of the API for single fields still publish at once.
+- Every role and app that has `types.manage` also gets `types.publish`. Take it away from those who should only prepare changes.
+- Rich texts open as blocks in the Studio. Websites get the earlier form until you choose another one under **API** in the settings of the field.
+- Nothing is prepared for filters yet. They work as before, and you can turn on **Filter and sort** where a filter is slow.
+
 ## Go back
 
 An older version cannot read tables that a newer one has changed. So going back means both: the older code and the backup from before.
+
+This is true for content as well. Versions before the one with drafts of content types find the value of a field by its API name. Once a field was renamed or got another kind, they would show it empty and could save over it.
 
 1. [Bring the database back](/docs/run/backup#the-database), steps 1 to 4. The files can stay as they are.
 

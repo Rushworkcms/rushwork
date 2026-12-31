@@ -507,7 +507,7 @@ test("a role holds the chosen permissions", async ({ page }) => {
 
 test("a website shows its record and asks again", async ({ page }) => {
   await signInAs(page, "owner");
-  await answerApi(page, { [`POST ${API}/websites/${id(40)}/check`]: [202, {}] });
+  await answerApi(page, { [`POST ${API}/websites/${id(40)}/check`]: [202, { checked_at: "2026-10-05T09:30:00Z" }] });
   await page.goto(`${SITE}/websites/${id(40)}`);
   await expect(page.getByText("_rushwork-challenge.www", { exact: true })).toBeVisible();
   await expect(page.getByText("_rushwork-challenge.www.example.com", { exact: true })).toBeVisible();
@@ -961,28 +961,39 @@ test("a hostname with one part gets its own words", async ({ page }) => {
   await expect(page.getByLabel("Hostname")).toBeFocused();
 });
 
-test("the folded sidebar of a project shows whole icons on a low screen", async ({ playwright, isMobile, baseURL }) => {
+test("the sidebar of a project stands still, and a menu takes its place on a low screen", async ({
+  playwright,
+  isMobile,
+  baseURL,
+}) => {
   test.skip(isMobile, "Phones have a menu instead");
   // Browsers for tests hide their scrollbars. Here they are what matters.
   const channel = process.env.PLAYWRIGHT_CHANNEL;
   const browser = await playwright.chromium.launch({ channel, ignoreDefaultArgs: ["--hide-scrollbars"] });
-  const page = await browser.newPage({ baseURL, viewport: { width: 1024, height: 600 } });
+  const page = await browser.newPage({ baseURL, viewport: { width: 1024, height: 684 } });
   await signInAs(page, "owner");
   await page.goto(SITE);
-  await page.getByRole("button", { name: "Wide sidebar" }).click();
-  await expect(page.locator("aside")).toHaveCSS("width", "64px");
-  const found = await page.locator("aside nav").evaluate((nav) => {
-    const area = nav.parentElement;
-    const edge = area.getBoundingClientRect().left + area.clientWidth;
-    const icons = [...nav.querySelectorAll("svg")].map((icon) => icon.getBoundingClientRect().right);
-    return {
-      upright: area.offsetWidth - area.clientWidth,
-      sideways: area.offsetHeight - area.clientHeight,
-      covered: Math.max(...icons) - edge,
-    };
-  });
+  const sidebar = page.locator("aside").first();
+  const measure = () =>
+    sidebar.evaluate((aside) => {
+      const parts = [...aside.querySelectorAll("a, button")].map((part) => part.getBoundingClientRect());
+      return {
+        extra: aside.scrollHeight - aside.clientHeight,
+        below: Math.max(...parts.map(({ bottom }) => bottom)) - innerHeight,
+        beside: Math.max(...parts.map(({ right }) => right)) - aside.getBoundingClientRect().right,
+      };
+    });
+  for (const width of ["248px", "64px"]) {
+    if (width === "64px") await page.getByRole("button", { name: "Wide sidebar" }).click();
+    await expect(sidebar).toHaveCSS("width", width);
+    const { extra, below, beside } = await measure();
+    expect(extra, width).toBe(0);
+    expect(below, width).toBeLessThanOrEqual(0);
+    expect(beside, width).toBeLessThanOrEqual(0);
+  }
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await expect(sidebar).toBeHidden();
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await expect(page.locator("#phone-menu").getByRole("link", { name: "Activity" })).toBeVisible();
   await browser.close();
-  expect(found.upright).toBeGreaterThan(0);
-  expect(found.sideways).toBe(0);
-  expect(found.covered).toBeLessThanOrEqual(0);
 });

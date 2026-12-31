@@ -273,6 +273,9 @@ impl Worker {
                 let storage = self.storage.as_ref();
                 content::releases::run::run(database, storage, project, release, job.tries).await?;
             }
+            Some(Task::RunTypeJob { project, of }) => {
+                content::jobs::run::run(database, project, of, job.tries).await?;
+            }
             Some(Task::SendWebhook { project, message }) => {
                 let sender = Sender {
                     database,

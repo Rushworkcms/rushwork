@@ -2,12 +2,18 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use sqlx::{PgPool, types::Json};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::dto::{EntriesQuery, EntryLanguage, EntryRow, Version};
+use super::{
+    document::Reference,
+    dto::{ContentType, EntriesQuery, EntryLanguage, EntryRow, Field, Version},
+    shape::Shape,
+    stored::Stored,
+    values,
+};
 use crate::{
     error::Error,
     middleware::client::Client,
@@ -16,7 +22,7 @@ use crate::{
         auth::domain::ids::UserId,
         projects::{
             access::ProjectDb,
-            ids::{EntryId, MediaId, ProjectId, TypeId},
+            ids::{EntryId, FieldId, MediaId, ProjectId, TypeId},
         },
         websites::dto::EnvironmentKind,
     },
@@ -277,8 +283,8 @@ pub async fn document(
     id: EntryId,
     language: &str,
     number: Option<i32>,
-) -> Result<Option<(i32, Map<String, Value>)>, Error> {
-    let row: Option<(i32, Json<Map<String, Value>>)> = sqlx::query_as(
+) -> Result<Option<(i32, Stored)>, Error> {
+    let row: Option<(i32, Json<Stored>)> = sqlx::query_as(
         "select number, document from entry_versions
          where project_id = $1 and entry_id = $2 and language = $3 and ($4::integer is null or number = $4)
          order by number desc limit 1",
@@ -332,18 +338,30 @@ pub struct NewVersion<'a> {
     pub of: TypeId,
     pub language: &'a str,
     pub number: i32,
-    pub document: &'a Map<String, Value>,
+    pub document: &'a Stored,
     pub title: Option<&'a str>,
     pub slug: Option<&'a str>,
-    pub references: &'a [Uuid],
+    pub references: &'a [Reference],
     pub media: &'a [Uuid],
+    /// Of its fields that can be found by their value.
+    pub values: &'a [values::Row],
     pub user: UserId,
 }
 
-/// Returns false when another entry of this type has the same address.
-pub async fn save(db: &mut ProjectDb, new: NewVersion<'_>) -> Result<bool, Error> {
+pub enum Saved {
+    Done,
+    /// Another entry of this type has the same address.
+    AddressTaken,
+    /// The paths of entries that another one has chosen already.
+    Chosen(Vec<String>),
+    /// Fields whose value another entry has, where no two may have the same.
+    Same(Vec<FieldId>),
+}
+
+/// After anything but `Done`, the caller has to give up the transaction.
+pub async fn save(db: &mut ProjectDb, new: NewVersion<'_>) -> Result<Saved, Error> {
     if !claim_slug(db, new.entry, new.of, new.language, new.slug).await? {
-        return Ok(false);
+        return Ok(Saved::AddressTaken);
     }
     sqlx::query(
         "insert into entry_versions (project_id, entry_id, language, number, document, saved_by) values ($1, $2, $3, $4, $5, $6)",
@@ -380,16 +398,43 @@ pub async fn save(db: &mut ProjectDb, new: NewVersion<'_>) -> Result<bool, Error
     .bind(new.language)
     .execute(&mut **db)
     .await?;
-    sqlx::query(
-        "insert into entry_references (project_id, entry_id, language, target_id) select $1, $2, $3, unnest($4::uuid[])
-         on conflict do nothing",
+    let targets: Vec<Uuid> = new.references.iter().map(|one| one.target).collect();
+    let fields: Vec<Uuid> = new.references.iter().map(|one| one.field.0).collect();
+    let once: Vec<bool> = new.references.iter().map(|one| one.once).collect();
+    // In one order, so that two saves never wait for each other. The index decides who was first (ASVS 2.3.4).
+    let taken: Vec<i32> = sqlx::query_scalar(
+        "with wanted as (
+             select * from unnest($4::uuid[], $5::uuid[], $6::boolean[]) with ordinality w (target_id, field_id, once, place)
+         ), added as (
+             insert into entry_references (project_id, entry_id, language, target_id, field_id, once, position)
+             select $1, $2, $3, target_id, field_id, once, place from wanted order by target_id, field_id, place
+             on conflict do nothing returning position
+         )
+         select place::integer from wanted where place not in (select position from added) order by place",
     )
     .bind(db.project)
     .bind(new.entry)
     .bind(new.language)
-    .bind(new.references)
-    .execute(&mut **db)
+    .bind(targets)
+    .bind(fields)
+    .bind(once)
+    .fetch_all(&mut **db)
     .await?;
+    if !taken.is_empty() {
+        let found = taken.into_iter().filter_map(|place| {
+            let place = usize::try_from(place).ok()?.checked_sub(1)?;
+            Some(new.references.get(place)?.path.clone())
+        });
+        return Ok(Saved::Chosen(found.collect()));
+    }
+    let place = values::Place {
+        entry: new.entry,
+        language: new.language,
+    };
+    let same = values::keep_draft(db, place, new.values).await?;
+    if !same.is_empty() {
+        return Ok(Saved::Same(same));
+    }
     sqlx::query(
         "delete from entry_media where project_id = $1 and entry_id = $2 and language = $3",
     )
@@ -415,7 +460,7 @@ pub async fn save(db: &mut ProjectDb, new: NewVersion<'_>) -> Result<bool, Error
     .bind(new.user)
     .execute(&mut **db)
     .await?;
-    Ok(true)
+    Ok(Saved::Done)
 }
 
 /// Two that want the same address wait for each other here, so the second one gets a clear answer.
@@ -457,7 +502,7 @@ async fn claim_slug(
         .await?)
 }
 
-/// Its addresses are free for others from now on. Returns when it will be erased.
+/// Its addresses and values are free for others from now on. Returns when it will be erased.
 pub async fn delete(
     db: &mut ProjectDb,
     id: EntryId,
@@ -468,6 +513,7 @@ pub async fn delete(
         .bind(id)
         .execute(&mut **db)
         .await?;
+    values::forget(db, id).await?;
     let erase_at = sqlx::query_scalar(
         "update entries set deleted_at = now(), deleted_by = $3, erase_at = now() + interval '30 days'
          where project_id = $1 and id = $2 returning erase_at",
@@ -480,13 +526,8 @@ pub async fn delete(
         .await?)
 }
 
-/// An address that somebody else took stays with them. The next save of this entry asks for a new one.
-pub async fn restore(
-    db: &mut ProjectDb,
-    id: EntryId,
-    of: TypeId,
-    slug_field: Option<&str>,
-) -> Result<(), Error> {
+/// An address or a value that somebody else took stays with them. The next save of this entry asks for a new one.
+pub async fn restore(db: &mut ProjectDb, id: EntryId, of: &ContentType) -> Result<(), Error> {
     sqlx::query(
         "update entries set deleted_at = null, deleted_by = null, erase_at = null where project_id = $1 and id = $2",
     )
@@ -494,23 +535,30 @@ pub async fn restore(
     .bind(id)
     .execute(&mut **db)
     .await?;
-    let Some(field) = slug_field else {
-        return Ok(());
-    };
-    let written = sqlx::query_scalar(
-        "select language from entry_languages where project_id = $1 and entry_id = $2",
+    let addresses = |field: &&Field| matches!(field.shape, Shape::Slug {});
+    let slot = of.fields.iter().find(addresses).map(|field| &field.slot);
+    let written = sqlx::query_as(
+        "select l.language, g.main from entry_languages l join languages g on g.project_id = l.project_id and g.code = l.language
+         where l.project_id = $1 and l.entry_id = $2",
     );
-    let written: Vec<String> = written
+    let written: Vec<(String, bool)> = written
         .bind(db.project)
         .bind(id)
         .fetch_all(&mut **db)
         .await?;
-    for language in written {
+    for (language, main) in written {
         let Some((_, document)) = document(db, id, &language, None).await? else {
             continue;
         };
-        let slug = document.get(field).and_then(Value::as_str);
-        if slug.is_some() && claim_slug(db, id, of, &language, slug).await? {
+        let place = values::Place {
+            entry: id,
+            language: &language,
+        };
+        let rows = values::rows(of, document.by_slot(), main, values::Of::Drafts);
+        values::restore_draft(db, place, &rows).await?;
+        let slug = slot.and_then(|slot| document.by_slot().get(slot));
+        let slug = slug.and_then(Value::as_str);
+        if slug.is_some() && claim_slug(db, id, of.id, &language, slug).await? {
             sqlx::query(
                 "update entry_languages set slug = $4 where project_id = $1 and entry_id = $2 and language = $3",
             )

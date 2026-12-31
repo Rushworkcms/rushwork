@@ -424,28 +424,23 @@ async fn a_language_holds_its_own_values_only() {
         .get(&format!("/entries/{entry}/document?language=de-CH"))
         .await;
     assert_eq!(empty.body["number"], 0);
-    let shared = site
-        .save(
-            &entry,
-            "de-CH",
-            0,
-            json!({ "headline": "Eins", "price": 4 }),
-        )
-        .await;
-    assert_eq!(
-        problems(&shared),
-        [("price".to_owned(), "main_language_only".to_owned())]
-    );
-    // The same address is fine in another language.
+    // The same address is fine in another language. What counts for all of them stays with the main one.
     let saved = site
         .save(
             &entry,
             "de-CH",
             0,
-            json!({ "headline": "Eins", "address": "one" }),
+            json!({ "headline": "Eins", "address": "one", "price": 4 }),
         )
         .await;
     assert_eq!(saved.status, 200, "{saved:?}");
+    let own = site
+        .get(&format!("/entries/{entry}/document?language=de-CH"))
+        .await;
+    assert_eq!(
+        own.body["document"],
+        json!({ "headline": "Eins", "address": "one" })
+    );
     let unknown = site.save(&entry, "fr", 0, json!({})).await;
     assert_eq!(unknown.body["error"]["fields"]["language"], "unknown");
     let read = site.get(&format!("/entries/{entry}")).await;
@@ -825,4 +820,459 @@ async fn nothing_links_to_an_entry_that_is_being_deleted() {
         problems(&save.await.unwrap()),
         [("related".to_owned(), "unknown_entry".to_owned())]
     );
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn each_change_of_a_type_is_kept_and_none_can_be_altered() {
+    let mut site = Site::new().await;
+    let note = site.add_type("collection", "note").await;
+    let versions = "select count(*) from type_versions v join content_types t on t.id = v.type_id where t.key = 'note'";
+    assert_eq!(site.test.really(versions).await, 0);
+    let text = json!({ "kind": "text" });
+    let first = site.field(&note, "first", text.clone(), json!({})).await;
+    let second = site.field(&note, "second", text.clone(), json!({})).await;
+    let path = format!("/fields/{first}");
+    let named = json!({ "name": "Better", "shape": text });
+    // The second time nothing is different.
+    for _ in 0..2 {
+        let changed = site.write("PATCH", &path, named.clone()).await;
+        assert_eq!(changed.status, 200, "{changed:?}");
+    }
+    assert_eq!(site.test.really(versions).await, 3);
+    for _ in 0..2 {
+        site.post(&format!("{path}/retire"), json!({})).await;
+    }
+    site.post(&format!("{path}/restore"), json!({})).await;
+    let order = json!({ "fields": [second, first] });
+    let ordered = site.post(&format!("/types/{note}/order"), order).await;
+    assert_eq!(ordered.status, 200, "{ordered:?}");
+    assert_eq!(site.test.really(versions).await, 6);
+    let newest = "select count(*) from type_versions v join content_types t on t.id = v.type_id and t.version = v.number
+        where t.key = 'note' and v.number = 6 and v.definition #>> '{fields,0,key}' = 'second' and v.published_by = t.changed_by
+        and v.hash = sha256(convert_to(v.definition::text, 'UTF8'))";
+    assert_eq!(site.test.really(newest).await, 1);
+
+    // No answer says where a value is stored, and nobody can choose it.
+    let all = site.get("/types").await;
+    assert!(!all.body.to_string().contains("slot"));
+    for name in ["slot", "earlier", "version"] {
+        let body = json!({ "key": "third", "name": "Third", "shape": text, name: "first" });
+        let refused = site.post(&format!("/types/{note}/fields"), body).await;
+        assert!(refused.status.is_client_error(), "{name} {refused:?}");
+    }
+
+    // Two hundred stay, and the server cannot delete one of those.
+    site.test
+        .as_owner(
+            "with old as (select v.* from type_versions v join content_types t on t.id = v.type_id where t.key = 'note' and v.number = 6),
+             more as (insert into type_versions (project_id, type_id, number, definition, hash)
+                 select project_id, type_id, number, definition, hash from (select project_id, type_id, definition, hash from old) o, generate_series(7, 250) number)
+             update content_types set version = 250 where key = 'note' returning 1",
+        )
+        .await;
+    site.post(&format!("{path}/retire"), json!({})).await;
+    let kept = "select count(*) from type_versions v join content_types t on t.id = v.type_id where t.key = 'note' and v.number between 52 and 251";
+    assert_eq!(site.test.really(kept).await, 200);
+    assert_eq!(site.test.really(versions).await, 200);
+
+    // Another project sees none of it, and can add nothing to it.
+    let other = site.owner.project("Other site").await;
+    site.test
+        .as_owner("insert into type_drafts (project_id, type_id, definition, based_on) select project_id, id, '{}', 1 from content_types returning 1")
+        .await;
+    let theirs = site
+        .test
+        .as_owner("select project_id::text from content_types where key = 'note'");
+    let theirs: String = sqlx::Row::get(&theirs.await[0], 0);
+    let mut db = site.test.database.begin().await.unwrap();
+    sqlx::query("select set_config('rushwork.project', (select id::text from projects where slug = $1), true)")
+        .bind(other)
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    for sql in [
+        "select 1 from type_versions",
+        "select 1 from type_drafts",
+        "update type_drafts set revision = 9",
+        "delete from type_drafts",
+        "delete from type_versions",
+    ] {
+        let done = sqlx::query(sql).execute(&mut *db).await.unwrap();
+        assert_eq!(done.rows_affected(), 0, "{sql}");
+    }
+    let foreign = sqlx::query("insert into type_versions (project_id, type_id, number, definition, hash) values ($1, $2, 900, '{}', sha256(''))")
+        .bind(uuid::Uuid::parse_str(&theirs).unwrap())
+        .bind(uuid::Uuid::parse_str(&note).unwrap())
+        .execute(&mut *db)
+        .await;
+    let altered = sqlx::query("update type_versions set definition = '{}'")
+        .execute(&site.test.database)
+        .await;
+    for refused in [foreign, altered] {
+        let error = refused.unwrap_err();
+        assert_eq!(error.as_database_error().unwrap().code().unwrap(), "42501");
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn names_of_javascript_are_refused() {
+    let mut site = Site::new().await;
+    let article = site.type_id("article").await;
+    let text = json!({ "kind": "text" });
+    for key in ["__proto__", "constructor", "prototype"] {
+        let field = site.try_field(&article, key, text.clone(), json!({})).await;
+        assert_eq!(field.body["error"]["fields"]["key"], "invalid_key", "{key}");
+        let body = json!({ "kind": "collection", "key": key, "name": "x" });
+        let of = site.post("/types", body).await;
+        assert_eq!(of.body["error"]["fields"]["key"], "invalid_key", "{key}");
+    }
+    // `types/new` is a page of the Studio.
+    let body = json!({ "kind": "collection", "key": "new", "name": "New" });
+    let of = site.post("/types", body).await;
+    assert_eq!(of.body["error"]["fields"]["key"], "invalid_key");
+    site.field(&article, "new", text, json!({})).await;
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn settings_have_to_fit_their_field() {
+    let mut site = Site::new().await;
+    let article = site.type_id("article").await;
+    let (text, number, tick) = (
+        json!({ "kind": "text", "shortest": 3 }),
+        json!({ "kind": "number" }),
+        json!({ "kind": "yes_no" }),
+    );
+    let link = json!({ "kind": "reference", "types": ["article"] });
+    let on_sale = json!({ "field": "on_sale", "is": true });
+    for (shape, settings, problem) in [
+        (&text, json!({ "default": "ab" }), ("default", "too_short")),
+        (
+            &number,
+            json!({ "default": "5" }),
+            ("default", "wrong_kind"),
+        ),
+        (
+            &link,
+            json!({ "default": "x" }),
+            ("default", "not_possible"),
+        ),
+        (&tick, json!({ "unit": "kg" }), ("unit", "not_possible")),
+        (
+            &tick,
+            json!({ "placeholder": "x" }),
+            ("placeholder", "not_possible"),
+        ),
+        (
+            &number,
+            json!({ "unit": "a".repeat(21) }),
+            ("unit", "too_long"),
+        ),
+        (
+            &text,
+            json!({ "visible_when": on_sale }),
+            ("visible_when", "unknown_field"),
+        ),
+        (
+            &text,
+            json!({ "visible_when": { "field": "price", "is": true } }),
+            ("visible_when", "not_possible"),
+        ),
+        (
+            &text,
+            json!({ "visible_when": { "field": "x", "is": true } }),
+            ("visible_when", "not_possible"),
+        ),
+    ] {
+        let answer = site
+            .try_field(
+                &article,
+                "x",
+                shape.clone(),
+                json!({ "settings": settings }),
+            )
+            .await;
+        assert_eq!(
+            answer.body["error"]["fields"][problem.0], problem.1,
+            "{answer:?}"
+        );
+    }
+    for wrong in [
+        json!({ "settings": { "color": "red" } }),
+        json!({ "settings": { "width": "third" } }),
+        json!({ "settings": { "visible_when": { "field": "price", "is": true, "run": "x" } } }),
+        json!({ "slot": "price" }),
+        json!({ "earlier": [] }),
+    ] {
+        let answer = site.try_field(&article, "x", text.clone(), wrong).await;
+        assert_eq!(answer.status, 422, "{answer:?}");
+    }
+    for shape in [
+        json!({ "kind": "text", "shortest": 9, "longest": 3 }),
+        json!({ "kind": "choice", "options": [{ "key": "a", "name": "A" }], "fewest": 1 }),
+        json!({ "kind": "decimal", "places": 7 }),
+        json!({ "kind": "decimal", "places": 2, "least": "1.234" }),
+        json!({ "kind": "rich_text", "largest_heading": 1 }),
+    ] {
+        let answer = site.try_field(&article, "x", shape, json!({})).await;
+        assert_eq!(
+            answer.body["error"]["fields"]["shape"], "invalid_limit",
+            "{answer:?}"
+        );
+    }
+    let pattern = json!({ "kind": "text", "pattern": { "matches": "(a", "help": "x" } });
+    let answer = site.try_field(&article, "x", pattern, json!({})).await;
+    assert_eq!(answer.body["error"]["fields"]["shape"], "invalid_pattern");
+
+    let sale = site
+        .field(
+            &article,
+            "on_sale",
+            tick,
+            json!({ "settings": { "default": false } }),
+        )
+        .await;
+    let shown = json!({ "settings": { "visible_when": on_sale, "section": " Price ", "width": "half", "unit": "" } });
+    let more = site.field(&article, "sale_price", number, shown).await;
+    let types = site.get("/types").await.body;
+    let fields = types["types"][0]["fields"].as_array().unwrap();
+    assert_eq!(
+        fields.last().unwrap()["settings"],
+        json!({ "section": "Price", "width": "half", "visible_when": on_sale })
+    );
+    // No field may lose the one that its condition asks.
+    let refused = site
+        .post(&format!("/fields/{sale}/retire"), json!({}))
+        .await;
+    expect(&refused, 409, "in_use");
+    // Settings that are not sent stay, and an empty one takes them away.
+    let body = json!({ "name": "Sale", "shape": { "kind": "number" } });
+    let path = format!("/fields/{more}");
+    let same = site.write("PATCH", &path, body.clone()).await;
+    let last = |answer: &Answer| {
+        answer.body["fields"].as_array().unwrap().last().unwrap()["settings"].clone()
+    };
+    assert_eq!(last(&same)["section"], "Price");
+    let mut body = body;
+    body["settings"] = json!({});
+    let empty = site.write("PATCH", &path, body).await;
+    assert_eq!(last(&empty), json!({}));
+    assert_eq!(
+        site.post(&format!("/fields/{sale}/retire"), json!({}))
+            .await
+            .status,
+        200
+    );
+    // Whether websites get the field would tell them the private value.
+    let hidden = json!({ "settings": { "private": true } });
+    let tick = json!({ "kind": "yes_no" });
+    site.field(&article, "secret", tick, hidden).await;
+    let on_secret = json!({ "field": "secret", "is": false });
+    let number = json!({ "kind": "number" });
+    let public = json!({ "settings": { "visible_when": on_secret } });
+    let answer = site
+        .try_field(&article, "hint", number.clone(), public)
+        .await;
+    assert_eq!(answer.body["error"]["fields"]["visible_when"], "private");
+    let private = json!({ "settings": { "visible_when": on_secret, "private": true } });
+    let answer = site.try_field(&article, "hint", number, private).await;
+    assert_eq!(answer.status, 201, "{answer:?}");
+
+    let kinds = site.get("/field-kinds").await;
+    assert_eq!(
+        kinds.body["kinds"].as_array().unwrap().len(),
+        17,
+        "{kinds:?}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_new_entry_starts_with_values() {
+    let mut site = Site::new().await;
+    let (article, quote) = (site.type_id("article").await, site.type_id("quote").await);
+    let starts = |value: Value| json!({ "settings": { "default": value } });
+    site.field(
+        &article,
+        "on_sale",
+        json!({ "kind": "yes_no" }),
+        starts(json!(false)),
+    )
+    .await;
+    site.field(
+        &article,
+        "weight",
+        json!({ "kind": "decimal", "places": 1 }),
+        starts(json!("2")),
+    )
+    .await;
+    site.field(
+        &quote,
+        "tone",
+        json!({ "kind": "text" }),
+        starts(json!("calm")),
+    )
+    .await;
+    let given = json!({ "headline": "One", "weight": null, "sections": [{ "_type": "quote", "text": "Said" }] });
+    let one = id(&site.article(given).await);
+    let two = id(&site.article(json!({})).await);
+    let read = async |site: &mut Site, entry: &str| {
+        let path = format!("/entries/{entry}/document?language=en");
+        site.get(&path).await.body["document"].clone()
+    };
+    let document = read(&mut site, &one).await;
+    assert_eq!(
+        (&document["on_sale"], document.get("weight")),
+        (&json!(false), None)
+    );
+    assert_eq!(document["sections"][0]["tone"], "calm");
+    assert_eq!(
+        read(&mut site, &two).await,
+        json!({ "on_sale": false, "weight": "2.0" })
+    );
+    // Later saves take what they get.
+    assert_eq!(
+        site.save(&two, "en", 1, json!({ "headline": "Two" }))
+            .await
+            .status,
+        200
+    );
+    assert_eq!(read(&mut site, &two).await, json!({ "headline": "Two" }));
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_check_saves_nothing() {
+    let mut site = Site::new().await;
+    let article = site.type_id("article").await;
+    let limited = json!({ "kind": "text", "shortest": 3, "pattern": { "matches": "[A-Z]+", "help": "Only capital letters." } });
+    site.field(&article, "code", limited, json!({ "required": true }))
+        .await;
+    let ask = |document: Value, publish: bool| json!({ "type": "article", "language": "en", "document": document, "publish": publish });
+    let nobody = "00000000-0000-0000-0000-000000000001";
+    for (document, publish, problems) in [
+        (json!({ "code": "ABC" }), true, json!([])),
+        (json!({}), false, json!([])),
+        (
+            json!({}),
+            true,
+            json!([{ "path": "code", "problem": "required" }]),
+        ),
+        (
+            json!({ "code": "AB" }),
+            false,
+            json!([{ "path": "code", "problem": "too_short", "expected": 3 }]),
+        ),
+        (
+            json!({ "code": "abc" }),
+            false,
+            json!([{ "path": "code", "problem": "pattern", "expected": "Only capital letters." }]),
+        ),
+        (
+            json!({ "related": [nobody] }),
+            false,
+            json!([{ "path": "related", "problem": "unknown_entry" }]),
+        ),
+    ] {
+        let answer = site.post("/entries/check", ask(document, publish)).await;
+        assert_eq!(answer.status, 200, "{answer:?}");
+        assert_eq!(answer.body["problems"], problems);
+    }
+    assert_eq!(site.test.really("select count(*) from entries").await, 0);
+    let answer = site
+        .post(
+            "/entries/check",
+            json!({ "type": "quote", "language": "en", "document": {} }),
+        )
+        .await;
+    expect(&answer, 422, "invalid_fields");
+    let answer = site
+        .post(
+            "/entries/check",
+            json!({ "type": "article", "language": "de", "document": {} }),
+        )
+        .await;
+    expect(&answer, 422, "invalid_fields");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_text_block_is_never_markup() {
+    let mut site = Site::new().await;
+    let article = site.type_id("article").await;
+    site.field(&article, "old", json!({ "kind": "rich_text" }), json!({}))
+        .await;
+    let shape = json!({ "kind": "rich_text", "form": "blocks", "blocks": ["header"] });
+    site.field(&article, "body", shape, json!({})).await;
+    let line = |words: &str| json!({ "type": "paragraph", "content": [{ "type": "text", "text": words }] });
+    let old = json!({ "type": "doc", "content": [line("<script>alert(1)</script>")] });
+    let entry = id(&site.article(json!({ "old": old, "body": old })).await);
+    let path = format!("/entries/{entry}/document?language=en");
+    let document = site.get(&path).await.body["document"].clone();
+    assert_eq!(document["old"], old, "scripts get the form that they know");
+    let words = json!([{ "text": "<script>alert(1)</script>" }]);
+    assert_eq!(document["body"]["blocks"][0]["data"]["text"], words);
+    let blocks = site.get(&format!("{path}&blocks=true")).await.body["document"].clone();
+    assert_eq!(blocks["old"]["blocks"], document["body"]["blocks"]);
+    // The same text in either form is the same version.
+    for same in [document.clone(), blocks.clone()] {
+        let answer = site.save(&entry, "en", 1, same).await;
+        assert_eq!(
+            (answer.status.as_u16(), &answer.body["number"]),
+            (200, &json!(1)),
+            "{answer:?}"
+        );
+    }
+    let html =
+        json!({ "blocks": [{ "id": "a", "type": "paragraph", "data": { "text": "<b>x</b>" } }] });
+    let answer = site.save(&entry, "en", 1, json!({ "body": html })).await;
+    assert_eq!(
+        problems(&answer),
+        [("body/a".to_owned(), "wrong_block".to_owned())]
+    );
+}
+
+/// What an entry holds from before texts had blocks.
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn an_earlier_text_opens_as_blocks_and_is_not_rewritten() {
+    let mut site = Site::new().await;
+    let article = site.type_id("article").await;
+    site.field(&article, "body", json!({ "kind": "rich_text" }), json!({}))
+        .await;
+    let entry = id(&site.article(json!({ "headline": "One" })).await);
+    let count = site
+        .test
+        .as_owner(
+            r#"with changed as (update entry_versions set document = document || '{"body": {"type": "doc", "content": [
+                {"type": "bulletList", "content": [{"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Hello"}]}]}]}]}}'
+             returning 1) select count(*) from changed"#,
+        )
+        .await;
+    assert_eq!(count.len(), 1);
+    let path = format!("/entries/{entry}/document?language=en");
+    let old = site.get(&path).await.body["document"].clone();
+    assert_eq!(old["body"]["type"], "doc");
+    let opened = site.get(&format!("{path}&blocks=true")).await;
+    assert_eq!(opened.body["earlier_texts"], true, "{opened:?}");
+    let blocks = opened.body["document"].clone();
+    assert_eq!(
+        blocks["body"]["blocks"][0]["data"]["items"][0]["content"][0]["text"],
+        "Hello"
+    );
+    for same in [old, blocks.clone()] {
+        let answer = site.save(&entry, "en", 1, same).await;
+        assert_eq!(answer.body["number"], 1, "{answer:?}");
+    }
+    let mut changed = blocks;
+    changed["headline"] = json!("Two");
+    let saved = site.save(&entry, "en", 1, changed).await;
+    assert_eq!(saved.body["number"], 2);
+    assert_eq!(saved.body["earlier_texts"], false);
+    let opened = site.get(&format!("{path}&blocks=true")).await;
+    assert_eq!(opened.body["earlier_texts"], false, "{opened:?}");
+    let kept = r#"select count(*) from entry_versions where (number = 1 and document -> 'body' ? 'type') or (number = 2 and document -> 'body' ? 'blocks')"#;
+    assert_eq!(site.test.really(kept).await, 2);
 }

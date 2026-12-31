@@ -684,8 +684,10 @@ async fn a_release_needs_the_right_for_each_part() {
     let staging = format!("{}{staging}", site.base);
     for (number, (rights, may)) in [
         (vec!["content.read"], [false; 4]),
+        (vec!["content.read", "types.manage"], [false; 4]),
+        (vec!["content.read", "types.publish"], [false; 4]),
         (
-            vec!["content.read", "types.manage"],
+            vec!["content.read", "types.manage", "types.publish"],
             [false, false, true, false],
         ),
         (
@@ -701,7 +703,12 @@ async fn a_release_needs_the_right_for_each_part() {
             [false, true, false, true],
         ),
         (
-            vec!["content.read", "content.publish", "types.manage"],
+            vec![
+                "content.read",
+                "content.publish",
+                "types.manage",
+                "types.publish",
+            ],
             [false, false, true, true],
         ),
         (
@@ -710,6 +717,7 @@ async fn a_release_needs_the_right_for_each_part() {
                 "content.publish",
                 "content.publish_production",
                 "types.manage",
+                "types.publish",
             ],
             [true; 4],
         ),
@@ -744,7 +752,7 @@ async fn a_release_needs_the_right_for_each_part() {
         assert_eq!(list.status, 200, "{list:?}");
     }
     // Whoever may publish and change types, but reads nothing, learns no title this way.
-    let rights = ["types.manage", "content.publish"];
+    let rights = ["types.manage", "types.publish", "content.publish"];
     let (mut blind, _) = site.person("blind@example.com", &rights).await;
     for body in [&types, &entries] {
         let refused = blind.post(&format!("{staging}/check"), body.clone()).await;
@@ -770,6 +778,7 @@ async fn a_release_asks_for_rights_again() {
         "content.publish",
         "content.publish_production",
         "types.manage",
+        "types.publish",
     ];
     let (mut person, role) = site.person("publisher@example.com", &rights).await;
     let user = person.me().await;
@@ -811,6 +820,7 @@ async fn a_release_asks_for_rights_again() {
                 "content.read",
                 "content.publish",
                 "content.publish_production",
+                "types.manage",
             ],
         ),
     ] {
@@ -953,7 +963,7 @@ async fn two_entries_can_swap_their_addresses() {
 async fn an_app_releases_only_where_it_may() {
     let mut site = Site::fresh().await;
     let (article, entry) = (site.article.clone(), site.article("First").await);
-    let app = json!({ "name": "Deploy", "permissions": ["content.read", "content.publish", "types.manage"], "environments": ["staging"] });
+    let app = json!({ "name": "Deploy", "permissions": ["content.read", "content.publish", "types.manage", "types.publish"], "environments": ["staging"] });
     let made = site.post("/apps", app).await;
     assert_eq!(made.status, 201, "{made:?}");
     let token = text(&made.body["token"]);
@@ -989,7 +999,7 @@ async fn an_app_releases_only_where_it_may() {
     // It loses staging before the worker comes.
     let id = run(&mut site, &types).await;
     let path = format!("/apps/{}", text(&made.body["app"]["id"]));
-    let less = |environments: Value| json!({ "name": "Deploy", "permissions": ["content.read", "content.publish", "types.manage"], "environments": environments });
+    let less = |environments: Value| json!({ "name": "Deploy", "permissions": ["content.read", "content.publish", "types.manage", "types.publish"], "environments": environments });
     let changed = site
         .write("PATCH", &path, less(json!(["development"])))
         .await;
@@ -1166,6 +1176,9 @@ async fn an_old_release_says_what_it_did_until_the_project_is_erased() {
     let older = site.get("/releases?before=2").await.body;
     assert_eq!(older["releases"][0]["number"], 1);
 
+    let draft = "insert into type_drafts (project_id, type_id, definition, based_on) select project_id, id, '{}', version from content_types returning 1";
+    assert_eq!(site.test.as_owner(draft).await.len(), 1);
+    assert!(site.test.really("select count(*) from type_versions").await > 0);
     let name = json!({ "name": "Example site" });
     let deleted = site.write("DELETE", "", name).await;
     assert_eq!(deleted.status, 200, "{deleted:?}");
@@ -1174,6 +1187,6 @@ async fn an_old_release_says_what_it_did_until_the_project_is_erased() {
     let run = "update outbox_jobs set run_at = now() where kind = 'erase_project' returning 1";
     site.test.as_owner(run).await;
     site.test.send_mail().await;
-    let left = "select (select count(*) from projects) + (select count(*) from releases) + (select count(*) from release_items) + (select count(*) from environment_types)";
+    let left = "select (select count(*) from projects) + (select count(*) from releases) + (select count(*) from release_items) + (select count(*) from environment_types) + (select count(*) from type_versions) + (select count(*) from type_drafts)";
     assert_eq!(site.test.really(left).await, 0);
 }

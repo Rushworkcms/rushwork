@@ -296,7 +296,7 @@ test("an app that can do more than you keeps its token", async ({ page }) => {
 test("a type can ask for a review", async ({ page }) => {
   await signInAs(page, "owner");
   const sent = await answerApi(page, { [`PATCH ${SITE}/types/${id(105)}`]: [200, {}] });
-  await page.goto(`${SITE}/types/notice`);
+  await page.goto(`${SITE}/types/notice/settings`);
   const box = page.getByRole("checkbox", { name: /Needs a review/ });
   await expect(box).toBeChecked();
   await box.uncheck();

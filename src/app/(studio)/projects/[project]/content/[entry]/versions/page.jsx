@@ -13,12 +13,12 @@ export default async function VersionsPage({ params, searchParams }) {
     types: "/types",
     entry: ({ entry }) => `/entries/${segment(entry)}`,
     list: ({ entry }) => `/entries/${segment(entry)}/versions?${of}${before ? `&before=${segment(before)}` : ""}`,
-    newest: ({ entry }) => `/entries/${segment(entry)}/document?${of}`,
+    newest: ({ entry }) => `/entries/${segment(entry)}/document?${of}&blocks=true`,
   };
   return projectPage(params, "content", reads, async ({ types, list, entry, newest, ...data }) => {
     if (!newest.number) notFound();
     const wanted = number ?? newest.number;
-    const at = `/entries/${entry.id}/document?${of}&number=${segment(wanted)}`;
+    const at = `/entries/${entry.id}/document?${of}&blocks=true&number=${segment(wanted)}`;
     const chosen =
       String(wanted) === String(newest.number) ? { data: newest } : await readProject(data.project.slug, at);
     if (chosen.refused) notFound();

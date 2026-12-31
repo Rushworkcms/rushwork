@@ -16,9 +16,10 @@ use crate::{
         audit::{self, Action},
         auth::domain::ids::UserId,
         content::{
-            entries,
+            changes, drafts, entries,
+            jobs::{self, store::NewJob},
             publishing::{self, Publication, Wanted},
-            types,
+            types, values,
         },
         media::moves,
         projects::{
@@ -141,13 +142,37 @@ async fn write(
     // All files at once, so the copies are made in one go.
     moves::open(db, &checked.files).await?;
     if !work.types.is_empty() && work.to.kind != EnvironmentKind::Development {
+        let before = types::schema_in(db, work.to.id, work.to.kind).await?;
         types::release(db, work.to.id, id, by, checked.types.released()).await?;
+        for new in &work.types {
+            // The release may move only the type, and leave entries there that hold a value from before.
+            let old = before.by_id(new.id);
+            let private = old.map(|old| changes::newly_private(new, old));
+            let private = private.unwrap_or_default();
+            if let Some(work) = drafts::take_out(db, work.to.id, new, &private).await? {
+                let new = NewJob {
+                    of: new.id,
+                    version: new.version,
+                    work,
+                    by,
+                };
+                jobs::store::add(db, new).await?;
+            }
+            let place = (work.to.id, work.to.kind);
+            let released = checked.types.released().by_id(new.id);
+            let released = released.ok_or(Error::Internal)?;
+            values::settle(db, place, old, (released, new.version), by).await?;
+        }
     }
     // They are sorted, so two releases take them in the same order.
     for (of, language, slug) in &checked.addresses {
         entries::hold_slug(db, TypeId(*of), language, slug).await?;
     }
     let before = store::free_addresses(db, work.to.id, &work.entries).await?;
+    let moving = work.entries.iter();
+    let moving = moving.map(|one| (EntryId(one.entry), one.language.as_str()));
+    values::free_copies(db, work.to.id, &moving.collect::<Vec<_>>()).await?;
+    let views = values::views(db, work.to.id, work.to.kind).await?;
     let languages = types::languages(db).await?;
     let main = languages.into_iter().find(|language| language.main);
     let main = main.ok_or(Error::Internal)?.code;
@@ -169,7 +194,7 @@ async fn write(
             };
             let of = checked.types.newest.by_id(of).ok_or(Error::Internal)?;
             let before = before.get(&place).map(String::as_str);
-            publishing::write(db, of, &new, &ready, before).await?;
+            publishing::write(db, of, &new, &ready, (before, &views)).await?;
         }
     }
     Ok(())

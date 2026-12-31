@@ -119,6 +119,11 @@
     }
   }
 }
+/* The heading of a group and the row of a page, so that 18 rows and 4 headings fill the window and never more. */
+@utility still-rows {
+  --group: clamp(20px, 3.6dvh, 38px);
+  --row-height: clamp(26px, calc((100dvh - 116px - 4 * var(--group)) / 18), 40px);
+}
 @utility page-full {
   --edge: 16px;
   @media (width >= 48rem) {
@@ -128,6 +133,11 @@
 
 /* The wide layout has room for a list and its details from here. */
 @custom-variant beside (@media (width >= 1400px));
+/* Below this height the kinds of fields do not fit beside the list without a scrollbar. */
+@custom-variant tall (@media (height >= 744px));
+/* The sidebar needs this much for all its rows. With less room, the menu button takes its place. */
+@custom-variant sidebar (@media (width >= 48rem) and (height >= 684px));
+@custom-variant no-sidebar (@media not ((width >= 48rem) and (height >= 684px)));
 
 @layer base {
   * {
@@ -163,6 +173,10 @@
     font-size: 0.9em;
     overflow-wrap: anywhere;
   }
+  /* Here a word would make its column so narrow that it breaks in the middle. */
+  td .docs-code {
+    overflow-wrap: break-word;
+  }
   :not(pre) > .docs-code {
     border-radius: 6px;
     background: var(--subtle);
@@ -175,68 +189,221 @@
     color: var(--success);
   }
 
-  /* Rich text in the editor. The first rules are what ProseMirror needs to work. */
-  .rich-text {
+  /* A text made of blocks, in the editor and where it is only read. */
+  .rt-area {
+    padding: 12px 20px 4px 84px;
+    font-size: 15px;
+    line-height: 1.65;
+  }
+  .rt-reading {
+    padding-left: 20px;
+    padding-bottom: 12px;
+  }
+  .rt-block {
     position: relative;
-    white-space: break-spaces;
+    padding: 5px 0;
+    outline: none;
+  }
+  .rt-text {
+    white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font-variant-ligatures: none;
+    outline: none;
   }
-  .rich-text > * + * {
-    margin-top: 12px;
-  }
-  .rich-text h2,
-  .rich-text h3,
-  .rich-text h4 {
+  .rt-area b {
     font-weight: 600;
   }
-  .rich-text h2 {
-    font-size: 20px;
-    line-height: 1.3;
-  }
-  .rich-text h3 {
-    font-size: 16px;
-  }
-  .rich-text ul,
-  .rich-text ol {
-    padding-left: 24px;
-  }
-  .rich-text ul {
-    list-style: disc;
-  }
-  .rich-text ol {
-    list-style: decimal;
-  }
-  .rich-text blockquote {
-    border-left: 2px solid var(--control);
-    padding-left: 14px;
-  }
-  .rich-text a {
+  .rt-area a {
     text-decoration: underline;
     text-underline-offset: 3px;
   }
-  .rich-text code {
-    font-family: var(--font-mono);
-    font-size: 0.93em;
-  }
-  .rich-text :not(pre) > code {
+  .rt-area code {
     border-radius: 6px;
     background: var(--selected);
     padding: 1px 5px;
+    font-family: var(--font-mono);
+    font-size: 13px;
   }
-  .rich-text pre {
+  .rt-heading-2,
+  .rt-heading-3,
+  .rt-heading-4 {
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .rt-heading-2 {
+    padding-top: 8px;
+    font-size: 20px;
+  }
+  .rt-heading-3 {
+    padding-top: 6px;
+    font-size: 17px;
+  }
+  .rt-heading-4 {
+    padding-top: 4px;
+  }
+  .rt-list {
+    padding-left: 22px;
+  }
+  .rt-unordered {
+    list-style: disc;
+  }
+  .rt-ordered {
+    list-style: decimal;
+  }
+  .rt-checklist {
+    list-style: none;
+    padding-left: 0;
+  }
+  .rt-checklist .rt-list {
+    padding-left: 28px;
+  }
+  .rt-list li {
+    padding: 2px 0 2px 4px;
+  }
+  .rt-checklist > li {
+    padding-left: 0;
+  }
+  .rt-checklist > li > .rt-item {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    gap: 12px;
+  }
+  .rt-item > input {
+    width: 16px;
+    height: 16px;
+    margin-top: 4px;
+    accent-color: var(--foreground);
+  }
+  .rt-quote {
+    position: relative;
+    padding: 4px 0 4px 32px;
+  }
+  .rt-caption {
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .rt-table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .rt-table th,
+  .rt-table td {
+    border: 1px solid var(--control);
+    padding: 8px 10px;
+    text-align: left;
+    vertical-align: top;
+    font-weight: 400;
+    overflow-wrap: anywhere;
+  }
+  .rt-table th {
+    background: var(--background);
+    font-weight: 500;
+  }
+  .rt-code {
+    display: block;
+    width: 100%;
+    resize: vertical;
+    border: 1px solid var(--line);
     border-radius: 6px;
     background: var(--background);
-    padding: 10px 12px;
+    padding: 12px 14px;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 1.6;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
-  .rich-text hr {
+  textarea.rt-code:focus {
+    border-color: var(--control);
+    outline: none;
+  }
+  .rt-area hr {
+    margin: 12px 0;
     border-color: var(--control);
   }
-  .rich-text .ProseMirror-selectednode {
+  .rt-block:focus-visible {
+    border-radius: 6px;
     outline: 2px solid var(--control);
   }
-  .rich-text .ProseMirror-gapcursor {
-    display: none;
+
+  /* The two buttons at the left of a block. A narrow writing area has a row of buttons below the block instead. */
+  .rt-tools {
+    position: absolute;
+    top: 3px;
+    left: -72px;
+    display: flex;
+    opacity: 0;
   }
+  .rt-block:hover > .rt-tools,
+  .rt-block:focus-within > .rt-tools {
+    opacity: 1;
+  }
+  .rt-picture + .rt-caption {
+    margin-top: 8px;
+  }
+  /* A placeholder stands in the line that is being written, and in a text that has no word yet. */
+  .rt-text[data-blank]:focus::before,
+  .ce-block:only-child .rt-text[data-blank]::before,
+  .rt-caption[data-blank]::before,
+  .rt-quote .rt-text[data-blank]::before,
+  .rt-heading-2[data-blank]::before,
+  .rt-heading-3[data-blank]::before,
+  .rt-heading-4[data-blank]::before {
+    content: attr(data-placeholder);
+    float: left;
+    height: 0;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  @container writing (max-width: 519px) {
+    .rt-area {
+      padding: 8px 12px 4px;
+    }
+    .rt-tools {
+      display: none;
+    }
+  }
+}
+
+/* Editor.js adds its own look outside of every layer. These rules take it back. Its menus are never used. */
+.rt-area .codex-editor {
+  z-index: auto;
+}
+.rt-area .codex-editor__redactor {
+  margin: 0;
+  padding: 0;
+}
+.rt-area .codex-editor__loader,
+.rt-area .ce-toolbar,
+.rt-area .ce-inline-toolbar {
+  display: none;
+}
+.rt-area .codex-editor .ce-block__content {
+  max-width: none;
+  background: none;
+}
+.rt-area .codex-editor .ce-block--selected .ce-block__content {
+  background: var(--selected);
+}
+.rt-area .codex-editor path {
+  stroke: none;
+}
+.rt-area .codex-editor ::selection {
+  background-color: var(--selected);
+}
+/* Editor.js gives every empty part a line of its own. The places for our buttons are empty most of the time. */
+.rt-area .codex-editor__redactor [contenteditable="false"]:empty::after {
+  content: none;
+}
+.rt-area .codex-editor [contenteditable="true"][data-empty]::before {
+  color: var(--muted);
+}
+/* This class marks the page for the time of one key. See engine.js. */
+body.codex-editor {
+  position: static;
+  z-index: auto;
 }

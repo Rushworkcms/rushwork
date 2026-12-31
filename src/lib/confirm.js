@@ -22,3 +22,6 @@ export const confirmAt = (at) => `/account/security/confirm?at=${encodeURICompon
 
 export const mayReturnTo = (path) =>
   /^(\/account\/security|\/(projects|installation)(\/[\w/-]+)?)(\?ask=[\w-]+)?$/.test(path);
+
+/** Where "Back without a change" leads. A page that asks before it shows anything would only send the person here again, so its list comes instead. */
+export const backFrom = (at) => at.split("?")[0].replace(/\/(new|[^/]+\/limits)$/, "");

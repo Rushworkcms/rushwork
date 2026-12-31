@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Map, Value};
 use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -13,7 +12,10 @@ use crate::{
     error::Error,
     modules::{
         auth::domain::ids::UserId,
-        content::dto::ContentType,
+        content::{
+            dto::ContentType,
+            stored::{Stored, TypeCopy},
+        },
         projects::{
             access::ProjectDb,
             ids::{EntryId, EnvironmentId, ReleaseId},
@@ -117,14 +119,12 @@ pub async fn moving(
         .await?)
 }
 
-type Document = Map<String, Value>;
-
 /// By entry and language. One that was erased meanwhile is missing.
 pub async fn documents(
     db: &mut ProjectDb,
     moving: &[Moving],
-) -> Result<BTreeMap<(Uuid, String), Document>, Error> {
-    let rows: Vec<(Uuid, String, Json<Document>)> = sqlx::query_as(
+) -> Result<BTreeMap<(Uuid, String), Stored>, Error> {
+    let rows: Vec<(Uuid, String, Json<Stored>)> = sqlx::query_as(
         "select v.entry_id, v.language, v.document from unnest($2::uuid[], $3::text[], $4::integer[]) w (entry, language, number)
          join entry_versions v on v.project_id = $1 and v.entry_id = w.entry and v.language = w.language and v.number = w.number",
     )
@@ -162,7 +162,9 @@ pub async fn approvals(
     let rows: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
         "select r.entry_id, r.language, a.name from unnest($2::uuid[], $3::text[], $4::integer[]) w (entry, language, number)
          join reviews r on r.project_id = $1 and r.entry_id = w.entry and r.language = w.language and r.number = w.number
-         left join actors a on a.id = r.decided_by where r.state = 'approved'",
+         join entries e on e.project_id = r.project_id and e.id = r.entry_id
+         join content_types t on t.project_id = e.project_id and t.id = e.type_id
+         left join actors a on a.id = r.decided_by where r.state = 'approved' and r.values_changed_in = t.values_changed_in",
     )
     .bind(db.project)
     .bind(moving.iter().map(|one| one.entry).collect::<Vec<_>>())
@@ -274,17 +276,18 @@ pub async fn filled_in(
     db: &mut ProjectDb,
     environment: EnvironmentId,
     of: &str,
-    field: &str,
+    slots: &[String],
 ) -> Result<i64, Error> {
     let count = sqlx::query_scalar(
         "select count(distinct p.entry_id) from published_documents p join content_types t on t.project_id = p.project_id and t.id = p.type_id
-         where p.project_id = $1 and p.environment_id = $2 and t.key = $3 and p.document ? $4",
+         where p.project_id = $1 and p.environment_id = $2 and t.key = $3
+           and exists (select 1 from unnest($4::text[]) slot where jsonb_typeof(p.document -> slot) <> 'null')",
     );
     Ok(count
         .bind(db.project)
         .bind(environment)
         .bind(of)
-        .bind(field)
+        .bind(slots)
         .fetch_one(&mut **db)
         .await?)
 }
@@ -319,7 +322,12 @@ pub async fn add(
     .bind(db.project)
     .bind(id)
     .bind(work.types.iter().map(|of| of.id.0).collect::<Vec<_>>())
-    .bind(work.types.iter().map(Json).collect::<Vec<_>>())
+    .bind(
+        work.types
+            .iter()
+            .map(|of| Json(TypeCopy::from(of)))
+            .collect::<Vec<_>>(),
+    )
     .execute(&mut **db)
     .await?;
     let moving = &work.entries;
@@ -385,14 +393,14 @@ pub async fn problems(db: &mut ProjectDb, id: ReleaseId) -> Result<Vec<ReleasePr
 
 /// The types as they were when the release was started.
 pub async fn types(db: &mut ProjectDb, id: ReleaseId) -> Result<Vec<ContentType>, Error> {
-    let types: Vec<Json<ContentType>> = sqlx::query_scalar(
+    let types: Vec<Json<TypeCopy>> = sqlx::query_scalar(
         "select definition from release_items where project_id = $1 and release_id = $2 and type_id is not null order by place",
     )
     .bind(db.project)
     .bind(id)
     .fetch_all(&mut **db)
     .await?;
-    Ok(types.into_iter().map(|of| of.0).collect())
+    Ok(types.into_iter().map(|of| of.0.into()).collect())
 }
 
 /// `before` is empty and `published_at` means nothing here. Only a summary shows them.

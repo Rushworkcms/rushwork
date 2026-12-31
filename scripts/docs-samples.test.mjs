@@ -97,33 +97,33 @@ test("content is read with the key, and nothing is null", async () => {
   await assert.rejects(rushwork("content/bad"), /500/);
 });
 
-test("rich text shows every node, and a script stays text", () => {
-  const { RichText } = sample("build/fetch-content", "components/rich-text.jsx");
-  const text = (text, ...marks) => ({ type: "text", text, marks: marks.length ? marks : undefined });
-  const node = (type, attrs, ...content) => ({ type, attrs, content });
-  const tree = node(
-    "doc",
-    undefined,
-    node("heading", { level: 2 }, text("Title")),
-    node(
-      "paragraph",
-      undefined,
-      text("both", { type: "bold" }, { type: "link", attrs: { href: "/map" } }),
-      { type: "hardBreak" },
-      text("<script>", { type: "italic" }),
-      text("x", { type: "strike" }),
-      text("y", { type: "code" }),
-    ),
-    node("orderedList", { start: 3 }, node("listItem", undefined, node("paragraph", undefined, text("Three")))),
-    node("bulletList", undefined, node("listItem", undefined, node("paragraph"))),
-    node("blockquote", undefined, node("paragraph", undefined, text("Quote"))),
-    node("codeBlock", { language: "js" }, text("1 < 2")),
-    { type: "horizontalRule" },
-  );
+test("rich text shows every block, and a script stays text", () => {
+  const { RichText } = sample("build/fetch-content", "components/rich-text.jsx", {
+    "@/components/picture": { Picture: ({ media }) => createElement("i", null, media.url) },
+  });
+  const text = (text, marks) => [{ text, ...marks }];
+  const item = (words, more) => ({ content: text(words), items: [], ...more });
+  const blocks = [
+    ["header", { level: 2, text: text("Title") }],
+    ["paragraph", { text: [...text("both", { bold: true, link: "/map" }), ...text("<script>", { italic: true })] }],
+    ["paragraph", { text: [...text("x", { strike: true }), ...text("y", { code: true })] }],
+    ["list", { style: "ordered", meta: { start: 3 }, items: [item("Three", { items: [item("Inside")] })] }],
+    ["list", { style: "checklist", items: [item("Done", { meta: { checked: true } }), item("Open")] }],
+    ["quote", { text: text("Quote"), caption: text("Someone") }],
+    ["image", { file: { url: "/boat.jpg" }, caption: [] }],
+    ["table", { withHeadings: true, content: [[text("Day")], [text("Monday")]] }],
+    ["code", { code: "1 < 2", language: "js" }],
+    ["delimiter", {}],
+    ["unknown", {}],
+  ].map(([type, data], index) => ({ id: String(index), type, data }));
   assert.equal(
-    renderToStaticMarkup(createElement(RichText, { node: tree })),
-    '<h2>Title</h2><p><a href="/map"><strong>both</strong></a><br/><em>&lt;script&gt;</em><s>x</s><code>y</code></p>' +
-      '<ol start="3"><li><p>Three</p></li></ol><ul><li><p></p></li></ul><blockquote><p>Quote</p></blockquote>' +
+    renderToStaticMarkup(createElement(RichText, { value: { blocks } })),
+    '<h2>Title</h2><p><a href="/map"><strong>both</strong></a><em>&lt;script&gt;</em></p><p><s>x</s><code>y</code></p>' +
+      '<ol start="3"><li>Three<ol><li>Inside</li></ol></li></ol>' +
+      '<ul><li><input type="checkbox" disabled="" checked=""/>Done</li><li><input type="checkbox" disabled=""/>Open</li></ul>' +
+      "<figure><blockquote>Quote</blockquote><figcaption>Someone</figcaption></figure>" +
+      "<figure><i>/boat.jpg</i></figure>" +
+      "<table><tbody><tr><th>Day</th></tr><tr><td>Monday</td></tr></tbody></table>" +
       "<pre><code>1 &lt; 2</code></pre><hr/>",
   );
 });
@@ -240,4 +240,10 @@ test("the browser example writes titles as text", async () => {
   const items = [];
   await showArticles({ append: (item) => items.push(item) });
   assert.deepEqual(items, [{ textContent: "<b>Boats</b>" }]);
+});
+
+test("the search shows words and no markdown", async () => {
+  const { plainWords } = await import("../src/lib/docs-words.js");
+  assert.equal(plainWords("| Status | Code |\n| --- | --- |\n| 409 | `in_use` or `a\\|b` |"), "409, in_use or a|b");
+  assert.equal(plainWords("Choose **Publish**, see [Plans](/docs/write/plan)."), "Choose Publish, see Plans.");
 });

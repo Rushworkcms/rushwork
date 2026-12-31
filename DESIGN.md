@@ -7,7 +7,7 @@
 **Data tables:** TanStack Table, when a table needs more than sorting and filtering
 **Icons:** Phosphor for interface actions. Logo and drawings are original
 **Animations:** CSS on inline SVG for loaders and empty states
-**Rich text:** Tiptap (with the content editor)
+**Rich text:** Editor.js core. Its toolbars and block tools are drawn here, with the controls of this document
 **Design philosophy:** Flat, cardless, content-first, line-framed SaaS interface.
 
 **Design Read:** a signed-in content tool for editors and developers, in a flat, cardless, line-framed style.
@@ -499,7 +499,14 @@ Do not use glowing indicators, gradients, or shadows.
 - Hide text labels, keep icons, and show tooltips.
 - Preserve active states.
 - Keep the logo and the account menu.
-- On a low screen the list scrolls. Its narrow scrollbar stands beside the icons and never covers them.
+
+### A menu that stands still
+
+The sidebar never scrolls.
+
+- It is shown from 768px wide and 684px high. A smaller window gets the menu button of the phones.
+- Rows share the height. They are 40px high where there is room, and less on a low screen, but never under 26px.
+- The last row ends above the account menu, so nothing is hidden behind it.
 
 ### Phones
 
@@ -725,6 +732,34 @@ The product's own drawing, used in the logo, beside signed-out pages, in loaders
 # 9. Content Screens
 
 Each is drawn before it is built. Lists are tables, blocks are rows divided by lines, and depth never adds boxes in boxes. Media has thumbnails as well, see section 22.
+
+## 9.1 Content types
+
+The approved canvas "Rushwork content types screens" is the reference.
+
+- One type has four address tabs: Fields, Versions, API, Settings. The tabs of a chosen field are General, Rules, Appearance, API.
+- **The builder** has a layout of its own, by the room it gets and not by the window:
+
+| Room         | Wide layout                                      | Centered layout                          |
+| ------------ | ------------------------------------------------ | ---------------------------------------- |
+| 1120px, more | Kinds 240px, fields, settings of the field 360px | One column, settings below the chosen row |
+| 760 to 1119px | Fields and settings 360px. "Add a field" opens the kinds in the page | The same |
+| Less         | One column, settings below the chosen row        | The same                                 |
+
+- Nothing is sent while somebody types. "Save draft" sends the whole draft, "Review changes" is the primary button, and "Publish version 4" is the only one in the review.
+- The review says in full sentences what changes, what it does to entries, and who reads it. A tick is asked only for what cannot be put right by publishing again.
+- A field is moved by its handle or by "Move up" and "Move down". Each move is said in a sentence: "Text moved to place 3 of 6."
+- After adding a field the focus is in its name. After removing one it is on the next field.
+- Private means private for websites, and the setting says so.
+
+## 9.2 Writing in blocks
+
+- Rich text is one column of blocks inside the page. It has no frame and no fixed toolbar.
+- The handle and the plus stand in the left margin of the block that is in use. On phones they stand above it.
+- Tools for chosen words stand in the line above their block. Nothing floats over the text.
+- "/" opens the list of blocks in the page, and a button does the same. Every tool works with the keyboard.
+- Somebody who cannot change an entry gets the drawn text, without the editor.
+- On phones the bar with "Save draft" is part of the page. From 768px it stays at the top.
 
 # 10. Preview
 

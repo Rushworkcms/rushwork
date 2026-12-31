@@ -173,6 +173,14 @@ test("a public key has no networks", async ({ page }) => {
   await expect(page.getByLabel("Allowed networks, optional")).toHaveCount(0);
 });
 
+test("whoever does not confirm comes back to the keys", async ({ page }) => {
+  await signInAs(page, "late");
+  await page.goto(`/account/security/confirm?at=${encodeURIComponent(`${SITE}/keys/new`)}`);
+  await expect(page.getByRole("link", { name: "Cancel" })).toHaveAttribute("href", `${SITE}/keys`);
+  await page.getByRole("link", { name: "Back without a change" }).click();
+  await expect(page).toHaveURL(`${SITE}/keys`);
+});
+
 test("the explorer sends a request without anyone seeing a key", async ({ page }) => {
   const problems = watchForProblems(page);
   await signInAs(page, "owner");
@@ -238,7 +246,7 @@ test("a wrong parameter is named at its field and in the answer", async ({ page 
   await button.click();
   await expect(page.getByText("422, a parameter is wrong")).toBeVisible();
   await expect(page.getByText("Notice has no field called headline.", { exact: true })).toBeVisible();
-  await expect(page.getByText("Notice has no field called headline. It has title.")).toBeVisible();
+  await expect(page.getByText("Notice has no field called headline. It has title and size.")).toBeVisible();
   await expect(fields).toBeFocused();
   await expect(page.getByText("The same from your own program")).toHaveCount(0);
   await expectNoProblems(page, "wrong parameter");
