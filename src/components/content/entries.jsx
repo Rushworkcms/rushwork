@@ -77,7 +77,7 @@ function Nothing({ project, base, types, filters }) {
     <div className="flex max-w-edge-600 flex-col items-start gap-5 px-edge py-6">
       <p className="text-muted">{text}</p>
       {to && (
-        <Button asChild variant="primary">
+        <Button asChild variant={types.length ? undefined : "primary"}>
           <Link href={to}>{words}</Link>
         </Button>
       )}

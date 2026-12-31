@@ -850,6 +850,7 @@ async fn the_delivery_role_reads_only_what_delivery_needs() {
             "content_types",
             "environment_types",
             "environments",
+            "field_indexes",
             "languages",
             "media",
             "project_limits",
@@ -857,6 +858,7 @@ async fn the_delivery_role_reads_only_what_delivery_needs() {
             "projects",
             "published_documents",
             "published_media",
+            "published_values",
             "websites"
         ]
     );

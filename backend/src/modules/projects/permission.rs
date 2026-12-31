@@ -53,6 +53,7 @@ permissions! {
     WebhooksManage = "webhooks.manage",
     AppsManage = "apps.manage",
     TypesManage = "types.manage",
+    TypesPublish = "types.publish",
     ContentRead = "content.read",
     ContentCreate = "content.create",
     ContentUpdate = "content.update",
@@ -85,6 +86,7 @@ impl Permission {
             self,
             ProjectRead
                 | TypesManage
+                | TypesPublish
                 | ContentRead
                 | ContentCreate
                 | ContentUpdate
@@ -136,6 +138,7 @@ pub const STARTING_ROLES: &[StartingRole] = &[
             WebhooksManage,
             AppsManage,
             TypesManage,
+            TypesPublish,
             ContentRead,
         ],
     },

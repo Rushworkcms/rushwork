@@ -46,7 +46,9 @@ An entry in use cannot be deleted. An entry that is only taken offline is left o
 
 ## Content types: changes keep old values
 
-A type can change while it has entries, but only in ways that never touch what is stored. A retired field keeps its values. A new limit counts at the next save, not backwards. A field can never turn into another kind, because "12 apples" is no number.
+A type has a draft and versions of its own. Changes wait in the draft until somebody has looked at what they do to the entries and publishes them. Development uses the new version at once, staging and production after a [release](/docs/build/releases).
+
+A type can change while it has entries, but only in ways that never touch what is stored. A field can get another API name, and its values come along. A retired field keeps its values. A new limit counts at the next save, not backwards. A field can get another kind only where its old values can be read as the new one. A number can become a decimal, but a picture cannot become a date. The old value stays stored, and is converted when somebody reads it.
 
 ## Delete: 30 days
 

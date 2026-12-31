@@ -14,7 +14,7 @@ import { factsOf, folderOptions } from "@/lib/media";
 import { generalProblem } from "@/lib/problems";
 
 /** Finds files by name or folder, or uploads new ones. Opens in place, and Escape closes it. */
-function Picker({ base, id, label, shape, mayUpload, without, onChoose, onClose }) {
+export function Picker({ base, id, label, shape, mayUpload, without, onChoose, onClose }) {
   const [query, setQuery] = useState("");
   const [folder, setFolder] = useState("");
   const [folders, setFolders] = useState([]);

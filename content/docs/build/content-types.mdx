@@ -3,7 +3,7 @@ title: Content types
 description: Describe your content once. Editors get a form for it, and the API gets a fixed structure.
 ---
 
-You need a role that includes "Change content types and fields".
+To prepare a type you need a role that includes "Prepare content types and fields, and read how entries are built". To publish it, the role also needs "Publish content types, and move them with a release".
 
 | Kind       | For                                                     |
 | ---------- | ------------------------------------------------------- |
@@ -15,11 +15,17 @@ You need a role that includes "Change content types and fields".
 
 1. Open **Content types** and choose **Create type**.
 
-2. Choose the kind and type a name. The API name comes from it. You can change it now, but not later, because websites use it.
+2. Choose the kind and type a name. The API name comes from it. You can change it now, but not later, because websites use it. If the project has a type already, **Start with** can copy its fields.
 
-3. Choose **Add field** for each value. [Field types](/docs/reference/field-types) lists every kind with its settings.
+3. Choose a kind in the list of fields for each value. In a narrow window, choose **Add a field** first. [Field types](/docs/reference/field-types) lists every kind with its settings.
+
+4. The settings of the chosen field stand beside it, under **General**, **Rules**, **Appearance** and **API**. **Preview** shows the form that editors get.
+
+5. Choose **Review changes**. It names what changes, and what that does to entries and websites. Then choose **Publish version 1**. From then on, people can write entries.
 
 Start with a text field. The first one names the entries in lists.
+
+**Save draft** keeps unfinished work. A type has one draft, and everybody who may change it sees the same one.
 
 ## Name the meaning
 
@@ -33,32 +39,97 @@ A component field holds one component, or a list of the same one. A blocks field
 
 Mark a field as **Different in each language** when its value is translated. All others are written once, in the main language. Decide this before the first entry: with entries in place, the setting is fixed.
 
+## Show a field only when it is needed
+
+Under **Appearance**, **Show this field** can depend on another field of the kind Yes or no or Choice, such as an offer price that only counts when "On sale" is ticked. While a field is hidden, it is not needed and websites do not get it. What was written stays in the draft. A public field cannot depend on a private one, because websites could tell the private value from it.
+
+## Keep a field from websites
+
+Under **API**, tick **Private** for notes that only the people in the project should read, such as what an article costs you. Websites, API keys, apps, webhooks and previews never get it. A request that names the field gets the same answer as for a field that does not exist.
+
+The first text of a type names its entries in lists, also when it is private. Websites do not get that name, but an app that may read content does. If the private field also has the rule **No two entries the same**, an app that may write can tell from a refusal that a value exists.
+
+Everyone who may read content in the Studio still sees the value, so it is no place for passwords. If a published field becomes private, development stops delivering it at once. Production stops with the next [release](/docs/build/releases), and the review says so.
+
 ## When websites see a change
 
-A change counts in development at once. Staging and production keep the types of their last [release](/docs/build/releases). So you can change a type while people keep publishing, and adapt your website before you release it.
+Your changes stay in a draft until you choose **Review changes** and publish them. Then they count in development at once. Staging and production keep the types of their last [release](/docs/build/releases). So you can change a type while people keep publishing, and adapt your website before you release it.
 
 ## Change a type that has entries
 
 These changes never touch stored values:
 
-- Rename a field or change its help text. The API name stays.
+- Rename a field or change its help text.
+- Give a field another API name. The values stay. Websites get the new name, so change your website before you [release](/docs/build/releases) it.
 - Change the order.
 - Change a limit, or whether a field is needed. Entries that no longer fit stay as they are until someone saves them.
 - Add an option. If you remove one, entries that use it must choose another at the next save.
+- Change the kind of a field, where the old values can be read as the new kind. The next part says which.
+- Take several values instead of one, or one instead of several, for choices, references, files and components.
 
-A field never turns into another kind. Add a new field, fill it, and retire the old one.
+### Change the kind of a field
+
+| From          | To                                                     |
+| ------------- | ------------------------------------------------------ |
+| Text          | Long text, Number, Decimal, Date, or a Choice of one   |
+| Long text     | Rich text                                              |
+| Rich text     | Long text. Formatting and pictures are no longer shown |
+| Number        | Decimal or Text                                        |
+| Date          | Date and time, as midnight in UTC                      |
+| Date and time | Date, as the day in UTC                                |
+| Yes or no     | Text                                                   |
+
+For everything else, add a new field and retire the old one.
+
+No entry is rewritten. Rushwork converts a value each time somebody reads it. A value that does not fit, such as a price with three decimal places where two are allowed, reads as empty and is kept. It comes back if you change the kind again. The review lists such values before you publish.
+
+A version that was approved needs a new approval if one of its values changes its kind. Staging and production keep the earlier kind until the next release, and until then they do not take entries that were written with the new one.
+
+### Fill a new field
+
+If a new field has a start value, the review offers to set it in the entries that exist. That happens in the background after you publish. Each entry gets a new version, and what websites show stays as it is. Under **Versions** you see how far it is, and can stop it and go on later.
+
+### Choose each entry only once
+
+A reference field can have the rule **Each entry only once**. Then two entries cannot choose the same one, such as one page for each product. Drafts count too, and deleted entries as long as they can be restored.
+
+### Let no two entries have the same value
+
+A text, an email address, a number or a decimal can have the rule **No two entries the same**, such as an article number. If the field is different in each language, the rule counts for each language alone.
+
+After you publish it, Rushwork first looks at the entries that exist. If two of them share a value, the rule does not start. **Versions** then lists up to 20 of these entries. Change them and choose **Try again**. Until the rule is active, nobody is refused.
+
+The rule is exact, so `ab-1` and `AB-1` are two values. Only email addresses are the same in small and in large letters. An address field always has this rule.
+
+Drafts count, and so do published copies: a value is free on your website only once the entry that had it is published with another one, or taken offline. A [release](/docs/build/releases) moves all its entries at once, so two of them can swap their values.
+
+### Prepare a field for filters
+
+Websites can [filter and sort](/docs/build/fetch-content#filter-and-sort) without any setting, and that takes longer the more entries there are. Under **API** in the settings of a field, turn on **Filter and sort** for the few fields that your website looks for. Rushwork then prepares their values in the background, and keeps them up to date with each save.
+
+Two cases need it: sorting by a decimal, and a field that got another kind. Until it is prepared, a website gets `filter_not_ready` for those. Private fields and fields inside a component cannot have it.
+
+Staging and production prepare their own values after a release.
 
 ## Reviews
 
-Under **Details**, tick **Needs a review** if someone else has to approve a version before it goes to production. [Ask for a review](/docs/write/review) explains it.
+Under **Settings**, tick **Needs a review** if someone else has to approve a version before it goes to production. [Ask for a review](/docs/write/review) explains it.
 
 ## Preview
 
-Under **Details**, a type can have the path that shows its drafts on your website. [Connect the preview](/docs/build/preview) explains it.
+Under **Settings**, a type can have the path that shows its drafts on your website. [Connect the preview](/docs/build/preview) explains it.
 
 ## Retire a field
 
-**Retire** takes a field out of the form. Development stops delivering it at once, staging and production with the next [release](/docs/build/releases). The values stay in the entries, and **Bring back** at the end of the list shows them again. The API name stays taken, so an old value never appears under a new meaning.
+**Retire field** takes a field out of the form. Development stops delivering it when you publish, staging and production with the next [release](/docs/build/releases). The values stay in the entries, and **Bring back** at the end of the list shows them again. The API name stays taken, so an old value never appears under a new meaning.
+
+## Go back to an earlier version
+
+**Versions** lists what was published, by whom, and which environment uses it. **Compare** shows two of them side by side. **Open as draft** brings an earlier one back: look at it, and publish it as a new version. Entries keep what was written since, and fields that came later are retired. The newest 200 versions are kept.
+
+## Archive a type
+
+Under **Settings**, **Archive type** is for a type that you no longer need. Nobody can create new entries. The ones that exist stay, and websites still get them. You can reopen the type at any time.
 
 ## Delete a type
 

@@ -13,7 +13,8 @@ function isReady() {
   // A page that ends as "not found" leaves an empty one behind.
   const waiting = document.querySelectorAll('div[hidden][id^="S:"]');
   if ([...waiting].some((part) => part.textContent)) return false;
-  const controls = document.querySelectorAll("#content :is(input, textarea, select, button)");
+  // Editor.js makes controls of its own, which React never knows.
+  const controls = document.querySelectorAll("#content :is(input, textarea, select, button):not(.codex-editor *)");
   return [...controls].every((node) => Object.keys(node).some((key) => key.startsWith("__react")));
 }
 
@@ -30,9 +31,23 @@ export const test = base.extend({
   },
 });
 
+// Editor.js writes these five styles into its page. The policy refuses them, and globals.css has the same rules.
+const REFUSED_STYLES = [
+  "XJt+VG4GO/3UzuYzfgM8hXd1esyCUc8XFrjROetEixs=",
+  "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+  "jWzOSiuXkc+25P/nXc5zB9eH/lP2wANF6pl026BYphc=",
+  "3xk/4vimQaPGDuOrm0sl2iNXKnKRY3vf/hBJwXH/wjg=",
+  "FhlryUmtfW8PYZ9r/LTpjPahwVmevaJdc0XSm73dJlI=",
+];
+const isRefusedStyle = (text) =>
+  text.startsWith("Applying inline style violates") && REFUSED_STYLES.some((hash) => text.includes(`'sha256-${hash}'`));
+
 export function watchForProblems(page) {
   const problems = [];
-  page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
+  page.on(
+    "console",
+    (message) => message.type() === "error" && !isRefusedStyle(message.text()) && problems.push(message.text()),
+  );
   page.on("pageerror", (error) => problems.push(error.message));
   return problems;
 }
@@ -81,8 +96,6 @@ export async function answerApi(page, answers = {}) {
  * `part` is a selector, for when a menu has taken the place of the page.
  */
 export async function expectNoProblems(page, where, part) {
-  // While a page renews itself, its title can be missing for a moment.
-  await expect(page).toHaveTitle(/\S/);
   // After a change of the theme the colors fade over. Only the finished ones count. A turning sign never finishes.
   await page.evaluate(() =>
     Promise.allSettled(
@@ -93,7 +106,8 @@ export async function expectNoProblems(page, where, part) {
     ),
   );
   const light = (await page.locator("html").getAttribute("data-theme")) === "light";
-  const axe = new AxeBuilder({ page });
+  // While a page renews itself, its title can be missing for a moment. The last line waits for it instead.
+  const axe = new AxeBuilder({ page }).disableRules("document-title");
   if (part) axe.include(part);
   if (light) axe.withRules(["color-contrast", "link-in-text-block"]);
   const { violations } = await axe.analyze();
@@ -101,6 +115,7 @@ export async function expectNoProblems(page, where, part) {
     violations.map(({ id, nodes }) => [id, nodes.map(({ html }) => html)]),
     where,
   ).toEqual([]);
+  await expect(page).toHaveTitle(/\S/);
 }
 
 export async function expectNothingCutOff(page, where, widths = [320, 390, 640, 768, 1024, 1536]) {

@@ -252,8 +252,10 @@ pub async fn list(
     headers: HeaderMap,
 ) -> Result<Response, Error> {
     let mut asked = Asked::new(app, &access).await?;
+    let indexed = asked.of(&of)?.fields.iter().any(|one| one.settings.filter);
+    let ready = asked.scope.ready(&mut asked.db, indexed).await?;
     let of = asked.of(&of)?;
-    let (reading, listing, filters) = query::many(query.as_deref(), of)?;
+    let (reading, listing, filters) = query::many(query.as_deref(), of, &ready)?;
     let (of, language) = (of.id, asked.language(reading.language.as_deref())?);
     let place = Place {
         scope: &asked.scope,
@@ -342,7 +344,18 @@ pub async fn media(
     let language = query::in_language(query.as_deref())?.language;
     let language = asked.language(language.as_deref())?;
     let id: Uuid = id.parse().map_err(|_| Error::NotFound)?;
-    if !store::uses(&mut asked.db, &asked.scope, id).await? {
+    let mut shown = false;
+    for page in 0..store::MOST_NAMING_PAGES {
+        let naming = store::naming(&mut asked.db, &asked.scope, &asked.main, id, page).await?;
+        shown = naming.iter().any(|(of, document)| {
+            let of = asked.schema.get(of);
+            of.is_some_and(|of| render::shows(&asked.schema, of, document.by_slot(), id))
+        });
+        if shown || naming.is_empty() {
+            break;
+        }
+    }
+    if !shown {
         return Err(Error::NotFound);
     }
     let row = files::store::delivered(&mut asked.db, &[id], asked.scope.drafts)

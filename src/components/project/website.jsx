@@ -184,10 +184,10 @@ export function Website({ project, base, website, first }) {
 
   async function check(what, watch) {
     if (checking) return;
-    const before = website[watch];
     const problem = await act("POST", `${path}/${what}`, {
-      done: () => {
-        setAsked({ watch, before });
+      // This page can be older than the last check, so the time comes from the answer.
+      done: (now) => {
+        setAsked({ watch, before: now[watch] });
       },
     });
     if (problem) setNews({ tone: "danger", text: problem });

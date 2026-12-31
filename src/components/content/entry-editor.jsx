@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Editing, Fields } from "@/components/content/fields";
@@ -24,59 +24,51 @@ import { Question } from "@/components/ui/question";
 import { TextLink } from "@/components/ui/text-link";
 import { Day, When } from "@/components/ui/when";
 import { get, send } from "@/lib/api-client";
-import { readAt, trail, writeAt } from "@/lib/document";
+import { readAt, trail, valueOf, writeAt } from "@/lib/document";
 import { PLACES } from "@/lib/environments";
 import { languageName } from "@/lib/languages";
-import { mayPublishTo } from "@/lib/permissions";
+import { useLeaving } from "@/lib/leaving";
+import { mayPublishTo, mayRelease } from "@/lib/permissions";
 import { leaveNews } from "@/lib/news";
 import { generalProblem } from "@/lib/problems";
+import { blocksOf } from "@/lib/rich-text";
 import { useQuestions } from "@/lib/questions";
 import { byKey, problemText } from "@/lib/shapes";
+import { listed } from "@/lib/type-changes";
+import { follow, refusedTexts, typePath, whatChanged, withEmptied } from "@/lib/types";
 
 const same = (one, other) => JSON.stringify(one) === JSON.stringify(other);
 
 // The server says these in words that fit here.
 const SAID = ["changed_meanwhile", "main_language_first", "review_needed", "own_version", "entry_deleted"];
 
-/** Catches a click on a link while something is not saved. Closing the window is asked by the browser itself. */
-function useLeaving(unsaved) {
-  const [leaving, setLeaving] = useState(null);
-  useEffect(() => {
-    if (!unsaved) return;
-    const ask = (event) => {
-      const link = event.target.closest?.("a[href]");
-      const other = event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0;
-      if (!link || other || link.target === "_blank" || link.closest("[contenteditable]")) return;
-      if (link.getAttribute("href").startsWith("#")) return;
-      event.preventDefault();
-      event.stopPropagation();
-      setLeaving(link.getAttribute("href"));
-      window.scrollTo({ top: 0 });
-    };
-    const warn = (event) => event.preventDefault();
-    document.addEventListener("click", ask, true);
-    window.addEventListener("beforeunload", warn);
-    return () => {
-      document.removeEventListener("click", ask, true);
-      window.removeEventListener("beforeunload", warn);
-    };
-  }, [unsaved]);
-  return [leaving, setLeaving];
-}
+/** The rich text field that holds the block at the end of this path. */
+const textAt = (type, parts) =>
+  type.fields.find(({ key, shape }) => shape.kind === "rich_text" && key === parts.at(-2));
 
 /** The name of the field with its way there, because it may be inside of a closed block, and what is wrong with it. */
-function problemWords(types, type, document, { path, problem }) {
-  const parts = path.split("/");
+function problemWords(types, type, document, problem) {
+  const parts = problem.path.split("/");
   const inside = trail(types, type, document, parts.slice(0, -1));
   const holder = inside.at(-1)?.type ?? type;
-  const field = holder.fields.find(({ key }) => key === parts.at(-1));
-  const name = [...inside.map(({ name }) => name), field?.name ?? parts.at(-1)].join(", ");
-  return [name, problemText(problem, field?.shape)];
+  // The last part can also be a block of a rich text, which has a number and no name.
+  const text = textAt(holder, parts);
+  const field = text ?? holder.fields.find(({ key }) => key === parts.at(-1));
+  const place = text && blocksOf(readAt(document, parts.slice(0, -1))).findIndex(({ id }) => id === parts.at(-1));
+  const name = [...inside.map(({ name }) => name), field?.name ?? parts.at(-1), place >= 0 && `block ${place + 1}`]
+    .filter(Boolean)
+    .join(", ");
+  return [name, problemText(problem, field?.shape.kind)];
 }
 
 /** `entry` is empty for a new one. `document` holds the values of `language`, and `number` its version. */
 export function EntryEditor(props) {
-  const { project, base, type, types: list, languages, entry, language, environments = [], start, uses } = props;
+  const { project, base, languages, entry, language, environments = [], start, uses } = props;
+  // Types that were read after somebody changed them. The page of the server is older until it is drawn again.
+  const [read, setRead] = useState(null);
+  const newest = read?.find(({ id }) => id === props.type.id);
+  const list = newest?.version > props.type.version ? read : props.types;
+  const type = list === read ? newest : props.type;
   const router = useRouter();
   const { asking, news, setNews, ask, close, act } = useQuestions();
   const types = useMemo(() => byKey(list), [list]);
@@ -90,6 +82,9 @@ export function EntryEditor(props) {
   const [saving, setSaving] = useState(false);
   const [place, setPlace] = useState([]);
   const [opened, setOpened] = useState(null);
+  const [kept, setKept] = useState(start.kept ?? []);
+  const [behind, setBehind] = useState(null);
+  const [earlier, setEarlier] = useState(Boolean(start.earlier_texts));
   const column = useRef(null);
   const unsaved = !same(document, saved);
   const [leaving, setLeaving] = useLeaving(unsaved && !saving);
@@ -112,7 +107,8 @@ export function EntryEditor(props) {
     }
     // After drawing, because the field may be in a part that opens now.
     setTimeout(() => {
-      const field = window.document.getElementById(path);
+      const field =
+        window.document.getElementById(path) ?? window.document.getElementById(parts.slice(0, -1).join("/"));
       field?.scrollIntoView({ block: "center" });
       field?.focus();
     }, 50);
@@ -127,13 +123,25 @@ export function EntryEditor(props) {
     if (saving || disabled) return;
     setSaving(true);
     setNews(null);
+    const common = { type_version: type.version };
     const { data, error } = entry
-      ? await send("POST", `${base}/entries/${entry.id}/document`, { language, number: base_number, document })
-      : await send("POST", `${base}/entries`, { type: type.key, document });
+      ? await send("POST", `${base}/entries/${entry.id}/document`, {
+          language,
+          number: base_number,
+          document,
+          blocks: true,
+          ...common,
+        })
+      : await send("POST", `${base}/entries`, {
+          type: type.key,
+          document: withEmptied(types, type, document),
+          ...common,
+        });
     setSaving(false);
     setNewer(null);
     setProblem(null);
     setRefused("saved");
+    setBehind(null);
     setProblems(error?.problems ?? []);
     if (!error && !entry) {
       setSaved(document);
@@ -141,9 +149,12 @@ export function EntryEditor(props) {
       return router.replace(`${base}/content/${data.id}`);
     }
     if (!error) {
-      setDocument(data.document);
+      // What somebody wrote while it was on its way stays, and is not saved yet.
+      setDocument((now) => (now === document ? data.document : now));
       setSaved(data.document);
       setNumber(data.number);
+      setEarlier(false);
+      setKept(data.kept ?? []);
       setNews(`Saved as version ${data.number}.`);
       return router.refresh();
     }
@@ -151,6 +162,7 @@ export function EntryEditor(props) {
       return setProblem("You are signed out. Sign in again in a new tab, then save here. Your text is still here.");
     }
     if (error.code === "changed_meanwhile") return setNewer(true);
+    if (error.code === "type_changed") return takeType();
     if (error.problems?.length) return goTo(error.problems[0].path);
     if (error.code === "already_exists") {
       return setProblem("This type has only one entry, and it is there already. Look among the deleted ones too.");
@@ -158,10 +170,39 @@ export function EntryEditor(props) {
     setProblem(generalProblem(error, "saves").text);
   }
 
+  /** Somebody published the type. What is written here moves to the fields as they are now. */
+  async function takeType() {
+    const { data, error } = await get(`${base}/types`);
+    const next = data?.types.find(({ id }) => id === type.id);
+    if (!next) return setProblem(generalProblem(error ?? {}, "saves").text);
+    const after = byKey(data.types);
+    const now = follow(types, after, type, document);
+    setDocument((written) => follow(types, after, type, written));
+    setSaved(follow(types, after, type, saved));
+    setRead(data.types);
+    setNews({ tone: "warning", text: whatChanged(type, next, ({ key }) => valueOf(now, key) !== undefined) });
+    window.scrollTo({ top: 0 });
+  }
+
   async function saveMine() {
-    const { data, error } = await get(`${base}/entries/${entry.id}/document?language=${encodeURIComponent(language)}`);
+    const { data, error } = await get(
+      `${base}/entries/${entry.id}/document?language=${encodeURIComponent(language)}&blocks=true`,
+    );
     if (error) return setProblem(generalProblem(error).text);
     await save(data.number);
+  }
+
+  /** Takes the blocks of the main language, so that somebody can write over them. */
+  async function startWithMain(path) {
+    const name = languageName(main.code);
+    const { data, error } = await get(
+      `${base}/entries/${entry.id}/document?language=${encodeURIComponent(main.code)}&blocks=true`,
+    );
+    const text = data && readAt(data.document, path);
+    if (error) return setNews({ tone: "danger", text: generalProblem(error).text });
+    if (!text) return setNews({ tone: "warning", text: `There is no ${name} text yet.` });
+    change(path, text);
+    setNews(`The ${name} blocks are in place. Write over them in ${languageName(language)}. Nothing is saved yet.`);
   }
 
   /** Returns the text of a problem that belongs to the question. */
@@ -172,6 +213,7 @@ export function EntryEditor(props) {
         if (error.problems?.length) {
           close();
           setRefused("published");
+          setBehind(error.problems.some(({ problem }) => problem === "not_released") ? environment : null);
           setProblems(error.problems);
           goTo(error.problems[0].path);
           return " ";
@@ -215,7 +257,11 @@ export function EntryEditor(props) {
     );
   };
 
+  const unread = kept
+    .filter(({ path }) => readAt(document, path.split("/")) === undefined)
+    .map((one) => ({ path: one.path, name: problemWords(types, type, document, one)[0] }));
   const steps = trail(types, type, document, place);
+  const notAllowed = disabled ? [] : refusedTexts(types, type, document);
   const holder = place.length ? readAt(document, place) : document;
   const here = `${base}/content/${entry?.id}`;
   const live = entry?.live.find(at("production", language));
@@ -257,11 +303,43 @@ export function EntryEditor(props) {
       }}
     >
       <News news={news} />
-      <div className="sticky top-0 z-10 flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b bg-background px-edge py-2">
+      {unread.length > 0 && !deleted && (
+        <div className="border-b px-edge py-3.5">
+          <Note tone="warning">
+            {listed(unread.map(({ name }) => name))} {unread.length > 1 ? "have" : "has"} a new kind, and the earlier{" "}
+            {unread.length > 1 ? "values" : "value"} of this entry {unread.length > 1 ? "do" : "does"} not fit.{" "}
+            {unread.map(({ path, name }) => (
+              <button
+                key={path}
+                type="button"
+                onClick={() => goTo(path)}
+                className="mr-3 rounded-md underline decoration-control underline-offset-[3px] hover:decoration-foreground"
+              >
+                Go to {name}
+              </button>
+            ))}
+          </Note>
+        </div>
+      )}
+      {notAllowed.length > 0 && (
+        <div className="border-b px-edge py-3.5">
+          <Note tone="warning">
+            {type.name} does not allow {listed(notAllowed)}. You can save this draft, but not publish it like this.
+          </Note>
+        </div>
+      )}
+      {earlier && !disabled && (
+        <div className="border-b px-edge py-3.5">
+          <Note tone="wait">
+            A text here was written with the earlier editor. It is shown as blocks, and nothing changes until you save.
+          </Note>
+        </div>
+      )}
+      <div className="z-10 flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b bg-background px-edge py-2 md:sticky md:top-0">
         <TextLink href={`${base}/content?type=${type.key}`} className="text-sm">
           All of type {type.name}
         </TextLink>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 max-md:w-full max-md:[&>a]:grow max-md:[&>button]:grow">
           <span role="status" className="text-sm text-muted">
             {disabled ? "" : unsaved ? "Not saved yet" : entry ? "Everything is saved" : ""}
           </span>
@@ -436,6 +514,17 @@ export function EntryEditor(props) {
               })}
             </ul>
           )}
+          {behind && (
+            <p className="mt-2 pl-[26px]">
+              {PLACES[behind]} still has an earlier version of {type.name}. It takes what is written here after the next
+              release.{" "}
+              {mayRelease(project, behind).types && (
+                <TextLink href={`${base}/releases/new?from=development&to=${behind}`}>
+                  Release {type.name} to {PLACES[behind].toLowerCase()}
+                </TextLink>
+              )}
+            </p>
+          )}
         </div>
       )}
       {deleted && (
@@ -460,7 +549,7 @@ export function EntryEditor(props) {
 
       <div className="grid lg:grid-cols-[minmax(0,1fr)_300px]">
         <div ref={column} tabIndex={-1} className="min-w-0 px-edge pt-6 pb-10 outline-none">
-          <div className="flex max-w-[760px] flex-col gap-7">
+          <div className="flex max-w-[616px] flex-col gap-7">
             <div className="flex flex-col gap-1.5">
               {place.length > 0 && (
                 <nav aria-label="Inside of" className="flex flex-wrap items-center gap-x-2 text-sm text-muted">
@@ -497,8 +586,10 @@ export function EntryEditor(props) {
                   {shared.length > 0 && (
                     <>
                       {" "}
-                      The same in every language: {shared.map(({ name }) => name).join(", ")}.{" "}
-                      <TextLink href={`${here}?language=${main.code}`}>Change it in {languageName(main.code)}</TextLink>
+                      The same in every language: {listed(shared.map(({ name }) => name))}.{" "}
+                      <TextLink href={`${here}?language=${main.code}`}>
+                        Change {shared.length > 1 ? "them" : "it"} in {languageName(main.code)}
+                      </TextLink>
                     </>
                   )}
                 </p>
@@ -509,12 +600,14 @@ export function EntryEditor(props) {
                 base,
                 types,
                 problems,
+                kept,
                 disabled,
                 mayUpload: may("media.upload"),
                 change,
                 enter,
                 opened,
                 setOpened,
+                startWith: entry && !isMain && { name: languageName(main.code), take: startWithMain },
               }}
             >
               {type.fields.length ? (
@@ -529,7 +622,7 @@ export function EntryEditor(props) {
               ) : (
                 <p className="text-muted">
                   This type has no fields yet.{" "}
-                  {may("types.manage") && <TextLink href={`${base}/types/${type.key}`}>Add the first one</TextLink>}
+                  {may("types.manage") && <TextLink href={typePath(base, type)}>Add the first one</TextLink>}
                 </p>
               )}
             </Editing.Provider>
@@ -543,8 +636,15 @@ export function EntryEditor(props) {
           <Facts
             narrow
             rows={[
-              ["Type", type.name],
-              ["Newest version", number || "None yet"],
+              [
+                "Type",
+                <span key="type">
+                  <TextLink href={typePath(base, type)}>
+                    {type.name}, version {type.version}
+                  </TextLink>
+                </span>,
+              ],
+              ["Newest", number || "None yet"],
               ...(written
                 ? [
                     [

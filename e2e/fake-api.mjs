@@ -124,6 +124,7 @@ const PERMISSIONS = [
   "webhooks.manage",
   "apps.manage",
   "types.manage",
+  "types.publish",
   "content.read",
   "content.create",
   "content.update",
@@ -395,7 +396,7 @@ function inProject(slug, path, session) {
   };
   const [, part = "", at, more] = path.split("?")[0].split("/");
   if (!part) return [200, project];
-  const written = content(path, empty, editor);
+  const written = content(path, empty, { manages: project.owner, later: editor });
   if (written) return written;
   if (!project.owner && !["overview", "environments", "usage"].includes(part)) return problem(403, "permission_denied");
   switch (part) {

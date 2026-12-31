@@ -3457,7 +3457,7 @@
             }
           },
           "409": {
-            "description": "`already_exists`: this type has only one entry. Or `project_archived`",
+            "description": "`already_exists`: this type has only one entry. `type_archived`, `type_changed` or `project_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -3468,6 +3468,97 @@
           },
           "422": {
             "description": "`invalid_content` with a list of `problems`, or `invalid_fields`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`too_many`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/entries/check": {
+      "post": {
+        "tags": [
+          "Entries"
+        ],
+        "summary": "Check values against their type. Nothing is saved.",
+        "description": "Needs `content.create` or `content.update`.",
+        "operationId": "check_entry",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckEntry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The problems, at most 50. None means that it fits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problems"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields`",
             "content": {
               "application/json": {
                 "schema": {
@@ -3619,7 +3710,7 @@
           "Entries"
         ],
         "summary": "The values of an entry in one language.",
-        "description": "Needs `content.read`.",
+        "description": "Needs `content.read`. An app gets no values of private fields.",
         "operationId": "read_document",
         "parameters": [
           {
@@ -3655,6 +3746,15 @@
             "schema": {
               "type": "integer",
               "format": "int32"
+            }
+          },
+          {
+            "name": "blocks",
+            "in": "query",
+            "description": "Every rich text as blocks, also where websites still get the earlier form.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -3694,7 +3794,7 @@
           "Entries"
         ],
         "summary": "Save the values of one language as a new version.",
-        "description": "Needs `content.update`.",
+        "description": "Needs `content.update`. A private field that an app leaves out keeps its value.",
         "operationId": "save_document",
         "parameters": [
           {
@@ -3754,7 +3854,7 @@
             }
           },
           "409": {
-            "description": "`changed_meanwhile`, `entry_deleted` or `project_archived`",
+            "description": "`changed_meanwhile`, `type_changed`, `entry_deleted` or `project_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -5285,13 +5385,63 @@
         }
       }
     },
+    "/api/v1/projects/{project}/field-kinds": {
+      "get": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "The kinds of fields, with their rules and settings.",
+        "description": "Needs `content.read` or `types.manage`.",
+        "operationId": "field_kinds",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldKinds"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project}/fields/{field_id}": {
       "patch": {
         "tags": [
           "Content types"
         ],
         "summary": "Change a field. Its key and its kind stay.",
-        "description": "Needs `types.manage`.",
+        "description": "The type gets a new version at once. Needs `types.manage` and `types.publish`.",
         "operationId": "change_field",
         "parameters": [
           {
@@ -5351,7 +5501,7 @@
             }
           },
           "409": {
-            "description": "`project_archived`",
+            "description": "`draft_open`: publish or discard the draft first. `type_archived`. `project_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -5379,7 +5529,7 @@
           "Content types"
         ],
         "summary": "Bring a retired field back, with its values.",
-        "description": "Needs `types.manage`.",
+        "description": "The type gets a new version at once. Needs `types.manage` and `types.publish`.",
         "operationId": "restore_field",
         "parameters": [
           {
@@ -5429,7 +5579,7 @@
             }
           },
           "409": {
-            "description": "`project_archived`",
+            "description": "`draft_open`: publish or discard the draft first. `type_archived`. `project_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -5447,7 +5597,7 @@
           "Content types"
         ],
         "summary": "Hide a field from editors and websites. Its values are kept.",
-        "description": "Needs `types.manage`.",
+        "description": "The type gets a new version at once. Needs `types.manage` and `types.publish`.",
         "operationId": "retire_field",
         "parameters": [
           {
@@ -5497,7 +5647,7 @@
             }
           },
           "409": {
-            "description": "`project_archived`",
+            "description": "`draft_open`: publish or discard the draft first. `type_archived`. `project_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -9565,13 +9715,493 @@
         }
       }
     },
+    "/api/v1/projects/{project}/types/{type_id}/archive": {
+      "post": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "Archive a type. It takes no new entries, and its draft is discarded. Websites keep what they have.",
+        "description": "Needs `types.manage`.",
+        "operationId": "archive",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TypeId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentType"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`type_archived`, `not_for_components` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/types/{type_id}/draft": {
+      "get": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "The draft of a type.",
+        "description": "Needs `types.manage`.",
+        "operationId": "read_draft",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TypeId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeDraft"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, or it has no draft",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "Save the draft of a type. Nothing changes for entries and websites. It may be unfinished.",
+        "description": "Needs `types.manage`.",
+        "operationId": "save_draft",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TypeId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeDraft"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`changed_meanwhile`, `too_many`, `type_archived` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`too_large`: a draft can have 256 KB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_fields`: `unknown_field`, `missing_field` or `same_field`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`too_many`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "Discard the draft of a type. The type stays as it is.",
+        "description": "Needs `types.manage`.",
+        "operationId": "discard_draft",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TypeId"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "description": "The draft that you looked at. 0 when there was none.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Discarded"
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, or it has no draft",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`changed_meanwhile` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/types/{type_id}/draft/check": {
+      "post": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "What the draft would change, what is wrong with it, and what it would do to entries. Nothing is changed.",
+        "description": "Needs `types.manage`.",
+        "operationId": "check_draft",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TypeId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeReview"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, or it has no draft",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`too_many`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/types/{type_id}/draft/from/{number}": {
+      "post": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "Make an earlier version the draft. Fields that came later stay as retired ones.",
+        "description": "Needs `types.manage`.",
+        "operationId": "draft_from",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TypeId"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Revision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeDraft"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`changed_meanwhile`, `type_archived` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`too_many`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project}/types/{type_id}/fields": {
       "post": {
         "tags": [
           "Content types"
         ],
         "summary": "Add a field at the end. Entries that exist are empty there.",
-        "description": "Needs `types.manage`.",
+        "description": "The type gets a new version at once. Needs `types.manage` and `types.publish`.",
         "operationId": "add_field",
         "parameters": [
           {
@@ -9631,7 +10261,7 @@
             }
           },
           "409": {
-            "description": "`too_many` or `project_archived`",
+            "description": "`draft_open`: publish or discard the draft first. `type_archived`. `too_many` or `project_archived`",
             "content": {
               "application/json": {
                 "schema": {
@@ -9653,13 +10283,233 @@
         }
       }
     },
+    "/api/v1/projects/{project}/types/{type_id}/jobs": {
+      "get": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "Work in the background after a type was published, newest first.",
+        "description": "Needs `content.read` or `types.manage`.",
+        "operationId": "list_jobs",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TypeId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeJobs"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/types/{type_id}/jobs/{job_id}/retry": {
+      "post": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "Go on with work that stopped or failed. A filled entry is not filled again. What finds values starts over.",
+        "description": "Needs `types.manage` and `types.publish`.",
+        "operationId": "retry_job",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TypeId"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/JobId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeJob"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`job_not_over`, `job_done`, `newer_version` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`too_many`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/types/{type_id}/jobs/{job_id}/stop": {
+      "post": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "Stop filling or preparing a field. Entries that are done stay as they are.",
+        "description": "Needs `types.manage`.",
+        "operationId": "stop_job",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TypeId"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/JobId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeJob"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`job_over`, `job_must_finish` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project}/types/{type_id}/order": {
       "post": {
         "tags": [
           "Content types"
         ],
         "summary": "Put the fields into another order.",
-        "description": "Needs `types.manage`.",
+        "description": "The type gets a new version at once. Needs `types.manage` and `types.publish`.",
         "operationId": "order_fields",
         "parameters": [
           {
@@ -9719,7 +10569,465 @@
             }
           },
           "409": {
-            "description": "`changed_meanwhile`: a field is missing or new. Or `project_archived`",
+            "description": "`draft_open`: publish or discard the draft first. `type_archived`. `changed_meanwhile`: a field is missing or new. Or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/types/{type_id}/publish": {
+      "post": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "Make the draft the next version of the type. Development has it at once, staging and production after their next release.",
+        "description": "Needs `types.manage` and `types.publish`.",
+        "operationId": "publish_type",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TypeId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishType"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedType"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, or it has no draft",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`changed_meanwhile`: check it again. `no_changes`, `type_archived` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_content` with a list of `problems`, or `invalid_fields`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`too_many`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/types/{type_id}/reopen": {
+      "post": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "Reopen an archived type.",
+        "description": "Needs `types.manage`.",
+        "operationId": "reopen",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TypeId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentType"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_archived`, `not_for_components` or `project_archived`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/types/{type_id}/schema": {
+      "get": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "What websites get of a type, as a JSON Schema (draft 2020-12). Private fields are not in it.",
+        "description": "Needs `content.read` or `types.manage`. A draft needs `types.manage`.",
+        "operationId": "read_schema",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TypeId"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "description": "The type as websites of this environment get it. Without it, the newest one.",
+            "required": false,
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/EnvironmentKind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "name": "draft",
+            "in": "query",
+            "description": "The draft instead, for whoever may change types. Not together with an environment.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The schema of `content` in an answer of the Delivery API",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such type, or it has no draft",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`draft` together with `environment`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/types/{type_id}/uses": {
+      "get": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "Who uses a type: other types, entries, websites and apps.",
+        "description": "Needs `content.read` or `types.manage`.",
+        "operationId": "uses",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TypeId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeUses"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/types/{type_id}/versions": {
+      "get": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "Published versions of a type, newest first, 50 for each page. The newest 200 are kept.",
+        "description": "Needs `content.read` or `types.manage`.",
+        "operationId": "list_versions",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TypeId"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only versions older than this number.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeVersions"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project}/types/{type_id}/versions/{number}": {
+      "get": {
+        "tags": [
+          "Content types"
+        ],
+        "summary": "One published version of a type, with its fields.",
+        "description": "Needs `content.read` or `types.manage`.",
+        "operationId": "read_version",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TypeId"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OneTypeVersion"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -11921,6 +13229,9 @@
           "required": {
             "type": "boolean"
           },
+          "settings": {
+            "$ref": "#/components/schemas/Settings"
+          },
           "shape": {
             "$ref": "#/components/schemas/Shape"
           }
@@ -11971,6 +13282,17 @@
           "name"
         ],
         "properties": {
+          "copy_of": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TypeId",
+                "description": "Start a draft with the fields of this type. Its entries are not copied."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "type": "string"
           },
@@ -11985,6 +13307,14 @@
           "name": {
             "type": "string",
             "example": "Article"
+          },
+          "plural": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name for several entries, above their list.",
+            "example": "Articles"
           }
         },
         "additionalProperties": false
@@ -12052,6 +13382,20 @@
           }
         },
         "additionalProperties": false
+      },
+      "BlockKind": {
+        "type": "string",
+        "description": "What a text may hold beside paragraphs, which are always allowed.",
+        "enum": [
+          "header",
+          "list",
+          "checklist",
+          "quote",
+          "image",
+          "table",
+          "code",
+          "delimiter"
+        ]
       },
       "Bulk": {
         "type": "object",
@@ -12137,6 +13481,17 @@
           }
         }
       },
+      "Change": {
+        "type": "string",
+        "enum": [
+          "new",
+          "renamed",
+          "kind_changed",
+          "changed",
+          "retired",
+          "restored"
+        ]
+      },
       "ChangeEmail": {
         "type": "object",
         "required": [
@@ -12185,6 +13540,17 @@
           },
           "required": {
             "type": "boolean"
+          },
+          "settings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Settings",
+                "description": "They stay as they are when this is missing."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "shape": {
             "$ref": "#/components/schemas/Shape",
@@ -12391,6 +13757,13 @@
             "type": "boolean",
             "description": "Someone else has to approve a version before it goes to production."
           },
+          "plural": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "It stays as it is when this is missing, and goes when it is empty."
+          },
           "preview_path": {
             "type": [
               "string",
@@ -12563,6 +13936,22 @@
             "type": "string",
             "example": "Summary"
           },
+          "new_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only for `renamed`.",
+            "example": "headline"
+          },
+          "old_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only for `renamed`: the key that websites ask for until then.",
+            "example": "title"
+          },
           "required": {
             "type": "boolean"
           }
@@ -12584,6 +13973,33 @@
           "password": {
             "type": "string",
             "format": "password"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CheckEntry": {
+        "type": "object",
+        "required": [
+          "type",
+          "language",
+          "document"
+        ],
+        "properties": {
+          "document": {
+            "type": "object"
+          },
+          "language": {
+            "type": "string",
+            "example": "en"
+          },
+          "publish": {
+            "type": "boolean",
+            "description": "Ask whether it could be published. Otherwise only whether it could be saved."
+          },
+          "type": {
+            "type": "string",
+            "description": "The key of a content type.",
+            "example": "article"
           }
         },
         "additionalProperties": false
@@ -12659,6 +14075,24 @@
         },
         "additionalProperties": false
       },
+      "Condition": {
+        "type": "object",
+        "required": [
+          "field",
+          "is"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "The API name of a yes or no, or of a choice, in the same type.",
+            "example": "on_sale"
+          },
+          "is": {
+            "$ref": "#/components/schemas/Holds"
+          }
+        },
+        "additionalProperties": false
+      },
       "Connected": {
         "type": "object",
         "description": "An account at a provider that opens this one.",
@@ -12722,6 +14156,21 @@
           "fields"
         ],
         "properties": {
+          "archived_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "It takes no new entries since then. Websites keep those it has."
+          },
+          "changed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
           "description": {
             "type": "string"
           },
@@ -12756,6 +14205,14 @@
             "type": "boolean",
             "description": "Someone else has to approve a version before it goes to production."
           },
+          "plural": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name for several entries, above their list.",
+            "example": "Articles"
+          },
           "preview_path": {
             "type": [
               "string",
@@ -12763,20 +14220,63 @@
             ],
             "description": "Where an entry stands on the website, for looking at drafts.",
             "example": "/articles/{slug}"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The number of its newest version. 0 before the first field, and for a copy from before versions existed."
           }
         }
       },
       "ContentTypes": {
         "type": "object",
         "required": [
-          "types"
+          "types",
+          "drafts"
         ],
         "properties": {
+          "drafts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftNote"
+            },
+            "description": "Drafts that somebody works on. Only for those who may change types, and not for an environment."
+          },
           "types": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ContentType"
             }
+          }
+        }
+      },
+      "Conversion": {
+        "type": "object",
+        "description": "A kind that a field can get later without losing its values.",
+        "required": [
+          "kind",
+          "explanation",
+          "loses"
+        ],
+        "properties": {
+          "explanation": {
+            "type": "string",
+            "description": "What happens to the values that are there."
+          },
+          "kind": {
+            "type": "string",
+            "example": "decimal"
+          },
+          "loses": {
+            "type": "boolean",
+            "description": "A part of some values is no longer shown. Ask the person first."
+          },
+          "many": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Only where the kind stays the same, and the field takes several values or one from then on."
           }
         }
       },
@@ -12814,6 +14314,14 @@
             "type": "string",
             "description": "The key of a content type.",
             "example": "article"
+          },
+          "type_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version of the type that your form was made for. If the type has a newer one, nothing is saved."
           }
         },
         "additionalProperties": false
@@ -13341,12 +14849,26 @@
         "required": [
           "language",
           "number",
-          "document"
+          "type_version",
+          "earlier_texts",
+          "document",
+          "kept"
         ],
         "properties": {
           "document": {
             "type": "object",
             "description": "The values by the keys of their fields."
+          },
+          "earlier_texts": {
+            "type": "boolean",
+            "description": "A text in it was written with the earlier editor. Saving stores it as blocks."
+          },
+          "kept": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeptValue"
+            },
+            "description": "Values from before a field changed its kind that do not fit the new one. The field is empty in `document`,\nand saving without it keeps them."
           },
           "language": {
             "type": "string"
@@ -13355,6 +14877,124 @@
             "type": "integer",
             "format": "int32",
             "description": "The version. 0 when nothing is written in this language yet."
+          },
+          "type_version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version of the type that it was read with. Send it back when you save."
+          }
+        }
+      },
+      "DraftField": {
+        "type": "object",
+        "description": "A field of a draft or of an earlier version. Where its values are stored is not in here, and nobody can say it.",
+        "required": [
+          "id",
+          "key",
+          "name",
+          "help",
+          "shape",
+          "required",
+          "localized"
+        ],
+        "properties": {
+          "help": {
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/FieldId"
+          },
+          "key": {
+            "type": "string",
+            "example": "headline"
+          },
+          "localized": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "example": "Headline"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "retired": {
+            "type": "boolean",
+            "description": "Hidden from editors and websites. Its values are kept."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/Settings"
+          },
+          "shape": {
+            "$ref": "#/components/schemas/Shape"
+          }
+        }
+      },
+      "DraftNote": {
+        "type": "object",
+        "description": "A draft in the list of types.",
+        "required": [
+          "type_id",
+          "revision",
+          "changes",
+          "changed_at"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "changed_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changes": {
+            "type": "integer",
+            "description": "How many fields differ from the newest version. Another order counts as one more.",
+            "minimum": 0
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "type_id": {
+            "$ref": "#/components/schemas/TypeId"
+          }
+        }
+      },
+      "Effects": {
+        "type": "object",
+        "required": [
+          "types",
+          "misfits",
+          "approvals",
+          "more"
+        ],
+        "properties": {
+          "approvals": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries that were approved and need it again, because a value in them changes its kind."
+          },
+          "misfits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Misfit"
+            },
+            "description": "Up to 20 values that would no longer fit."
+          },
+          "more": {
+            "type": "boolean",
+            "description": "There are more entries than the server read. The counts are of those it read."
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypeEffect"
+            },
+            "description": "Each type that has entries with this one, itself or in a component."
           }
         }
       },
@@ -13849,7 +15489,7 @@
           },
           "key": {
             "type": "string",
-            "description": "The name in the API. It never changes.",
+            "description": "The name in the API. A draft can change it.",
             "example": "headline"
           },
           "localized": {
@@ -13873,6 +15513,9 @@
             "format": "date-time",
             "description": "Hidden from editors and websites since then. Its values are kept."
           },
+          "settings": {
+            "$ref": "#/components/schemas/Settings"
+          },
           "shape": {
             "$ref": "#/components/schemas/Shape"
           }
@@ -13885,12 +15528,192 @@
           "restored",
           "retired",
           "gone",
-          "changed"
+          "changed",
+          "renamed",
+          "kind_changed"
         ]
+      },
+      "FieldEffect": {
+        "type": "object",
+        "description": "Counts of entries. One with two languages counts once.",
+        "required": [
+          "id",
+          "key",
+          "holding",
+          "filled",
+          "unfit",
+          "missing",
+          "hidden",
+          "empty"
+        ],
+        "properties": {
+          "empty": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Have no value, and could get the one that the field starts with. Only for fields that have one."
+          },
+          "filled": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Have a value here."
+          },
+          "hidden": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Have a text in another language that nobody would see any more."
+          },
+          "holding": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Have the component there. For a type of its own, all that were read."
+          },
+          "id": {
+            "$ref": "#/components/schemas/FieldId"
+          },
+          "key": {
+            "type": "string"
+          },
+          "missing": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Need a value before they can be published again."
+          },
+          "unfit": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Have a value that no longer fits."
+          },
+          "within": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The field of the entry that holds the component. Missing when the changed type has entries itself.",
+            "example": "blocks"
+          }
+        }
       },
       "FieldId": {
         "type": "string",
         "format": "uuid"
+      },
+      "FieldKind": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name",
+          "explanation",
+          "group",
+          "start",
+          "rules",
+          "settings",
+          "conversions"
+        ],
+        "properties": {
+          "conversions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Conversion"
+            },
+            "description": "What a field of this kind can become later. Everything else needs a new field."
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "group": {
+            "type": "string",
+            "description": "Kinds with the same one belong together.",
+            "example": "Text"
+          },
+          "kind": {
+            "type": "string",
+            "example": "text"
+          },
+          "name": {
+            "type": "string",
+            "example": "Text"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The rules of its shape that can be set.",
+            "example": [
+              "shortest",
+              "longest",
+              "pattern"
+            ]
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Setting"
+            }
+          },
+          "start": {
+            "$ref": "#/components/schemas/Shape",
+            "description": "What a new field starts with. A choice, a reference and a component still need theirs filled in."
+          }
+        }
+      },
+      "FieldKinds": {
+        "type": "object",
+        "required": [
+          "kinds"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldKind"
+            }
+          }
+        }
+      },
+      "FieldNote": {
+        "type": "object",
+        "required": [
+          "id",
+          "key",
+          "name",
+          "changes",
+          "settings"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            }
+          },
+          "id": {
+            "$ref": "#/components/schemas/FieldId"
+          },
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "old_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only when it was renamed."
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What is different, such as `required`, `longest` or `private`. Never the values.",
+            "example": [
+              "required"
+            ]
+          }
+        }
       },
       "FileVersion": {
         "type": "object",
@@ -14043,6 +15866,40 @@
         },
         "additionalProperties": false
       },
+      "Holds": {
+        "oneOf": [
+          {
+            "type": "boolean",
+            "description": "For a yes or no. An empty one counts as no."
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "For a choice: one of these options."
+          }
+        ],
+        "description": "What the other field has to hold."
+      },
+      "InEnvironment": {
+        "type": "object",
+        "description": "The version that websites of an environment get.",
+        "required": [
+          "environment",
+          "version"
+        ],
+        "properties": {
+          "environment": {
+            "$ref": "#/components/schemas/EnvironmentKind"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0 when it was released before versions had numbers."
+          }
+        }
+      },
       "Invitation": {
         "type": "object",
         "required": [
@@ -14138,6 +15995,29 @@
         },
         "additionalProperties": false
       },
+      "JobId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "JobKind": {
+        "type": "string",
+        "enum": [
+          "fill",
+          "clean",
+          "filter",
+          "unique"
+        ]
+      },
+      "JobState": {
+        "type": "string",
+        "enum": [
+          "waiting",
+          "running",
+          "finished",
+          "failed",
+          "stopped"
+        ]
+      },
       "Joined": {
         "type": "object",
         "required": [
@@ -14147,6 +16027,39 @@
           "project": {
             "type": "string",
             "description": "The page address of the project."
+          }
+        }
+      },
+      "KeptValue": {
+        "type": "object",
+        "required": [
+          "path",
+          "problem"
+        ],
+        "properties": {
+          "expected": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The rule that it breaks."
+          },
+          "path": {
+            "type": "string",
+            "description": "Keys of fields and blocks with `/` between them.",
+            "example": "price"
+          },
+          "problem": {
+            "type": "string",
+            "example": "too_many_places"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The earlier value, where one line can show it.",
+            "example": "12.505"
           }
         }
       },
@@ -15048,6 +16961,49 @@
           }
         }
       },
+      "Misfit": {
+        "type": "object",
+        "required": [
+          "entry",
+          "type",
+          "language",
+          "path",
+          "problem"
+        ],
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/EntryId"
+          },
+          "expected": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "language": {
+            "type": "string",
+            "example": "en"
+          },
+          "path": {
+            "type": "string",
+            "example": "price"
+          },
+          "problem": {
+            "type": "string",
+            "example": "too_long"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "description": "The key of its content type."
+          }
+        }
+      },
       "MissingWebsite": {
         "type": "object",
         "required": [
@@ -15221,6 +17177,36 @@
           "1_day",
           "7_days"
         ]
+      },
+      "OneTypeVersion": {
+        "type": "object",
+        "required": [
+          "number",
+          "fields",
+          "published_at"
+        ],
+        "properties": {
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftField"
+            }
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "published_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "Order": {
         "type": "object",
@@ -15454,6 +17440,26 @@
           }
         }
       },
+      "Pattern": {
+        "type": "object",
+        "required": [
+          "matches",
+          "help"
+        ],
+        "properties": {
+          "help": {
+            "type": "string",
+            "description": "What editors read when a value does not match.",
+            "example": "Two capital letters, a hyphen and four digits, such as LA-0042."
+          },
+          "matches": {
+            "type": "string",
+            "description": "A regular expression in the syntax of the Rust crate `regex`. The whole value has to match.",
+            "example": "[A-Z]{2}-[0-9]{4}"
+          }
+        },
+        "additionalProperties": false
+      },
       "PeopleOverview": {
         "type": "object",
         "required": [
@@ -15494,6 +17500,7 @@
           "webhooks.manage",
           "apps.manage",
           "types.manage",
+          "types.publish",
           "content.read",
           "content.create",
           "content.update",
@@ -15714,6 +17721,13 @@
           "problem"
         ],
         "properties": {
+          "expected": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The rule that it breaks, such as 3 for the shortest length. Missing where the word says it all."
+          },
           "path": {
             "type": "string",
             "description": "Keys of fields and blocks with `/` between them.",
@@ -15721,7 +17735,21 @@
           },
           "problem": {
             "type": "string",
-            "example": "required"
+            "example": "too_short"
+          }
+        }
+      },
+      "Problems": {
+        "type": "object",
+        "required": [
+          "problems"
+        ],
+        "properties": {
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Problem"
+            }
           }
         }
       },
@@ -16166,6 +18194,31 @@
         },
         "additionalProperties": false
       },
+      "PublishType": {
+        "type": "object",
+        "required": [
+          "revision",
+          "seen"
+        ],
+        "properties": {
+          "fill": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldId"
+            },
+            "description": "Fields with a start value that entries without a value shall get. The work goes on in the background."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "seen": {
+            "type": "string",
+            "description": "From the check that you looked at."
+          }
+        },
+        "additionalProperties": false
+      },
       "Published": {
         "type": "object",
         "required": [
@@ -16193,6 +18246,31 @@
               "$ref": "#/components/schemas/EntryRow"
             },
             "description": "Entries that it points to and that are not live there. Websites get it without them."
+          }
+        }
+      },
+      "PublishedType": {
+        "type": "object",
+        "required": [
+          "number",
+          "type",
+          "jobs"
+        ],
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypeJob"
+            },
+            "description": "Work that goes on in the background."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The number of the new version."
+          },
+          "type": {
+            "$ref": "#/components/schemas/ContentType"
           }
         }
       },
@@ -16576,7 +18654,8 @@
           "state",
           "note",
           "asked_at",
-          "answer"
+          "answer",
+          "ended"
         ],
         "properties": {
           "answer": {
@@ -16606,6 +18685,10 @@
               "null"
             ]
           },
+          "ended": {
+            "type": "boolean",
+            "description": "It was approved, and then a field got another kind. The approval no longer counts."
+          },
           "language": {
             "type": "string",
             "example": "en"
@@ -16630,6 +18713,20 @@
           "approved",
           "changes_wanted"
         ]
+      },
+      "Revision": {
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The draft that you looked at. 0 when there was none."
+          }
+        },
+        "additionalProperties": false
       },
       "Role": {
         "type": "object",
@@ -16695,6 +18792,23 @@
           }
         }
       },
+      "SameEntry": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EntryId"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "SaveDocument": {
         "type": "object",
         "required": [
@@ -16703,6 +18817,10 @@
           "document"
         ],
         "properties": {
+          "blocks": {
+            "type": "boolean",
+            "description": "Answer with every rich text as blocks, also where websites still get the earlier form."
+          },
           "document": {
             "type": "object"
           },
@@ -16714,6 +18832,90 @@
             "type": "integer",
             "format": "int32",
             "description": "The version that you changed. If someone saved a newer one, yours is refused instead of replacing it."
+          },
+          "type_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The version of the type that your form was made for. If the type has a newer one, nothing is saved."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SaveDraft": {
+        "type": "object",
+        "required": [
+          "revision",
+          "based_on",
+          "fields"
+        ],
+        "properties": {
+          "based_on": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version of the type that you see."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SaveField"
+            },
+            "description": "Every field of the type, also the retired ones, and new ones. A new one that is missing is gone."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The draft that you changed. 0 when there was none."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SaveField": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "shape"
+        ],
+        "properties": {
+          "help": {
+            "type": "string"
+          },
+          "id": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FieldId",
+                "description": "Missing for a new field. The server gives it one, and the answer has it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "key": {
+            "type": "string",
+            "example": "headline"
+          },
+          "localized": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "example": "Headline"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "retired": {
+            "type": "boolean"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/Settings"
+          },
+          "shape": {
+            "$ref": "#/components/schemas/Shape"
           }
         },
         "additionalProperties": false
@@ -17047,20 +19249,89 @@
         "type": "string",
         "format": "uuid"
       },
+      "Setting": {
+        "type": "string",
+        "description": "A setting that only some kinds take. Section, width, condition and private are for all but the address.",
+        "enum": [
+          "default",
+          "placeholder",
+          "unit",
+          "section",
+          "width",
+          "visible_when",
+          "private",
+          "filter",
+          "unique"
+        ]
+      },
       "Settings": {
         "type": "object",
-        "required": [
-          "website",
-          "content"
-        ],
         "properties": {
-          "content": {
-            "$ref": "#/components/schemas/Saved_ContentDefaults"
+          "default": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The value of a new entry, in the form of this field."
           },
-          "website": {
-            "$ref": "#/components/schemas/Saved_WebsiteDefaults"
+          "filter": {
+            "type": "boolean",
+            "description": "Websites can filter and sort by it, however many entries there are. At most 15 fields of a type.",
+            "default": false
+          },
+          "placeholder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An example inside the empty field.",
+            "default": null
+          },
+          "private": {
+            "type": "boolean",
+            "description": "Websites, keys, apps and webhooks never get it. Everyone who may read content in the Studio does.",
+            "default": false
+          },
+          "section": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Fields with the same one stand together below this heading.",
+            "default": null
+          },
+          "unique": {
+            "type": "boolean",
+            "description": "No two entries have the same value. In a field that differs by language, that is asked for each language.",
+            "default": false
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Beside the value, such as `kg`.",
+            "default": null,
+            "example": "kg"
+          },
+          "visible_when": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Condition",
+                "description": "While it is hidden, it is not needed, and publishing leaves its value out."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "width": {
+            "$ref": "#/components/schemas/Width",
+            "default": "full"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "Setup": {
         "type": "object",
@@ -17110,6 +19381,24 @@
                 ],
                 "format": "int32",
                 "minimum": 0
+              },
+              "pattern": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Pattern"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "shortest": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
               }
             }
           },
@@ -17133,23 +19422,39 @@
                 ],
                 "format": "int32",
                 "minimum": 0
+              },
+              "shortest": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
               }
             }
           },
           {
-            "type": "object",
-            "description": "Headings, lists, links and emphasis, stored as JSON.",
-            "required": [
-              "kind"
-            ],
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "rich_text"
-                ]
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TextRules",
+                "description": "Paragraphs, headings, lists, links and emphasis, stored as blocks."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "rich_text"
+                    ]
+                  }
+                }
               }
-            }
+            ],
+            "description": "Paragraphs, headings, lists, links and emphasis, stored as blocks."
           },
           {
             "type": "object",
@@ -17162,6 +19467,21 @@
                 "type": "string",
                 "enum": [
                   "slug"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "One email address, in small letters. Nothing is ever sent to it.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "email"
                 ]
               }
             }
@@ -17194,6 +19514,42 @@
               },
               "whole": {
                 "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A number that keeps every digit, such as a price. It is text in JSON, because JavaScript would round it.",
+            "required": [
+              "places",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "decimal"
+                ]
+              },
+              "least": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "example": "0.00"
+              },
+              "most": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "places": {
+                "type": "integer",
+                "format": "int32",
+                "description": "How many digits come after the point, up to 6.",
+                "maximum": 6,
+                "minimum": 0
               }
             }
           },
@@ -17248,6 +19604,14 @@
               "kind"
             ],
             "properties": {
+              "fewest": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -17256,6 +19620,14 @@
               },
               "many": {
                 "type": "boolean"
+              },
+              "most": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
               },
               "options": {
                 "type": "array",
@@ -17288,6 +19660,14 @@
               "kind"
             ],
             "properties": {
+              "fewest": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -17296,6 +19676,18 @@
               },
               "many": {
                 "type": "boolean"
+              },
+              "most": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
+              "once": {
+                "type": "boolean",
+                "description": "Two entries cannot choose the same one. Drafts and deleted entries count."
               },
               "types": {
                 "type": "array",
@@ -17313,6 +19705,14 @@
               "kind"
             ],
             "properties": {
+              "fewest": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -17327,6 +19727,14 @@
               },
               "many": {
                 "type": "boolean"
+              },
+              "most": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
               }
             }
           },
@@ -17341,6 +19749,14 @@
               "component": {
                 "type": "string"
               },
+              "fewest": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -17349,6 +19765,14 @@
               },
               "many": {
                 "type": "boolean"
+              },
+              "most": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
               }
             }
           },
@@ -17366,10 +19790,41 @@
                   "type": "string"
                 }
               },
+              "fewest": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              },
               "kind": {
                 "type": "string",
                 "enum": [
                   "blocks"
+                ]
+              },
+              "most": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Data for programs, at most 20 KB. Rushwork never runs it and never shows it as HTML.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "json"
                 ]
               }
             }
@@ -17699,6 +20154,64 @@
           }
         }
       },
+      "TextForm": {
+        "type": "string",
+        "description": "What websites get.",
+        "enum": [
+          "blocks",
+          "html",
+          "earlier"
+        ]
+      },
+      "TextRules": {
+        "type": "object",
+        "properties": {
+          "blocks": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/BlockKind"
+            },
+            "description": "The blocks that editors may use beside paragraphs. When it is missing, all that the earlier form has.",
+            "default": null
+          },
+          "form": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TextForm",
+                "description": "What websites get. When it is missing, the earlier form."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "largest_heading": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "2, 3 or 4.",
+            "default": null,
+            "minimum": 0
+          },
+          "longest": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The most characters in all blocks together.",
+            "default": null,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "TokenAndPassword": {
         "type": "object",
         "description": "The token is the part of the link after the # sign.",
@@ -17807,9 +20320,208 @@
           }
         }
       },
+      "TypeDraft": {
+        "type": "object",
+        "required": [
+          "type_id",
+          "revision",
+          "based_on",
+          "fields",
+          "changes",
+          "moved",
+          "changed_at"
+        ],
+        "properties": {
+          "based_on": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version it was made from."
+          },
+          "changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "changed_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldNote"
+            },
+            "description": "Compared with the newest version."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftField"
+            },
+            "description": "In the order that editors will see. Retired ones are there too."
+          },
+          "moved": {
+            "type": "boolean",
+            "description": "The fields stand in another order."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Goes up with every save. Send it back with the next one."
+          },
+          "type_id": {
+            "$ref": "#/components/schemas/TypeId"
+          }
+        }
+      },
+      "TypeEffect": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "entries",
+          "fields"
+        ],
+        "properties": {
+          "entries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "All its entries, without deleted ones."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldEffect"
+            }
+          },
+          "key": {
+            "type": "string",
+            "example": "article"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "TypeId": {
         "type": "string",
         "format": "uuid"
+      },
+      "TypeJob": {
+        "type": "object",
+        "description": "Work in the background after a type was published. One at a time for each type.",
+        "required": [
+          "id",
+          "kind",
+          "version",
+          "state",
+          "total",
+          "done",
+          "skipped",
+          "created_at",
+          "entries"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "done": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SameEntry"
+            },
+            "description": "Up to 20 entries that share a value with another one, so that the rule could not start. Empty for whoever may not\nread content."
+          },
+          "environment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EnvironmentKind",
+                "description": "Whose copies are cleaned, or where the field can be found by its values then."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "field_id": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FieldId",
+                "description": "The field that is filled, or that it prepares."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "$ref": "#/components/schemas/JobId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/JobKind"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it stopped or failed.",
+            "example": "newer_version"
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Entries that could not be saved, because other values in them no longer fit."
+          },
+          "state": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "stopped_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person or app that stopped it."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many entries it is about. 0 until it starts."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version of the type that it belongs to."
+          }
+        }
+      },
+      "TypeJobs": {
+        "type": "object",
+        "required": [
+          "jobs"
+        ],
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypeJob"
+            },
+            "description": "The newest 50, newest first."
+          }
+        }
       },
       "TypeKind": {
         "type": "string",
@@ -17818,6 +20530,268 @@
           "single",
           "component"
         ]
+      },
+      "TypeProblem": {
+        "type": "object",
+        "required": [
+          "field",
+          "key",
+          "name",
+          "setting",
+          "problem"
+        ],
+        "properties": {
+          "field": {
+            "$ref": "#/components/schemas/FieldId"
+          },
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "problem": {
+            "type": "string",
+            "example": "unknown_field"
+          },
+          "setting": {
+            "type": "string",
+            "description": "`key`, `name`, `help`, `shape`, `localized` or the name of a setting.",
+            "example": "visible_when"
+          }
+        }
+      },
+      "TypeReview": {
+        "type": "object",
+        "description": "What a draft would do.",
+        "required": [
+          "revision",
+          "based_on",
+          "number",
+          "changes",
+          "moved",
+          "problems",
+          "effects",
+          "environments",
+          "made_private",
+          "websites",
+          "keys",
+          "apps",
+          "seen"
+        ],
+        "properties": {
+          "apps": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Apps that may read content."
+          },
+          "based_on": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldNote"
+            }
+          },
+          "effects": {
+            "$ref": "#/components/schemas/Effects",
+            "description": "Counted now, in development. Empty when there are problems."
+          },
+          "environments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InEnvironment"
+            },
+            "description": "Which version websites of each environment get today. Only development changes at once."
+          },
+          "keys": {
+            "type": "integer",
+            "format": "int64",
+            "description": "API keys of development that work."
+          },
+          "made_private": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fields that websites get today and would no longer get. Staging and production keep showing them until their next release.",
+            "example": [
+              "supplier"
+            ]
+          },
+          "moved": {
+            "type": "boolean"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The number that the version would get."
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypeProblem"
+            },
+            "description": "With any of them it cannot be published."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "seen": {
+            "type": "string",
+            "description": "Send it back to publish exactly this."
+          },
+          "websites": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Verified websites that read development."
+          }
+        }
+      },
+      "TypeUse": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "field",
+          "field_name"
+        ],
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "field_name": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "description": "The key of the type that names this one.",
+            "example": "article"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "TypeUses": {
+        "type": "object",
+        "required": [
+          "types",
+          "entries",
+          "environments",
+          "websites",
+          "keys",
+          "apps"
+        ],
+        "properties": {
+          "apps": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Apps that may read content."
+          },
+          "entries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its own entries, without deleted ones."
+          },
+          "environments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InEnvironment"
+            }
+          },
+          "keys": {
+            "type": "integer",
+            "format": "int64",
+            "description": "API keys that work, in every environment."
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypeUse"
+            },
+            "description": "Fields of other types that hold it or link to it."
+          },
+          "websites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebsiteUse"
+            },
+            "description": "Verified websites, for those who may see them. A website may read every type of its environment."
+          }
+        }
+      },
+      "TypeVersion": {
+        "type": "object",
+        "required": [
+          "number",
+          "moved",
+          "fields",
+          "published_at",
+          "used_in"
+        ],
+        "properties": {
+          "changes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/FieldNote"
+            },
+            "description": "Compared with the version before. Missing for the first one that is kept."
+          },
+          "fields": {
+            "type": "integer",
+            "description": "How many fields it has, without retired ones.",
+            "minimum": 0
+          },
+          "moved": {
+            "type": "boolean"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "published_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "used_in": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentKind"
+            },
+            "description": "Environments whose websites get it."
+          }
+        }
+      },
+      "TypeVersions": {
+        "type": "object",
+        "required": [
+          "versions",
+          "more"
+        ],
+        "properties": {
+          "more": {
+            "type": "boolean"
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypeVersion"
+            }
+          }
+        }
       },
       "Unpublish": {
         "type": "object",
@@ -18146,6 +21120,23 @@
           "ended"
         ]
       },
+      "WebsiteUse": {
+        "type": "object",
+        "required": [
+          "host",
+          "environment"
+        ],
+        "properties": {
+          "environment": {
+            "$ref": "#/components/schemas/EnvironmentKind",
+            "description": "What it reads."
+          },
+          "host": {
+            "type": "string",
+            "example": "www.example.com"
+          }
+        }
+      },
       "Websites": {
         "type": "object",
         "required": [
@@ -18195,6 +21186,13 @@
             "format": "int64"
           }
         }
+      },
+      "Width": {
+        "type": "string",
+        "enum": [
+          "full",
+          "half"
+        ]
       }
     },
     "securitySchemes": {

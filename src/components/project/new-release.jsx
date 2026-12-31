@@ -16,7 +16,7 @@ import { Select } from "@/components/ui/select";
 import { Status } from "@/components/ui/status";
 import { When } from "@/components/ui/when";
 import { send } from "@/lib/api-client";
-import { count } from "@/lib/count";
+import { count, toSolve } from "@/lib/count";
 import { PLACES } from "@/lib/environments";
 import { languageName } from "@/lib/languages";
 import { mayRelease } from "@/lib/permissions";
@@ -269,11 +269,7 @@ export function NewRelease({ project, base, sources, targets, from, to, differen
     // One ID for one summary, so sending it twice starts one release.
     const next = { ...data, id: crypto.randomUUID(), sent };
     if (data.problems.length) {
-      const many = data.problems.length;
-      show(next, {
-        tone: "danger",
-        text: `${many === 1 ? "One thing has" : `${many} things have`} to be solved first. Nothing was changed.`,
-      });
+      show(next, { tone: "danger", text: toSolve(data.problems.length) });
     } else if (changed) {
       show(next, {
         tone: "warning",

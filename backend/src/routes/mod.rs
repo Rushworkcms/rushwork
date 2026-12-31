@@ -27,7 +27,10 @@ use crate::{
         apps::handlers as apps,
         auth::handlers::{self as auth, connected, devices, passkeys, two_step},
         collaboration::handlers as people,
-        content::{handlers as content, publish, releases::handlers as releases, workflow},
+        content::{
+            builder, handlers as content, jobs::handlers as type_jobs, publish,
+            releases::handlers as releases, workflow,
+        },
         delivery, installation,
         media::{bulk, dto::MediaSort, handlers as media, history, organize},
         projects::handlers as projects,
@@ -40,6 +43,8 @@ use crate::{
 /// For everything but documents, which have their own limit on their route.
 const MAX_BODY: usize = 64 * 1024;
 const MAX_DOCUMENT: usize = 512 * 1024;
+/// The draft of a type with 60 fields.
+const MAX_DRAFT: usize = 256 * 1024;
 pub const MAX_TIME: Duration = Duration::from_secs(15);
 
 pub fn router(app: App) -> Router {
@@ -186,6 +191,62 @@ pub fn router(app: App) -> Router {
             patch(content::change_type).delete(content::delete_type),
         )
         .route(
+            "/projects/{project}/types/{type_id}/draft",
+            get(builder::read_draft)
+                .put(builder::save_draft)
+                .delete(builder::discard_draft)
+                .layer(DefaultBodyLimit::max(MAX_DRAFT)),
+        )
+        .route(
+            "/projects/{project}/types/{type_id}/draft/check",
+            post(builder::check_draft),
+        )
+        .route(
+            "/projects/{project}/types/{type_id}/draft/from/{number}",
+            post(builder::draft_from),
+        )
+        .route(
+            "/projects/{project}/types/{type_id}/publish",
+            post(builder::publish_type),
+        )
+        .route(
+            "/projects/{project}/types/{type_id}/versions",
+            get(builder::list_versions),
+        )
+        .route(
+            "/projects/{project}/types/{type_id}/versions/{number}",
+            get(builder::read_version),
+        )
+        .route(
+            "/projects/{project}/types/{type_id}/uses",
+            get(builder::uses),
+        )
+        .route(
+            "/projects/{project}/types/{type_id}/archive",
+            post(builder::archive),
+        )
+        .route(
+            "/projects/{project}/types/{type_id}/reopen",
+            post(builder::reopen),
+        )
+        .route(
+            "/projects/{project}/types/{type_id}/jobs",
+            get(type_jobs::list_jobs),
+        )
+        .route(
+            "/projects/{project}/types/{type_id}/jobs/{job_id}/stop",
+            post(type_jobs::stop_job),
+        )
+        .route(
+            "/projects/{project}/types/{type_id}/jobs/{job_id}/retry",
+            post(type_jobs::retry_job),
+        )
+        .route("/projects/{project}/field-kinds", get(content::field_kinds))
+        .route(
+            "/projects/{project}/types/{type_id}/schema",
+            get(content::read_schema),
+        )
+        .route(
             "/projects/{project}/types/{type_id}/fields",
             post(content::add_field),
         )
@@ -210,6 +271,10 @@ pub fn router(app: App) -> Router {
             get(content::list)
                 .post(content::create)
                 .layer(DefaultBodyLimit::max(MAX_DOCUMENT)),
+        )
+        .route(
+            "/projects/{project}/entries/check",
+            post(content::check_entry).layer(DefaultBodyLimit::max(MAX_DOCUMENT)),
         )
         .route(
             "/projects/{project}/entries/{entry_id}",
@@ -607,6 +672,22 @@ pub fn with_layers(routes: Router) -> Router {
         content::remove_language,
         content::list_types,
         content::add_type,
+        builder::read_draft,
+        builder::save_draft,
+        builder::discard_draft,
+        builder::check_draft,
+        builder::draft_from,
+        builder::publish_type,
+        builder::list_versions,
+        builder::read_version,
+        builder::uses,
+        builder::archive,
+        builder::reopen,
+        type_jobs::list_jobs,
+        type_jobs::stop_job,
+        type_jobs::retry_job,
+        content::field_kinds,
+        content::read_schema,
         content::change_type,
         content::delete_type,
         content::add_field,
@@ -618,6 +699,7 @@ pub fn with_layers(routes: Router) -> Router {
         content::create,
         content::read,
         content::read_document,
+        content::check_entry,
         content::save_document,
         content::versions,
         content::uses,

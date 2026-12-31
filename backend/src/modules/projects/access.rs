@@ -209,6 +209,11 @@ impl Member {
         self.person.user
     }
 
+    /// A program outside, which gets no private values.
+    pub fn is_app(&self) -> bool {
+        self.publishes_to.is_some()
+    }
+
     pub fn permissions(&self) -> &BTreeSet<Permission> {
         &self.permissions
     }
@@ -292,7 +297,13 @@ impl Member {
         self.refuse(Permission::ContentPublishProduction).await
     }
 
-    /// Moving types asks for the right to change them. Entries, and everything that goes to production,
+    /// Changing what websites get in development. The right to publish types counts only on top of the first one.
+    pub async fn may_publish_types(&self) -> Result<(), Error> {
+        self.may_change(Permission::TypesManage).await?;
+        self.may(Permission::TypesPublish).await
+    }
+
+    /// Moving types asks for the right to publish them. Entries, and everything that goes to production,
     /// ask for the right to publish there.
     pub async fn may_release(
         &self,
@@ -301,7 +312,7 @@ impl Member {
         entries: bool,
     ) -> Result<(), Error> {
         if types {
-            self.may_change(Permission::TypesManage).await?;
+            self.may_publish_types().await?;
         }
         if entries || !types || kind == EnvironmentKind::Production {
             return self.may_publish(kind).await;
@@ -385,6 +396,20 @@ pub async fn still_may_publish(
             && (kind != EnvironmentKind::Production || in_production)))
 }
 
+fn publishes_types(permissions: &BTreeSet<Permission>) -> bool {
+    permissions.contains(&Permission::TypesManage)
+        && permissions.contains(&Permission::TypesPublish)
+}
+
+/// The same as `may_publish_types`, asked anew inside the transaction (ASVS 8.3.2).
+pub async fn still_may_publish_types(db: &mut ProjectDb, who: UserId) -> Result<bool, Error> {
+    let Some(membership) = store::membership(db, who).await? else {
+        return Ok(publishes_types(&apps::store::permissions(db, who).await?));
+    };
+    let allowed = membership.owner || publishes_types(&known(&membership.permissions));
+    Ok(allowed && accounts::is_open(&mut **db, who).await?)
+}
+
 /// The same as `may_release`, for the moment when the release runs.
 pub async fn still_may_release(
     db: &mut ProjectDb,
@@ -400,12 +425,12 @@ pub async fn still_may_release(
     if !types {
         return Ok(true);
     }
-    let Some(membership) = store::membership(db, who).await? else {
-        return apps::store::may_release_types(db, who, kind).await;
-    };
-    let allowed =
-        membership.owner || known(&membership.permissions).contains(&Permission::TypesManage);
-    Ok(allowed && accounts::is_open(&mut **db, who).await?)
+    if store::membership(db, who).await?.is_none()
+        && !apps::store::environments(db, who.0).await?.contains(&kind)
+    {
+        return Ok(false);
+    }
+    still_may_publish_types(db, who).await
 }
 
 /// Whether a role in any project keeps this person from turning two-step codes off.

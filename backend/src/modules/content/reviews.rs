@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use crate::{
     error::Error,
@@ -56,13 +57,33 @@ pub struct Review {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub decided_at: Option<OffsetDateTime>,
+    /// It was approved, and then a field got another kind. The approval no longer counts.
+    pub ended: bool,
+}
+
+/// Entries of these types whose newest version is approved.
+pub async fn approved(db: &mut ProjectDb, types: &[Uuid]) -> Result<i64, Error> {
+    let count = sqlx::query_scalar(
+        "select count(distinct r.entry_id) from reviews r
+         join entry_languages l on l.project_id = r.project_id and l.entry_id = r.entry_id and l.language = r.language and l.number = r.number
+         join entries e on e.project_id = l.project_id and e.id = l.entry_id and e.deleted_at is null
+         join content_types t on t.project_id = l.project_id and t.id = l.type_id and t.values_changed_in = r.values_changed_in
+         where r.project_id = $1 and r.state = 'approved' and l.type_id = any ($2)",
+    );
+    Ok(count
+        .bind(db.project)
+        .bind(types)
+        .fetch_one(&mut **db)
+        .await?)
 }
 
 pub async fn of(db: &mut ProjectDb, entry: EntryId) -> Result<Vec<Review>, Error> {
     let reviews = sqlx::query_as(
-        "select r.language, r.number, r.state, r.note, a.name as asked_by, r.asked_at, r.answer, d.name as decided_by, r.decided_at
+        "select r.language, r.number, r.state, r.note, a.name as asked_by, r.asked_at, r.answer, d.name as decided_by, r.decided_at,
+                r.state = 'approved' and r.values_changed_in <> t.values_changed_in as ended
          from reviews r
          join entry_languages l on l.project_id = r.project_id and l.entry_id = r.entry_id and l.language = r.language and l.number = r.number
+         join content_types t on t.project_id = l.project_id and t.id = l.type_id
          left join actors a on a.id = r.asked_by left join actors d on d.id = r.decided_by
          where r.project_id = $1 and r.entry_id = $2 order by r.language",
     );
@@ -79,7 +100,7 @@ pub struct Version<'a> {
     pub number: i32,
 }
 
-/// Asking twice changes nothing. Asking after "changes wanted" opens the question again.
+/// Asking twice changes nothing. Asking after "changes wanted", or after an approval that ended, opens the question again.
 /// Returns false when nothing changed.
 pub async fn ask(
     db: &mut ProjectDb,
@@ -92,7 +113,9 @@ pub async fn ask(
          on conflict (project_id, entry_id, language, number) do update
          set state = 'asked', note = excluded.note, asked_by = excluded.asked_by, asked_at = now(),
              decided_by = null, decided_at = null, answer = ''
-         where reviews.state = 'changes_wanted'",
+         where reviews.state = 'changes_wanted' or (reviews.state = 'approved' and reviews.values_changed_in <> (
+             select t.values_changed_in from entries e join content_types t on t.project_id = e.project_id and t.id = e.type_id
+             where e.project_id = $1 and e.id = $2))",
     )
     .bind(db.project)
     .bind(version.entry)
@@ -114,10 +137,12 @@ pub async fn decide(
     by: UserId,
 ) -> Result<(), Error> {
     sqlx::query(
-        "insert into reviews (project_id, entry_id, language, number, state, asked_by, decided_by, decided_at, answer)
-         values ($1, $2, $3, $4, $5, $6, $6, now(), $7)
+        "insert into reviews (project_id, entry_id, language, number, state, asked_by, decided_by, decided_at, answer, values_changed_in)
+         select $1, $2, $3, $4, $5, $6, $6, now(), $7, t.values_changed_in
+         from entries e join content_types t on t.project_id = e.project_id and t.id = e.type_id where e.project_id = $1 and e.id = $2
          on conflict (project_id, entry_id, language, number) do update
-         set state = excluded.state, decided_by = excluded.decided_by, decided_at = now(), answer = excluded.answer",
+         set state = excluded.state, decided_by = excluded.decided_by, decided_at = now(), answer = excluded.answer,
+             values_changed_in = excluded.values_changed_in",
     )
     .bind(db.project)
     .bind(version.entry)
@@ -149,7 +174,11 @@ pub async fn wrote(db: &mut ProjectDb, version: &Version<'_>, who: UserId) -> Re
 
 pub async fn is_approved(db: &mut ProjectDb, version: &Version<'_>) -> Result<bool, Error> {
     let approved = sqlx::query_scalar(
-        "select exists (select 1 from reviews where project_id = $1 and entry_id = $2 and language = $3 and number = $4 and state = 'approved')",
+        "select exists (select 1 from reviews r
+             join entries e on e.project_id = r.project_id and e.id = r.entry_id
+             join content_types t on t.project_id = e.project_id and t.id = e.type_id
+             where r.project_id = $1 and r.entry_id = $2 and r.language = $3 and r.number = $4
+             and r.state = 'approved' and r.values_changed_in = t.values_changed_in)",
     );
     Ok(approved
         .bind(db.project)

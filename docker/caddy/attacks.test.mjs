@@ -235,7 +235,7 @@ test("a body that is too large never arrives whole", async () => {
   assert.deepEqual(rust.requests, []);
 });
 
-test("only documents may be larger", async () => {
+test("only documents and drafts of types may be larger", async () => {
   const post = (path, size) =>
     `POST ${path} HTTP/1.1\r\nHost: ${HOST}\r\nConnection: close\r\nContent-Length: ${size}\r\n\r\n${"a".repeat(size)}`;
   const project = "/api/v1/projects/example-ab12";
@@ -243,7 +243,11 @@ test("only documents may be larger", async () => {
     assert.equal(seen(await send(post(path, 512 * 1024))).size, 512 * 1024, path);
     assert.equal((await send(post(path, 600_000))).status, 413, path);
   }
-  assert.equal((await send(post(`${project}/types`, 80_000))).status, 413);
+  const draft = `${project}/types/a1/draft`;
+  assert.equal(seen(await send(post(draft, 256 * 1024))).size, 256 * 1024);
+  assert.equal((await send(post(draft, 300_000))).status, 413);
+  for (const path of [`${project}/types`, `${draft}/check`, `${project}/types/a1/publish`])
+    assert.equal((await send(post(path, 80_000))).status, 413, path);
 });
 
 test("the hostname for files gives files and takes uploads, and nothing else", async () => {

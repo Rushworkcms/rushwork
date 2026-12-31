@@ -33,15 +33,19 @@ https://{$RUSHWORK_DOMAIN} {
 	import rust
 	# No includeSubDomains: your other subdomains may not have HTTPS.
 	header Strict-Transport-Security "max-age=63072000"
-	# Content documents are the only large requests. Rust has the exact limits.
+	# Content documents and drafts of types are the only large requests. Rust has the exact limits.
 	@documents path /api/v1/projects/*/entries /api/v1/projects/*/entries/*/document
-	@others not path /api/v1/projects/*/entries /api/v1/projects/*/entries/*/document
+	@drafts path /api/v1/projects/*/types/*/draft
+	@others not path /api/v1/projects/*/entries /api/v1/projects/*/entries/*/document /api/v1/projects/*/types/*/draft
 	# 10 seconds, and one more for every 20,000 bytes that arrived.
 	timeouts {
 		read_timeout 10s 20000
 	}
 	request_body @documents {
 		max_size 520KiB
+	}
+	request_body @drafts {
+		max_size 264KiB
 	}
 	request_body @others {
 		max_size 72KiB

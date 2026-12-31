@@ -47,7 +47,12 @@ const TYPE = {
   kind: "collection",
   state: "changed",
   fields: 15,
-  changes: [field("Teaser", "new"), field("Old color", "retired", { filled_in: 41 })],
+  changes: [
+    field("Teaser", "new"),
+    field("Old color", "retired", { filled_in: 41 }),
+    field("Price", "renamed", { old_key: "price", new_key: "cost" }),
+    field("Size", "kind_changed"),
+  ],
 };
 const ENTRY = {
   id: id(120),
@@ -92,7 +97,7 @@ test("a release shows exactly what will happen, and starts once", async ({ page 
   await expect(page.getByText("Checked just now. Everything that moves fits production.")).toBeVisible();
   await expect(
     page.getByText(
-      "Teaser is new and may be empty. Old color is retired, so websites stop getting it at once. 41 published entries have a value there, and it stays in their versions.",
+      "Teaser is new and may be empty. Old color is retired, so websites stop getting it at once. 41 published entries have a value there, and it stays in their versions. Price gets the API name cost, so websites no longer find it as price. Size holds another kind of value.",
     ),
   ).toBeVisible();
   await expect(
@@ -131,6 +136,7 @@ test("everything that is wrong stands in one list, with a way to solve it", asyn
     { ...about, problem: "link_missing", path: "related/0", other: id(121), other_title: "Our drivers", can_add: true },
     { ...about, problem: "link_missing", path: "related/1", other: id(122), other_title: "Hidden" },
     { ...about, problem: "taken_live", path: "address", other: id(123), other_title: "Old one" },
+    { ...about, problem: "taken_live", path: "title", other: id(123), other_title: "Same one" },
     { ...about, problem: "required", path: "teaser" },
     { ...about, problem: "types_not_released", type: "article", can_add: true },
     { problem: "component_missing", type: "article", other_type: "quote", can_add: true },
@@ -148,14 +154,15 @@ test("everything that is wrong stands in one list, with a way to solve it", asyn
   await page.goto(`${RELEASES}/new`);
   await page.getByRole("button", { name: "Choose all of the entries" }).click();
   await page.getByRole("button", { name: "Check release" }).click();
-  await expect(page.getByText("8 things have to be solved first. Nothing was changed.")).toBeVisible();
+  await expect(page.getByText("9 things have to be solved first. Nothing was changed.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Release to production" })).toHaveCount(0);
   for (const words of [
     "Production needs an approval for this type, and version 3 has none.",
     "It links to Our drivers, which is not in production and not chosen.",
     "It links to Hidden, which is not in production and not published in development.",
     "Its address belongs to another entry in production, Old one.",
-    "Teaser: Fill this in before you publish.",
+    "Title has the same value in another entry in production, Same one.",
+    "Teaser is empty in the version that is published in development. Publish the entry again with a value.",
     "Production does not have the content type Article yet.",
     "It uses the component Quote, which production does not have yet.",
     "This entry is deleted.",

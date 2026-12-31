@@ -30,6 +30,10 @@ const PAGES = [
   `${SITE}/media/folders/${id(161)}`,
   `${SITE}/media/trash`,
   `${SITE}/content/${id(120)}`,
+  `${SITE}/types`,
+  `${SITE}/types/article`,
+  `${SITE}/types/article/versions`,
+  `${SITE}/types/article/settings`,
 ];
 
 for (const layout of ["wide", "centered"]) {

@@ -15,7 +15,7 @@ export default async function EntryPage({ params, searchParams }) {
   return projectPage(params, "content", reads, async ({ project, base, types, languages, entry, uses }) => {
     const known = languages.languages.map(({ code }) => code);
     const chosen = known.includes(language) ? language : languages.languages.find(({ main }) => main).code;
-    const start = await readProject(project.slug, `/entries/${entry.id}/document?language=${chosen}`);
+    const start = await readProject(project.slug, `/entries/${entry.id}/document?language=${chosen}&blocks=true`);
     if (start.refused) return <Refused reason={start.refused} part="content" />;
     return (
       <EntryEditor

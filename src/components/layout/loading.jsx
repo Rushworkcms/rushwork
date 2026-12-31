@@ -17,7 +17,11 @@ const LISTS = {
   "account/devices": ["Devices", "your devices", ["Device", "Address", "Last used"]],
   content: ["Content", "the content", ["Title", "State", "Type", "Languages", "Changed"]],
   plans: ["Planned", "the plans", ["Entry", "What", "Where", "When"]],
-  types: ["Content types", "the content types", ["Name", "Kind", "Fields", "Entries"]],
+  types: [
+    "Content types",
+    "the content types",
+    ["Name", "Kind", "Fields", "Entries", "Development uses", "State", "Changed"],
+  ],
   languages: ["Languages", "the languages", ["Language", "Entries", "Role"]],
   websites: ["Websites", "the websites", ["Website", "Ownership", "Connection", "Last check"]],
   environments: ["Environments", "the environments", ["Environment", "Published", "Websites", "API keys"]],
@@ -33,6 +37,29 @@ const LISTS = {
 const WIDTHS = ["w-3/5", "w-4/5", "w-1/2", "w-2/3"];
 
 const Bar = ({ width }) => <span className={`block h-3 max-w-full rounded-md bg-subtle ${width}`} />;
+
+/** The rows of the builder. Their number and the name of the type are not known yet. */
+const FieldsLoading = () => (
+  <div className="animate-late">
+    <div className="flex flex-col gap-3 px-edge pt-14 pb-7">
+      <span className="block h-6 w-40 max-w-full rounded-md bg-subtle" />
+      <p role="status" className="text-muted">
+        Loading the fields.
+      </p>
+    </div>
+    <ul aria-hidden="true" className="divide-y border-y">
+      {[0, 1, 2, 3, 4].map((row) => (
+        <li key={row} className="flex min-h-14 items-center gap-3 px-edge">
+          <span className="size-4 shrink-0 rounded-md bg-subtle" />
+          <span className="flex w-64 max-w-full flex-col gap-2">
+            <Bar width={["w-24", "w-20", "w-32"][row % 3]} />
+            <Bar width={WIDTHS[row % WIDTHS.length]} />
+          </span>
+        </li>
+      ))}
+    </ul>
+  </div>
+);
 
 /** The folders at the left and the pictures beside them. */
 const LoadingFiles = () => (
@@ -61,6 +88,7 @@ export function Loading() {
   const path = usePathname().slice(1);
   if (/^projects\/[^/]+\/media(\/|$)/.test(path)) return <LoadingFiles />;
   const list = LISTS[path] ?? LISTS[/^projects\/[^/]+\/([a-z]+)$/.exec(path)?.[1]];
+  if (/^projects\/[^/]+\/types\/(?!new$)[^/]+$/.test(path)) return <FieldsLoading />;
   if (!list) {
     return (
       <div className="animate-late">

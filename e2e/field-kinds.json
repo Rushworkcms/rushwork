@@ -1,0 +1,345 @@
+{
+  "kinds": [
+    {
+      "kind": "text",
+      "name": "Text",
+      "explanation": "One line. The first text field names the entry.",
+      "group": "Text",
+      "start": {
+        "kind": "text",
+        "longest": null
+      },
+      "rules": ["shortest", "longest", "pattern"],
+      "settings": ["section", "width", "visible_when", "private", "default", "placeholder", "filter", "unique"],
+      "conversions": [
+        {
+          "kind": "long_text",
+          "explanation": "Every value fits.",
+          "loses": false
+        },
+        {
+          "kind": "number",
+          "explanation": "Fits where the whole text is a number.",
+          "loses": false
+        },
+        {
+          "kind": "decimal",
+          "explanation": "Fits where the whole text is a number, with no more places than you allow.",
+          "loses": false
+        },
+        {
+          "kind": "date",
+          "explanation": "Fits where the whole text is a day, such as 2026-12-29.",
+          "loses": false
+        },
+        {
+          "kind": "choice",
+          "many": false,
+          "explanation": "Fits where the text is the name or the API name of an option.",
+          "loses": false
+        }
+      ]
+    },
+    {
+      "kind": "long_text",
+      "name": "Long text",
+      "explanation": "Several lines without formatting.",
+      "group": "Text",
+      "start": {
+        "kind": "long_text",
+        "longest": null
+      },
+      "rules": ["shortest", "longest"],
+      "settings": ["section", "width", "visible_when", "private", "default", "placeholder"],
+      "conversions": [
+        {
+          "kind": "rich_text",
+          "explanation": "Every value fits. An empty line starts a new text block.",
+          "loses": false
+        }
+      ]
+    },
+    {
+      "kind": "rich_text",
+      "name": "Rich text",
+      "explanation": "Headings, lists, pictures, tables and formatted text.",
+      "group": "Text",
+      "start": {
+        "kind": "rich_text",
+        "blocks": ["header", "list", "checklist", "quote", "image", "table", "code", "delimiter"],
+        "form": "blocks"
+      },
+      "rules": ["blocks", "largest_heading", "longest", "form"],
+      "settings": ["section", "width", "visible_when", "private", "default"],
+      "conversions": [
+        {
+          "kind": "long_text",
+          "explanation": "Headings, lists, tables and links become plain text. Pictures are left out.",
+          "loses": true
+        }
+      ]
+    },
+    {
+      "kind": "slug",
+      "name": "Address",
+      "explanation": "The last part of a page address. No two entries of a type share one.",
+      "group": "Text",
+      "start": {
+        "kind": "slug"
+      },
+      "rules": [],
+      "settings": ["section", "width", "placeholder", "filter"],
+      "conversions": []
+    },
+    {
+      "kind": "email",
+      "name": "Email",
+      "explanation": "One email address. Rushwork never writes to it.",
+      "group": "Text",
+      "start": {
+        "kind": "email"
+      },
+      "rules": [],
+      "settings": ["section", "width", "visible_when", "private", "default", "placeholder", "filter", "unique"],
+      "conversions": []
+    },
+    {
+      "kind": "link",
+      "name": "Link",
+      "explanation": "A web address, an email address, a phone number or a path on your website.",
+      "group": "Text",
+      "start": {
+        "kind": "link"
+      },
+      "rules": [],
+      "settings": ["section", "width", "visible_when", "private", "default", "placeholder", "filter"],
+      "conversions": []
+    },
+    {
+      "kind": "number",
+      "name": "Number",
+      "explanation": "A count, a size or an order.",
+      "group": "Numbers and dates",
+      "start": {
+        "kind": "number",
+        "whole": false,
+        "least": null,
+        "most": null
+      },
+      "rules": ["whole", "least", "most"],
+      "settings": ["section", "width", "visible_when", "private", "default", "placeholder", "unit", "filter", "unique"],
+      "conversions": [
+        {
+          "kind": "decimal",
+          "explanation": "Keeps every digit. Values with more places than you allow read as empty.",
+          "loses": false
+        },
+        {
+          "kind": "text",
+          "explanation": "Every value fits.",
+          "loses": false
+        }
+      ]
+    },
+    {
+      "kind": "decimal",
+      "name": "Decimal",
+      "explanation": "A price or a measure that keeps every digit.",
+      "group": "Numbers and dates",
+      "start": {
+        "kind": "decimal",
+        "places": 2
+      },
+      "rules": ["places", "least", "most"],
+      "settings": ["section", "width", "visible_when", "private", "default", "placeholder", "unit", "filter", "unique"],
+      "conversions": []
+    },
+    {
+      "kind": "date",
+      "name": "Date",
+      "explanation": "A day without a time.",
+      "group": "Numbers and dates",
+      "start": {
+        "kind": "date"
+      },
+      "rules": [],
+      "settings": ["section", "width", "visible_when", "private", "default", "filter"],
+      "conversions": [
+        {
+          "kind": "date_time",
+          "explanation": "Every value fits, as midnight in UTC.",
+          "loses": false
+        }
+      ]
+    },
+    {
+      "kind": "date_time",
+      "name": "Date and time",
+      "explanation": "A moment, stored in UTC.",
+      "group": "Numbers and dates",
+      "start": {
+        "kind": "date_time"
+      },
+      "rules": [],
+      "settings": ["section", "width", "visible_when", "private", "default", "filter"],
+      "conversions": [
+        {
+          "kind": "date",
+          "explanation": "Every value fits, as the day in UTC. The time is not shown.",
+          "loses": false
+        }
+      ]
+    },
+    {
+      "kind": "yes_no",
+      "name": "Yes or no",
+      "explanation": "One box to tick.",
+      "group": "Choices and files",
+      "start": {
+        "kind": "yes_no"
+      },
+      "rules": [],
+      "settings": ["section", "width", "visible_when", "private", "default", "filter"],
+      "conversions": [
+        {
+          "kind": "text",
+          "explanation": "Every value fits, as true or false.",
+          "loses": false
+        }
+      ]
+    },
+    {
+      "kind": "choice",
+      "name": "Choice",
+      "explanation": "One or more of a fixed list.",
+      "group": "Choices and files",
+      "start": {
+        "kind": "choice",
+        "options": [],
+        "many": false
+      },
+      "rules": ["options", "many", "fewest", "most"],
+      "settings": ["section", "width", "visible_when", "private", "default", "filter"],
+      "conversions": [
+        {
+          "kind": "choice",
+          "many": true,
+          "explanation": "Every value fits, as a list of one.",
+          "loses": false
+        },
+        {
+          "kind": "choice",
+          "many": false,
+          "explanation": "Only the first of several values is shown.",
+          "loses": true
+        }
+      ]
+    },
+    {
+      "kind": "media",
+      "name": "Media",
+      "explanation": "Pictures, videos, sound or documents from the media library.",
+      "group": "Choices and files",
+      "start": {
+        "kind": "media",
+        "kinds": ["image"],
+        "many": false
+      },
+      "rules": ["kinds", "many", "fewest", "most"],
+      "settings": ["section", "width", "visible_when", "private", "filter"],
+      "conversions": [
+        {
+          "kind": "media",
+          "many": true,
+          "explanation": "Every value fits, as a list of one.",
+          "loses": false
+        },
+        {
+          "kind": "media",
+          "many": false,
+          "explanation": "Only the first of several values is shown.",
+          "loses": true
+        }
+      ]
+    },
+    {
+      "kind": "reference",
+      "name": "Reference",
+      "explanation": "Other entries, such as the author of an article.",
+      "group": "Other entries and groups",
+      "start": {
+        "kind": "reference",
+        "types": [],
+        "many": false
+      },
+      "rules": ["types", "many", "fewest", "most", "once"],
+      "settings": ["section", "width", "visible_when", "private", "filter"],
+      "conversions": [
+        {
+          "kind": "reference",
+          "many": true,
+          "explanation": "Every value fits, as a list of one.",
+          "loses": false
+        },
+        {
+          "kind": "reference",
+          "many": false,
+          "explanation": "Only the first of several values is shown.",
+          "loses": true
+        }
+      ]
+    },
+    {
+      "kind": "component",
+      "name": "Component",
+      "explanation": "A group of fields that several types share.",
+      "group": "Other entries and groups",
+      "start": {
+        "kind": "component",
+        "component": "",
+        "many": false
+      },
+      "rules": ["component", "many", "fewest", "most"],
+      "settings": ["section", "width", "visible_when", "private"],
+      "conversions": [
+        {
+          "kind": "component",
+          "many": true,
+          "explanation": "Every value fits, as a list of one.",
+          "loses": false
+        },
+        {
+          "kind": "component",
+          "many": false,
+          "explanation": "Only the first of several values is shown.",
+          "loses": true
+        }
+      ]
+    },
+    {
+      "kind": "blocks",
+      "name": "Blocks",
+      "explanation": "Components of different kinds, in the order the editor chooses.",
+      "group": "Other entries and groups",
+      "start": {
+        "kind": "blocks",
+        "components": []
+      },
+      "rules": ["components", "fewest", "most"],
+      "settings": ["section", "width", "visible_when", "private"],
+      "conversions": []
+    },
+    {
+      "kind": "json",
+      "name": "JSON",
+      "explanation": "Data for the programs of your website, at most 20 KB.",
+      "group": "Other entries and groups",
+      "start": {
+        "kind": "json"
+      },
+      "rules": [],
+      "settings": ["section", "width", "visible_when", "private", "default"],
+      "conversions": []
+    }
+  ]
+}

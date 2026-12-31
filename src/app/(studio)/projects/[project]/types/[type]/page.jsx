@@ -1,15 +1,13 @@
-import { notFound } from "next/navigation";
-
-import { ContentType } from "@/components/content/content-type";
-import { projectPage } from "@/lib/project-page";
+import { Builder } from "@/components/content/builder/builder";
+import { readLayout } from "@/lib/layout";
+import { typePage } from "@/lib/type-page";
 
 export const metadata = { title: "Content type" };
 
-export default async function TypePage({ params }) {
-  const { type: key } = await params;
-  return projectPage(params, "content types", { list: "/types" }, ({ list, ...data }) => {
-    const type = list.types.find((type) => type.key === key);
-    if (!type) notFound();
-    return <ContentType key={type.id} {...data} type={type} types={list.types} />;
-  });
+export default async function TypePage({ params, searchParams }) {
+  const { field, tab } = await searchParams;
+  const layout = await readLayout();
+  return typePage(params, {}, (data) => (
+    <Builder key={`${data.type.id} ${data.type.version}`} {...data} layout={layout} open={{ field, tab }} />
+  ));
 }

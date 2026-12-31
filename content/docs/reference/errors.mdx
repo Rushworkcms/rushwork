@@ -61,6 +61,16 @@ All of them have status `409`, because the request was right but the project is 
 | `too_large_together`                  | More than 2 GB for one ZIP                                                                                          |
 | `too_many_folders`, `same_name_above` | The project has 500 folders, or a folder in this one has the name of one above it                                   |
 | `has_entries`                         | Something that is possible only without entries. Deleted entries count for 30 days                                  |
+| `type_changed`                        | The type of this entry has a newer version. Read the type and the entry again                                       |
+| `type_archived`                       | The type takes no new entries and no changes. Reopen it first                                                       |
+| `not_archived`                        | The type is not archived, so it cannot be reopened                                                                  |
+| `not_for_components`                  | Only types with entries of their own can be archived                                                                |
+| `draft_open`                          | The type has a draft. Publish or discard it before you change single fields                                         |
+| `no_changes`                          | The draft is the same as the newest version                                                                         |
+| `job_over`, `job_done`                | This work in the background has ended, so there is nothing to stop or to continue                                   |
+| `job_not_over`                        | This work in the background is still running                                                                        |
+| `job_must_finish`                     | It takes private values out of what websites read, so it cannot be stopped                                          |
+| `newer_version`                       | The type has a newer version since, so work for the earlier one cannot go on                                        |
 | `entry_deleted`                       | Restore the entry first                                                                                             |
 | `still_live`                          | The entry is published. Take it offline first                                                                       |
 | `main_language_first`                 | Publish the main language before the others                                                                         |
@@ -111,9 +121,10 @@ A project you do not belong to answers `404`, the same as one that never existed
 
 ## Codes of the delivery API
 
-| Status | Code                  | Meaning                                                                                  |
-| ------ | --------------------- | ---------------------------------------------------------------------------------------- |
-| 401    | `key_invalid`         | The key is wrong, has ended or was revoked                                               |
-| 403    | `origin_not_allowed`  | The website is not verified for the environment of this public key                       |
-| 403    | `browser_refused`     | A secret key came from a browser. Revoke it                                              |
-| 403    | `address_not_allowed` | The key is right, but works only from [other networks](/docs/build/api-keys#limit-a-key) |
+| Status | Code                  | Meaning                                                                                                                                           |
+| ------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 401    | `key_invalid`         | The key is wrong, has ended or was revoked                                                                                                        |
+| 403    | `origin_not_allowed`  | The website is not verified for the environment of this public key                                                                                |
+| 403    | `browser_refused`     | A secret key came from a browser. Revoke it                                                                                                       |
+| 403    | `address_not_allowed` | The key is right, but works only from [other networks](/docs/build/api-keys#limit-a-key)                                                          |
+| 409    | `filter_not_ready`    | Websites cannot filter or sort by this field yet. That works once its [filter is prepared](/docs/build/content-types#prepare-a-field-for-filters) |

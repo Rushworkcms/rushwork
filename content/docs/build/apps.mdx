@@ -59,11 +59,14 @@ This one publishes to production, so production has to be ticked under **Where i
 
 ## What an app can get
 
-| Can                                  | Cannot                                        |
-| ------------------------------------ | --------------------------------------------- |
-| Read, write, publish, delete content | Approve a review                              |
-| Change content types                 | See or change people, roles, keys or websites |
-| Upload and delete files              | Change settings, webhooks or other apps       |
+| Can                                                                          | Cannot                                        |
+| ---------------------------------------------------------------------------- | --------------------------------------------- |
+| Read, write, publish, delete content                                         | Approve a review                              |
+| Change content types                                                         | See or change people, roles, keys or websites |
+| Upload and delete files                                                      | Change settings, webhooks or other apps       |
+| Write [private fields](/docs/build/content-types#keep-a-field-from-websites) | Read them back                                |
+
+An app can read an entry, change it and save it. A private field that it leaves out keeps its value, and `null` empties it. Inside a block this needs the `_key` that the app has read.
 
 A version that an app wrote counts as written by the person who made its token. So nobody can approve their own text by sending it through an app.
 
