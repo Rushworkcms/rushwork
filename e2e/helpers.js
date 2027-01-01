@@ -123,8 +123,9 @@ export async function expectNothingCutOff(page, where, widths = [320, 390, 640, 
   for (const width of widths) {
     await page.setViewportSize({ width, height: 800 });
     // Not innerWidth: on phones it grows together with content that is too wide.
-    const extra = (await page.evaluate(() => document.documentElement.scrollWidth)) - width;
-    expect(extra, `${where} at ${width}px`).toBeLessThanOrEqual(0);
+    const extra = async () => (await page.evaluate(() => document.documentElement.scrollWidth)) - width;
+    // Some parts measure their room first, and change a moment after the window did.
+    await expect.poll(extra, { message: `${where} at ${width}px` }).toBeLessThanOrEqual(0);
   }
   await page.setViewportSize(size);
 }
