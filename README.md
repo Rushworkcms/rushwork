@@ -155,29 +155,25 @@ npm run test:caddy
 
 If you change an API address, write its description again with `cd backend && cargo run -- openapi > ../content/openapi.json`.
 
-GitHub runs all of this for every pull request, and once a week. The workflows are in [`.github/workflows`](.github/workflows). `All tests` is the one result to require before a merge.
+GitHub runs all of this for every pull request, after every merge, and once a week. The workflows are in [`.github/workflows`](.github/workflows). `All tests` is the one result to require before a merge.
 
-## Release a version
+## Releases
 
-1. Write the new version into `package.json` and `backend/Cargo.toml`, and bring both lock files up to date:
+Every merge into `main` that changes what people run becomes a release by itself. GitHub runs every test, picks the version, builds the images for Intel, AMD and ARM servers, publishes them and writes the release with its tag. If one test fails, nothing is published.
 
-   ```bash
-   npm install --package-lock-only && (cd backend && cargo update --workspace)
-   ```
+| What was merged                                  | Next version after 1.2.3 |
+| ------------------------------------------------ | ------------------------ |
+| Only tests, workflows, the README or other notes | None                     |
+| Anything else                                    | 1.2.4                    |
+| A new file in `backend/migrations`               | 1.3.0                    |
+| A pull request with the label `release: minor`   | 1.3.0                    |
+| A pull request with the label `release: major`   | 2.0.0                    |
 
-2. Check that all four files agree, then commit them to `main`:
+Put a label on the pull request before you merge it. [`scripts/next-version.sh`](scripts/next-version.sh) has the exact rules, and `npm run test:version` tests them.
 
-   ```bash
-   ./scripts/check-version.sh v0.2.0
-   ```
+Nobody writes a version into a file. The repository always says `0.0.0`, and the release puts the right one into the images.
 
-3. Push a tag with the same version:
-
-   ```bash
-   git tag v0.2.0 && git push origin v0.2.0
-   ```
-
-GitHub then runs every test, builds the images for Intel, AMD and ARM servers, publishes them and writes the release. If one test fails, nothing is published. A version such as `1.0.0-beta.1` becomes a preview and does not replace `latest`.
+If a release stops halfway, open the newest run of **Release** under **Actions** and choose **Re-run failed jobs**. To approve each release before it is published, add people under **Settings**, **Environments**, **release**.
 
 ## License
 

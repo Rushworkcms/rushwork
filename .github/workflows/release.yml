@@ -1,14 +1,15 @@
-# Publishes a version. Start it by pushing a tag such as v0.2.0 that points to a commit on main.
-# Order: check the version, run every test, build the images, publish them, write the release on GitHub.
+# Publishes a version after every merge, if it changes something that people run. scripts/next-version.sh picks the number.
+# Order: pick the version, run every test, build the images, publish them, write the release with its tag on GitHub.
 name: Release
 
 on:
   push:
-    tags: ["v*.*.*"]
+    branches: [main]
 
 permissions:
   contents: read
 
+# One at a time. Of the merges that wait, GitHub keeps the newest, and its version has the changes of all of them.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -17,6 +18,10 @@ jobs:
   version:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # For the labels of the merged pull requests.
+      pull-requests: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       images: ${{ steps.version.outputs.images }}
@@ -25,18 +30,22 @@ jobs:
         with: { persist-credentials: false, fetch-depth: 0 }
       - id: version
         run: |
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::This tag is not on main."; exit 1; }
-          ./scripts/check-version.sh "$GITHUB_REF_NAME"
-          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          version=$(./scripts/next-version.sh)
+          echo "${version:-No release: nothing that people run has changed.}" >> "$GITHUB_STEP_SUMMARY"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           # The registry allows only small letters.
           echo "images=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
 
+  # They run after every merge, also without a release.
   tests:
-    needs: version
     uses: $/.github/workflows/ci.yml
 
   build:
     needs: [version, tests]
+    if: needs.version.outputs.version != ''
     strategy:
       matrix:
         image: [server, probe, studio, caddy]
@@ -56,6 +65,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - run: ./scripts/set-version.sh "$VERSION"
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -106,6 +118,16 @@ jobs:
       NAME: ${{ needs.version.outputs.images }}/${{ matrix.image }}
       VERSION: ${{ needs.version.outputs.version }}
     steps:
+      # This can be an old run that somebody started again.
+      - name: This version is not out yet
+        run: |
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" --jq '.[].ref')
+          if grep -qx "refs/tags/v$VERSION" <<< "$tags"; then
+            echo "::error::Version $VERSION is out already. Start the newest run instead."
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: digest-${{ matrix.image }}-*
@@ -119,10 +141,7 @@ jobs:
       - id: publish
         name: Join both machine types under one version
         run: |
-          tags=(--tag "$NAME:$VERSION")
-          # A version such as 1.0.0-beta.1 does not become "latest".
-          [[ "$VERSION" == *-* ]] || tags+=(--tag "$NAME:latest")
-          docker buildx imagetools create "${tags[@]}" "$NAME@$(cat digest/amd64)" "$NAME@$(cat digest/arm64)"
+          docker buildx imagetools create --tag "$NAME:$VERSION" --tag "$NAME:latest" "$NAME@$(cat digest/amd64)" "$NAME@$(cat digest/arm64)"
           digest=$(docker buildx imagetools inspect "$NAME:$VERSION" --format '{{.Manifest.Digest}}')
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       # A signed proof of which commit and workflow made the image. For private repositories it needs a paid plan.
@@ -142,23 +161,24 @@ jobs:
     steps:
       - name: Write the release
         run: |
-          options=(--verify-tag --generate-notes --title "Rushwork $VERSION")
-          [[ "$VERSION" == *-* ]] && options+=(--prerelease)
           {
             echo "Finished images for Intel, AMD and ARM servers:"
             echo
             for image in server probe studio caddy; do echo "- \`$IMAGES/$image:$VERSION\`"; done
             echo
-            echo "To use them, write these two lines into \`backend/.env.production\` and run \`npm run production:images\`:"
+            echo "Save the database first. [Update]($GUIDE) has every step."
+            echo
+            echo "To use the images, write these two lines into \`backend/.env.production\` and run \`npm run production:images\`:"
             echo
             echo '```'
             echo "RUSHWORK_IMAGES=$IMAGES"
             echo "RUSHWORK_VERSION=$VERSION"
             echo '```'
           } > notes.md
-          gh release create "$GITHUB_REF_NAME" "${options[@]}" --notes-file notes.md
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Rushwork $VERSION" --generate-notes --notes-file notes.md
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
+          GUIDE: ${{ github.server_url }}/${{ github.repository }}/blob/v${{ needs.version.outputs.version }}/content/docs/run/updates.mdx
           IMAGES: ${{ needs.version.outputs.images }}
           VERSION: ${{ needs.version.outputs.version }}
