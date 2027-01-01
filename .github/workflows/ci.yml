@@ -1,12 +1,10 @@
-# Every test, for each pull request and each change on main. The release runs the same tests again.
+# Every test, for each pull request. After a merge, release.yml runs the same tests on main.
 # In the branch rules, require only "All tests": it fails when any other job does.
 name: CI
 
 on:
   pull_request:
   merge_group:
-  push:
-    branches: [main]
   # Every Monday, because new flaws in old packages become known without any change here.
   schedule:
     - cron: "23 5 * * 1"
@@ -16,8 +14,9 @@ on:
 permissions:
   contents: read
 
+# The name of the workflow keeps the weekly run and the tests of a release apart. Both are on main.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

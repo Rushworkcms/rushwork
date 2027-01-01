@@ -1,6 +1,6 @@
 {
   "name": "rushwork",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
@@ -22,6 +22,7 @@
     "lint": "eslint . && prettier --check . && node scripts/check-docs.mjs",
     "format": "prettier --write .",
     "test:docs": "node --test scripts/docs-samples.test.mjs",
+    "test:version": "node --test scripts/next-version.test.mjs",
     "test:e2e": "playwright test",
     "test:caddy": "node --test docker/caddy/attacks.test.mjs"
   },
